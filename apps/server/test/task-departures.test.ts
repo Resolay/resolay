@@ -39,7 +39,7 @@ async function team() {
   const ops = await createProject(workspace, alice.credentials, "OPS");
   for (const key of ["ENG", "OPS"]) {
     for (const id of [bob.id, cara.id, coder.id]) {
-      await setMember(workspace, key, id);
+      await setMember(workspace, key, id, "member", alice.credentials);
     }
   }
   const task = (projectId: string, fields: Record<string, unknown>) =>
@@ -65,7 +65,12 @@ describe("leaving a project", () => {
     const closed = await task(eng.id, {
       assigneeId: alice.id,
       delegateId: bob.id,
-      statusId: await statusIdOf(workspace, "ENG", "completed"),
+      statusId: await statusIdOf(
+        workspace,
+        "ENG",
+        "completed",
+        alice.credentials,
+      ),
     });
     const unassigned = await task(eng.id, { delegateId: bob.id });
     const othersBall = await task(eng.id, {
@@ -86,7 +91,7 @@ describe("leaving a project", () => {
     );
     expect(left.status).toBe(204);
 
-    const read = (ref: Task) => readTask(workspace, workspace.admin, ref.id);
+    const read = (ref: Task) => readTask(workspace, alice.credentials, ref.id);
     expect(await read(open)).toMatchObject({
       assigneeId: alice.id,
       delegateId: null,
@@ -109,7 +114,9 @@ describe("leaving a project", () => {
     expect(await read(elsewhere)).toEqual(elsewhere);
 
     const system = await systemId(workspace);
-    const returned = systemEvents(await eventsOf(workspace, open.id));
+    const returned = systemEvents(
+      await eventsOf(workspace, open.id, alice.credentials),
+    );
     expect(
       returned.map((event) => [event.type, event.actor.id, event.actor.kind]),
     ).toEqual([
@@ -174,7 +181,12 @@ describe("deactivating a user", () => {
     const closedInOps = await task(ops.id, {
       assigneeId: alice.id,
       delegateId: bob.id,
-      statusId: await statusIdOf(workspace, "OPS", "canceled"),
+      statusId: await statusIdOf(
+        workspace,
+        "OPS",
+        "canceled",
+        alice.credentials,
+      ),
     });
     const owned = await task(eng.id, { assigneeId: bob.id });
 
@@ -186,22 +198,24 @@ describe("deactivating a user", () => {
 
     for (const returned of [inEng, closedInOps]) {
       expect(
-        await readTask(workspace, workspace.admin, returned.id),
+        await readTask(workspace, alice.credentials, returned.id),
       ).toMatchObject({
         assigneeId: alice.id,
         delegateId: null,
         holderId: alice.id,
       });
-      const comment = (await eventsOf(workspace, returned.id)).find(
-        (event) => event.type === "comment.created",
-      );
+      const comment = (
+        await eventsOf(workspace, returned.id, alice.credentials)
+      ).find((event) => event.type === "comment.created");
       expect(comment?.data.object).toMatchObject({
         type: "handoff",
         authorId: await systemId(workspace),
         body: "@bob was deactivated, so the task returns to its assignee.",
       });
     }
-    expect(await readTask(workspace, workspace.admin, owned.id)).toEqual(owned);
+    expect(await readTask(workspace, alice.credentials, owned.id)).toEqual(
+      owned,
+    );
 
     const handOff = await patchTask(workspace, alice.credentials, inEng.id, {
       delegateId: bob.id,
@@ -250,7 +264,12 @@ describe("making a team private", () => {
     const closed = await task(eng.id, {
       assigneeId: lead,
       delegateId: vera.id,
-      statusId: await statusIdOf(workspace, "ENG", "completed"),
+      statusId: await statusIdOf(
+        workspace,
+        "ENG",
+        "completed",
+        alice.credentials,
+      ),
     });
     const unassigned = await task(eng.id, { delegateId: vera.id });
     const ownersBall = await task(eng.id, {
@@ -267,7 +286,7 @@ describe("making a team private", () => {
 
     await change("private");
 
-    const read = (id: string) => readTask(workspace, workspace.admin, id);
+    const read = (id: string) => readTask(workspace, alice.credentials, id);
     const returned = { delegateId: null };
     expect(await read(open.id)).toMatchObject({
       ...returned,
@@ -291,7 +310,7 @@ describe("making a team private", () => {
     });
     for (const each of kept) expect(await read(each.id)).toEqual(each);
 
-    const note = (await eventsOf(workspace, open.id)).at(-1);
+    const note = (await eventsOf(workspace, open.id, alice.credentials)).at(-1);
     expect(note).toMatchObject({
       type: "comment.created",
       actor: { kind: "system" },
@@ -393,7 +412,7 @@ describe("making a team private", () => {
     errors.mockRestore();
     expect(sent.status).toBe(500);
     expect(await stored()).toEqual(before);
-    expect(await readTask(workspace, workspace.admin, target.id)).toEqual(
+    expect(await readTask(workspace, alice.credentials, target.id)).toEqual(
       target,
     );
   });
@@ -408,7 +427,7 @@ describe("hand-offs racing a departure", () => {
     const { workspace, alice, bob, eng, task } = await team();
     const outcomes = new Map<string, number>();
     for (let round = 0; round < rounds; round++) {
-      await setMember(workspace, "ENG", bob.id);
+      await setMember(workspace, "ENG", bob.id, "member", alice.credentials);
       const target = await task(eng.id, { assigneeId: alice.id });
       const [handOff, leave] = await Promise.all([
         patchTask(workspace, alice.credentials, target.id, {

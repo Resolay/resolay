@@ -122,6 +122,7 @@ test("the list of teams to join names each team the caller has not joined and ma
 test("private descriptions follow team read access, and only team managers change them", async () => {
   const { workspace, lead, mia, ada, closed, open } = await setup();
   const { app, admin: owner } = workspace;
+  expect((await join(workspace, owner, closed.key)).status).toBe(204);
   const privateText = "Coordinate private work";
   const publicText = "Coordinate public work";
   const receiver = await startReceiver();
@@ -181,10 +182,9 @@ test("private descriptions follow team read access, and only team managers chang
       expect.objectContaining({ key: closed.key, description: null }),
     ]),
   });
-  expect((await read("joinable-teams", owner)).body).toMatchObject({
-    data: expect.arrayContaining([
-      expect.objectContaining({ key: closed.key, description: privateText }),
-    ]),
+  expect((await read("joinable-teams", owner)).text).not.toContain(closed.id);
+  expect((await read(`teams/${closed.key}`, owner)).body).toMatchObject({
+    description: privateText,
   });
   const changed = expect.objectContaining({
     type: "project.updated",

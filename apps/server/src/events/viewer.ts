@@ -1,5 +1,5 @@
 import { and, eq, isNotNull, or } from "drizzle-orm";
-import { actsAsWorkspaceAdmin, actsAsWorkspaceOwner } from "../auth/scopes.ts";
+import { actsAsWorkspaceAdmin } from "../auth/scopes.ts";
 import type { Queryable } from "../db/client.ts";
 import {
   activeProject,
@@ -40,7 +40,6 @@ async function viewerFlags(db: Queryable, actorId: string) {
   const [found] = await db
     .select({
       role: appUser.role,
-      owner: appUser.owner,
       kind: actor.kind,
       deactivatedAt: actor.deactivatedAt,
     })
@@ -51,7 +50,6 @@ async function viewerFlags(db: Queryable, actorId: string) {
     id: actorId,
     active: found !== undefined && found.deactivatedAt === null,
     isAdmin: found?.role === "admin",
-    isOwner: found?.owner === true,
     isAgent: found?.kind === "agent",
   };
 }
@@ -71,10 +69,9 @@ export async function viewerOf(
   return {
     ...viewer,
     projectIds,
-    publicProjectIds:
-      viewer.isOwner || viewer.isAgent
-        ? noTeams
-        : unjoined(publicTeams, projectIds),
+    publicProjectIds: viewer.isAgent
+      ? noTeams
+      : unjoined(publicTeams, projectIds),
   };
 }
 
@@ -102,10 +99,8 @@ export async function viewerOfCaller(
 ): Promise<EventReader> {
   const viewer = await viewerFlags(db, caller.actor.id);
   const isAdmin = viewer.isAdmin && actsAsWorkspaceAdmin(caller);
-  const isOwner = viewer.isOwner && actsAsWorkspaceOwner(caller);
   const visits =
     caller.authority === "full" &&
-    !isOwner &&
     !viewer.isAgent &&
     (caller.credential.kind === "session" || isAdmin);
   const teams = await db
@@ -134,7 +129,6 @@ export async function viewerOfCaller(
   const reader: EventReader = {
     ...viewer,
     isAdmin,
-    isOwner,
     projectIds: new Set(),
     publicProjectIds: new Set(),
     hiddenProjectIds: [],

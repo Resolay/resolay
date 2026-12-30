@@ -25,6 +25,7 @@ import {
   agentToken,
   createProject,
   invite,
+  joinAsOwner,
   memberPassword,
   oauthRefused,
   personalToken,
@@ -326,7 +327,7 @@ describe("agents", () => {
       holderId: mia.id,
     });
     expect(await readTask(workspace, mia.credentials, owned.id)).toEqual(owned);
-    const returned = (await eventsOf(workspace, task.id)).find(
+    const returned = (await eventsOf(workspace, task.id, mia.credentials)).find(
       (event) =>
         event.type === "comment.created" && event.actor.kind === "system",
     );
@@ -352,6 +353,7 @@ describe("agents", () => {
       ["actor.deactivated", root],
     ]);
 
+    await joinAsOwner(workspace, eng.key);
     const reactivated = await send(workspace.app, "PATCH", path, {
       as: workspace.admin,
       body: { deactivated: false },

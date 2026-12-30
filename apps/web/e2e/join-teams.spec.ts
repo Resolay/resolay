@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
 import {
+  createAgentRoute,
   createProjectRoute,
   createTaskRoute,
   createTeamRoute,
   type JoinableTeam,
   listProjectMembersRoute,
   removeProjectMemberRoute,
+  setProjectMemberRoute,
   updateTeamRoute,
   updateUserRoute,
 } from "@resolay/schema";
@@ -95,15 +97,32 @@ function newTeam() {
 test("a workspace owner finds a private team under Teams, joins it after the notice, and can join it again after leaving it in Settings", async ({
   page,
 }) => {
-  const { api, project } = await workspace();
+  const { api } = await workspace();
+  const project = await api.request(createProjectRoute, { body: newTeam() });
+  const lead = await newReader(api, project);
+  const team = await lead.api.request(createProjectRoute, { body: newTeam() });
   const owner = await newReader(api, project);
-  const team = await owner.api.request(createProjectRoute, { body: newTeam() });
-  const admin = await newReader(api, project);
   await api.request(updateUserRoute, {
-    params: { id: admin.user.id },
+    params: { id: owner.user.id },
     body: { workspaceRole: "owner" },
   });
-  await openSignedIn(page, admin.api);
+  const { task } = await lead.api.request(createTaskRoute, {
+    body: { projectId: team.id, title: `Harvest ${team.key}` },
+  });
+  const { task: visible } = await owner.api.request(createTaskRoute, {
+    body: { projectId: project.id, title: `Plant ${team.key}` },
+  });
+  await openSignedIn(page, owner.api, "/views");
+  await expect(page.getByText(visible.title)).toBeVisible();
+  await expect(page.getByText(task.title)).toHaveCount(0);
+  await page.getByRole("button", { name: "Command menu" }).click();
+  await page
+    .getByRole("combobox", { name: "Command menu" })
+    .fill(task.identifier);
+  await expect(page.getByText("No results")).toBeVisible();
+  await page.goto(`/teams/${team.key}`);
+  await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
+  await page.goto("/teams");
   const sidebar = page.getByRole("navigation", { name: "Main" });
   await expect(
     sidebar.getByRole("link", { name: project.name, exact: true }),
@@ -128,19 +147,9 @@ test("a workspace owner finds a private team under Teams, joins it after the not
     row.getByRole("button", { name: `Join ${team.name}` }),
   ).toBeVisible();
 
-  await row.getByRole("link", { name: team.name }).click();
-  await expect(page).toHaveURL(`/teams/${team.key}`);
-  await expect(
-    sidebar.getByRole("heading", { name: "Exploring" }),
-  ).toBeVisible();
-  await expect(
-    sidebar.getByRole("link", { name: team.name, exact: true }),
-  ).toHaveAccessibleDescription("Private team");
+  await expect(row.getByRole("link")).toHaveCount(0);
   const main = page.getByRole("main");
-  await expect(
-    main.getByRole("link", { name: "Team settings", exact: true }),
-  ).toBeVisible();
-  const opens = main.getByRole("button", { name: `Join ${team.name}` });
+  const opens = row.getByRole("button", { name: `Join ${team.name}` });
   const dialog = page.getByRole("dialog", { name: `Join ${team.name}?` });
   await opens.click();
   await expect(
@@ -174,25 +183,24 @@ test("a workspace owner finds a private team under Teams, joins it after the not
   release.resolve();
   expect((await join).status()).toBe(204);
   await expect(dialog).toHaveCount(0);
-  await expect(main.getByRole("heading", { name: team.name })).toBeFocused();
-  await expect(main.getByRole("button", { name: /^Join / })).toHaveCount(0);
-  await expect(sidebar.getByRole("heading", { name: "Exploring" })).toHaveCount(
-    0,
-  );
+  await expect(
+    joined.getByRole("link", { name: team.name, exact: true }),
+  ).toBeVisible();
   await expect(
     sidebar.getByRole("link", { name: team.name, exact: true }),
-  ).toBeVisible();
-  const members = await owner.api.requestAll(listProjectMembersRoute, {
+  ).toHaveAccessibleDescription("Private team");
+  const members = await lead.api.requestAll(listProjectMembersRoute, {
     params: { key: team.key },
   });
   expect(members.map(({ actor, role }) => [actor.id, role])).toContainEqual([
-    admin.user.id,
+    owner.user.id,
     "member",
   ]);
 
   await sidebar.getByRole("link", { name: "Browse teams" }).click();
   await expect(row).toHaveCount(0);
   await joined.getByRole("link", { name: team.name, exact: true }).click();
+  await expect(main.getByText(task.title)).toBeVisible();
   await main.getByRole("link", { name: "Team settings", exact: true }).click();
   await page
     .getByRole("navigation", { name: "Settings" })
@@ -200,11 +208,11 @@ test("a workspace owner finds a private team under Teams, joins it after the not
     .getByRole("link", { name: "Members", exact: true })
     .click();
   const role = main.getByRole("combobox", {
-    name: `Role of ${admin.user.displayName}`,
+    name: `Role of ${owner.user.displayName}`,
   });
   await expect(role).toHaveValue("member");
   await main
-    .getByRole("button", { name: `Remove ${admin.user.displayName}` })
+    .getByRole("button", { name: `Remove ${owner.user.displayName}` })
     .click();
   await page
     .getByRole("dialog")
@@ -212,14 +220,69 @@ test("a workspace owner finds a private team under Teams, joins it after the not
     .click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(role).toHaveCount(0);
-  await main.getByRole("link", { name: `${team.key} · ${team.name}` }).click();
-  await expect(
-    sidebar.getByRole("heading", { name: "Exploring" }),
-  ).toBeVisible();
-  await sidebar.getByRole("link", { name: "Browse teams" }).click();
+  await page.goto("/teams");
+  await expect(joined.getByText(team.name)).toHaveCount(0);
   await expect(
     row.getByRole("button", { name: `Join ${team.name}` }),
   ).toBeVisible();
+});
+
+test("a workspace owner can join and manage private teams with no members, only agents or only suspended members", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const project = await api.request(createProjectRoute, { body: newTeam() });
+  const owner = await newReader(api, project);
+  await api.request(updateUserRoute, {
+    params: { id: owner.user.id },
+    body: { workspaceRole: "owner" },
+  });
+  const lead = await newReader(api, project);
+  const create = () =>
+    lead.api.request(createProjectRoute, { body: newTeam() });
+  const empty = await create();
+  const agents = await create();
+  const suspended = await create();
+  const agent = await api.request(createAgentRoute, {
+    body: { handle: `gardener-${uniqueSuffix()}`, displayName: "Gardener" },
+  });
+  await lead.api.request(setProjectMemberRoute, {
+    params: { key: agents.key, actorId: agent.id },
+    body: { role: "member" },
+  });
+  for (const team of [empty, agents]) {
+    await lead.api.request(removeProjectMemberRoute, {
+      params: { key: team.key, actorId: lead.user.id },
+    });
+  }
+  await api.request(updateUserRoute, {
+    params: { id: lead.user.id },
+    body: { deactivated: true },
+  });
+  await openSignedIn(page, owner.api, "/teams");
+  for (const team of [empty, agents, suspended]) {
+    const joinable = page.getByRole("region", { name: "Teams you can join" });
+    const row = joinable.getByRole("listitem").filter({ hasText: team.name });
+    await expect(row).toBeVisible();
+    await expect(row.getByRole("link")).toHaveCount(0);
+    await row.getByRole("button", { name: `Join ${team.name}` }).click();
+    const dialog = page.getByRole("dialog", { name: `Join ${team.name}?` });
+    await dialog.getByRole("button", { name: "Join" }).click();
+    await page
+      .getByRole("region", { name: "Your teams" })
+      .getByRole("link", { name: team.name, exact: true })
+      .click();
+    await page
+      .getByRole("main")
+      .getByRole("link", { name: "Team settings", exact: true })
+      .click();
+    await expect(
+      page
+        .getByRole("navigation", { name: "Settings" })
+        .getByRole("list", { name: team.name, exact: true }),
+    ).toBeVisible();
+    await page.goto("/teams");
+  }
 });
 
 test("a person who has not joined a public team sees Join and no Settings, and the team under Exploring until they leave its page", async ({
@@ -301,7 +364,7 @@ test("a person who has not joined a public team sees Join and no Settings, and t
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(joinHidden).toBeFocused();
 
-  await openRow.getByRole("link", { name: team.name }).click();
+  await openRow.getByRole("link", { name: team.name, exact: true }).click();
   const join = answered(page, "POST", /\/teams\/[^/]+\/join$/);
   await main.getByRole("button", { name: `Join ${team.name}` }).click();
   expect((await join).status()).toBe(204);

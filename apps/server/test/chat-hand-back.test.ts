@@ -34,7 +34,7 @@ test("a hand-back posts exactly one message to the user's personal Discord and S
   const mia = await person(workspace, "mia");
   const project = await projectWithStatuses(workspace, mia.credentials, "ENG");
   const buildBot = await addAgent(workspace, "build-bot");
-  await setMember(workspace, "ENG", buildBot.id);
+  await setMember(workspace, "ENG", buildBot.id, "member", mia.credentials);
   const asBuildBot = await agentToken(workspace, buildBot);
   const discord = await startReceiver();
   const slack = await startReceiver();

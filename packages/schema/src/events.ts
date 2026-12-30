@@ -744,7 +744,7 @@ export const listConnectionEventsRoute = createRoute({
   responses: {
     200: {
       description:
-        "The events written through app connections in the last `auditRetentionDays` days, a workspace setting, newest first. Older events are left out. A workspace admin who is not an owner gets only the events about tasks they can read.",
+        "The events written through app connections in the last `auditRetentionDays` days, a workspace setting, newest first. Older events are left out. Workspace owners and admins see only events about tasks they can read.",
       content: { "application/json": { schema: page(ConnectionEvent) } },
     },
     400: validationResponse,

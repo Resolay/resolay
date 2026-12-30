@@ -260,7 +260,7 @@ function ViewList({ project }: { project: Project }) {
   const { key } = project;
   const onOpen = useReturnFocus();
   useEffect(() => whenNothingHasFocus, []);
-  const joined = project.myRole !== null || me.workspaceRole === "owner";
+  const joined = project.myRole !== null;
   const ask = (view: SavedView, renames: boolean) => () => {
     change.reset();
     setAsked({ view, renames });
@@ -427,7 +427,6 @@ type At = {
 function ViewTasks({ project, view, draft, local, setLocal }: At) {
   const navigate = useNavigate();
   const actorName = useActorNames();
-  const { data: me } = useSuspenseQuery(meQuery);
   const { goneIn, wordsOf, statuses } = useViewWords(
     project,
     namesProject(view) || (!!draft && namesProject(draft)),
@@ -552,7 +551,7 @@ function ViewTasks({ project, view, draft, local, setLocal }: At) {
   const stopped = isGone || save.isPending;
   const failed = asks ? null : save.error;
   const alert = isGone ? goneText(gone) : failed && problemMessage(failed);
-  const joined = project.myRole !== null || me.workspaceRole === "owner";
+  const joined = project.myRole !== null;
   function published(saved: typeof personal.data) {
     confirmed();
     if (!saved || !change) return;

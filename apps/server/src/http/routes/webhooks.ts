@@ -28,7 +28,6 @@ import { lockUserAccount } from "../../db/locks.ts";
 import {
   activeTeam,
   projectFor,
-  reachesEveryTeam,
   readsTeam,
   visitsPublicTeams,
 } from "../../db/projects.ts";
@@ -39,12 +38,7 @@ import {
   webhookDelivery,
   webhookSubscription,
 } from "../../db/schema.ts";
-import {
-  findUserRow,
-  holdsAdminRole,
-  holdsOwnerFlag,
-  toUser,
-} from "../../db/users.ts";
+import { findUserRow, holdsAdminRole, toUser } from "../../db/users.ts";
 import {
   type EgressAllowList,
   hostOf,
@@ -201,7 +195,7 @@ async function holdWebhookCaller(
         owner: false,
         authority: "member",
       };
-  if (agentId && actsAsWorkspaceAdmin(held) && !held.owner) {
+  if (agentId && actsAsWorkspaceAdmin(held)) {
     const open = await managesCredentials(tx, held, agentId, "lock");
     if (!open) return { ...held, authority: "member" };
   }
@@ -224,26 +218,15 @@ function ownedBy(caller: WebhookCaller) {
       actsAsAdmin
         ? and(
             eq(resource, "legacy"),
-            caller.owner
-              ? holdsOwnerFlag(id)
-              : and(
-                  holdsAdminRole(id),
-                  or(
-                    eq(ownerId, id),
-                    and(
-                      eq(ownerKind, "agent"),
-                      credentialsOpenTo(caller, ownerId),
-                    ),
-                  ),
-                ),
+            asAdmin,
+            or(
+              eq(ownerId, id),
+              and(eq(ownerKind, "agent"), credentialsOpenTo(caller, ownerId)),
+            ),
           )
         : undefined,
       and(eq(resource, "workspace"), asAdmin),
-      and(
-        eq(resource, "team"),
-        activeTeam(teamId),
-        or(reachesEveryTeam(caller), asTeamManager),
-      ),
+      and(eq(resource, "team"), activeTeam(teamId), asTeamManager),
     ) ?? sql<boolean>`false`
   );
 }

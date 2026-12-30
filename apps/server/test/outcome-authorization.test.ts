@@ -91,8 +91,9 @@ test.each(["list", "get"])(
   30000,
 );
 
-test("creation replay refuses a project when the authenticated admin is demoted", async () => {
-  const { workspace, user, api, input, demote } = await setup();
+test("creation replay refuses a project when the authenticated owner is demoted and loses membership", async () => {
+  const { workspace, team, user, api, input, demote } = await setup();
+  await setMember(workspace, team.key, user.id);
   const session = outcomes(workspace, user.credentials);
   const replay = await requestDuringChange(workspace, {
     lock: pauseAfterAuthentication,
@@ -100,6 +101,9 @@ test("creation replay refuses a project when the authenticated admin is demoted"
     beforeCommit: async (tx) => {
       result(await session.create(input, "once"), 201);
       await demote(tx);
+      await tx.execute(
+        sql`DELETE FROM project_member WHERE project_id = ${team.id} AND actor_id = ${user.id}`,
+      );
     },
   });
   refused(replay, "not-found");

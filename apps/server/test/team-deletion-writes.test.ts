@@ -4,7 +4,12 @@ import { expect, test } from "vitest";
 import { appFor, type Sent, send } from "./client.ts";
 import { createTestPool } from "./database.ts";
 import { requestDuringChange } from "./during-lock.ts";
-import { addUser, createProject, setUpWorkspace } from "./fixtures.ts";
+import {
+  addUser,
+  createProject,
+  setMember,
+  setUpWorkspace,
+} from "./fixtures.ts";
 import {
   heldTransaction,
   runInLockOrder,
@@ -204,6 +209,8 @@ test.each(["edit", "comment"])(
   async (operation) => {
     const { workspace, admin, source, target } = await pair();
     const editor = await addUser(workspace, "editor", "admin");
+    for (const team of [source, target])
+      await setMember(workspace, team.key, editor.id);
     const item = await newTask(workspace, admin, {
       teamId: source.id,
       title: "Original",

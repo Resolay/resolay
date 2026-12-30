@@ -14,6 +14,7 @@ import {
   agentToken,
   changeVisibility,
   createProject,
+  joinAsOwner,
   setMember,
   setUpWorkspace,
   type Workspace,
@@ -145,6 +146,7 @@ test("task reads match missing tasks during deletion and return the original byt
   const bot = await addAgent(w, "helper");
   const agent = await agentToken(w, bot, ["read"]);
   const team = await createProject(w, lead.credentials, "WORK");
+  await joinAsOwner(w, team.key);
   for (const actor of [member, joined, bot])
     await setMember(w, team.key, actor.id);
   expect((await changeVisibility(w, w.admin, team.key, "public")).status).toBe(

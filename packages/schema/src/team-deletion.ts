@@ -79,7 +79,7 @@ export const TeamDeletionPreview = z
       readableTaskLinkCount: count,
       requiresWorkspaceOwnerReview: z.boolean().openapi({
         description:
-          "A workspace owner must review links hidden from the caller.",
+          "Some links are hidden from the caller. A member of both teams can review them.",
       }),
       ledProjects: z.array(
         ledProject.extend({ otherTeamsDeleted: z.boolean().optional() }),

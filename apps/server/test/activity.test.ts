@@ -4,7 +4,6 @@ import { expect, test, vi } from "vitest";
 import { send } from "./client.ts";
 import {
   addAgent,
-  adminId,
   agentToken,
   personalToken,
   setMember,
@@ -40,7 +39,13 @@ async function environment() {
     writer.credentials,
     "HID",
   );
-  await setMember(workspace, shared.key, writer.id);
+  await setMember(
+    workspace,
+    shared.key,
+    writer.id,
+    "member",
+    reader.credentials,
+  );
   const raw = (query = "", as = reader.credentials) =>
     send(workspace.app, "GET", `/api/v1/activity?${query}`, { as });
   const feed = async (query = "", as = reader.credentials) => {
@@ -64,7 +69,7 @@ async function environment() {
   const remove = (team: TestProject) =>
     act(
       workspace,
-      workspace.admin,
+      reader.credentials,
       "DELETE",
       `/api/v1/projects/${team.key}/members/${reader.id}`,
     );
@@ -201,6 +206,13 @@ test("SQL visibility fills pages before ordering and limiting across hidden crea
     cursor = page.nextCursor;
   } while (cursor);
   expect(visiblePages).toHaveLength(8);
+  for (const team of [shared, hidden])
+    await act(
+      workspace,
+      workspace.admin,
+      "POST",
+      `/api/v1/teams/${team.key}/join`,
+    );
   for (const as of [reader.credentials, workspace.admin]) {
     const taskIds = (await listTasks(workspace, as)).data
       .map(({ id }) => id)
@@ -218,9 +230,24 @@ test("SQL visibility fills pages before ordering and limiting across hidden crea
 });
 
 test("removing project membership immediately removes entries from fresh pages and old cursors", async () => {
-  const { reader, workspace, create, comment, hidden, feed, raw, remove } =
-    await environment();
-  await setMember(workspace, hidden.key, reader.id);
+  const {
+    writer,
+    reader,
+    workspace,
+    create,
+    comment,
+    hidden,
+    feed,
+    raw,
+    remove,
+  } = await environment();
+  await setMember(
+    workspace,
+    hidden.key,
+    reader.id,
+    "member",
+    writer.credentials,
+  );
   const privateTask = (await create("Revoked", hidden)).task;
   const publicTask = (await create("Kept")).task;
   const middle = await comment(privateTask, "Hidden middle");
@@ -253,13 +280,23 @@ test("removing project membership immediately removes entries from fresh pages a
 });
 
 test("a moved task keeps timeline changes while the unreadable old status side is null and old team metadata stays private", async () => {
-  const { workspace, reader, shared, hidden, create, change, feed, raw } =
-    await environment();
+  const {
+    workspace,
+    reader,
+    writer,
+    shared,
+    hidden,
+    create,
+    change,
+    feed,
+    raw,
+  } = await environment();
   const oldStatus = await addStatus(
     workspace,
     hidden.key,
     "Confidential status name",
     "started",
+    writer.credentials,
   );
   const { task } = await create("Moved task", hidden, {
     statusId: oldStatus.id,
@@ -310,10 +347,15 @@ test("a moved task keeps timeline changes while the unreadable old status side i
 });
 
 test("shared project changes name visible sides and hide both the name and ID of unreadable sides for members and MCP callers", async () => {
-  const { workspace, reader, shared, hidden, create, change } =
+  const { workspace, writer, reader, shared, hidden, create, change } =
     await environment();
-  await setMember(workspace, shared.key, await adminId(workspace));
-  const projects = outcomes(workspace, workspace.admin);
+  await act(
+    workspace,
+    workspace.admin,
+    "POST",
+    `/api/v1/teams/${shared.key}/join`,
+  );
+  const projects = outcomes(workspace, writer.credentials);
   const outcome = result(
     await projects.create({
       name: "Confidential shared project",
@@ -337,7 +379,8 @@ test("shared project changes name visible sides and hide both the name and ID of
   const adminToken = await personalToken(workspace, workspace.admin, ["read"]);
   for (const [request, canSeeProject] of [
     [{ as: reader.credentials }, false],
-    [{ as: workspace.admin }, true],
+    [{ as: writer.credentials }, true],
+    [{ as: workspace.admin }, false],
     [{ as: adminToken, headers: { "Resolay-Client": "mcp" } }, false],
   ] as const) {
     const timeline = await send(
@@ -658,16 +701,24 @@ test.each(["reader", "actor filter", "kind filter", "joined filter"])(
   },
 );
 
-test("joined=true keeps the entries of the teams the caller has joined, also for a workspace owner who reads every team", async () => {
-  const { workspace, shared, hidden, create, feed } = await environment();
+test("joined=true keeps the entries of the teams the caller has joined, also for a workspace owner visiting public teams", async () => {
+  const { workspace, reader, shared, hidden, create, feed } =
+    await environment();
   const owner = workspace.admin;
   const { task: open } = await create("Shared work");
-  const { task: closed } = await create("Hidden work", hidden);
+  await create("Hidden work", hidden);
+  await act(
+    workspace,
+    reader.credentials,
+    "PATCH",
+    `/api/v1/teams/${shared.key}`,
+    { visibility: "public" },
+  );
   const tasksOf = async (query: string) =>
     (await feed(query, owner)).data.map((entry) => entry.task.id);
-  expect(await tasksOf("")).toEqual([closed.id, open.id]);
+  expect(await tasksOf("")).toEqual([open.id]);
   expect(await tasksOf("joined=true")).toEqual([]);
-  await setMember(workspace, shared.key, await adminId(workspace));
+  await act(workspace, owner, "POST", `/api/v1/teams/${shared.key}/join`);
   expect(await tasksOf("joined=true")).toEqual([open.id]);
   await create("More shared work");
   const first = await feed("joined=true&limit=1", owner);
@@ -714,7 +765,13 @@ test("actor filters work for people and agents, every kind and combination match
     raw,
   } = await environment();
   const agent = await addAgent(workspace, "reporter");
-  await setMember(workspace, shared.key, agent.id);
+  await setMember(
+    workspace,
+    shared.key,
+    agent.id,
+    "member",
+    reader.credentials,
+  );
   const { task, change: created } = await create("Filter");
   const other = await change(task, { title: "Retitled", priority: 1 });
   const status = await change(task, { statusId: shared.statuses.started });
@@ -823,9 +880,16 @@ test("excerpts strip Markdown, collapse whitespace and cut to 200 code points wi
 });
 
 test("read-scoped agents see the same visible tasks as people and an agent token without read receives forbidden", async () => {
-  const { workspace, shared, hidden, create, feed, raw } = await environment();
+  const { workspace, reader, shared, hidden, create, feed, raw } =
+    await environment();
   const agent = await addAgent(workspace, "helper");
-  await setMember(workspace, shared.key, agent.id);
+  await setMember(
+    workspace,
+    shared.key,
+    agent.id,
+    "member",
+    reader.credentials,
+  );
   await create("Shared");
   const privateTask = (await create("Private", hidden)).task;
   const read = await agentToken(workspace, agent, ["read"]);
@@ -850,7 +914,7 @@ test("SQL query count is bounded independently of tasks and shared projects, wit
 }, async () => {
   const { workspace, create, change, feed, reader, shared } =
     await environment();
-  const projects = outcomes(workspace, workspace.admin);
+  const projects = outcomes(workspace, reader.credentials);
   const expectedOutcomes = new Map<string, string>();
   async function seed(title: string) {
     const outcomeName = `Shared project for ${title}`;

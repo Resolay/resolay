@@ -215,15 +215,13 @@ for (const choice of ["public", "private", "revoked"] as const) {
   test(`New task from Assigned shows me before reading members and handles ${choice} membership`, async ({
     page,
   }) => {
-    const { api, project } = await workspace();
-    const reader = await newReader(api, project);
-    const expected =
-      choice === "public"
-        ? await reader.api.request(createTeamRoute, {
-            body: { ...teamInput("P"), visibility: "public" },
-          })
-        : project;
-    if (choice === "public") makePrivateAfterTest(api, expected.key);
+    const { api } = await workspace();
+    const visibility = choice === "public" ? "public" : "private";
+    const expected = await api.request(createTeamRoute, {
+      body: { ...teamInput("P"), visibility },
+    });
+    if (visibility === "public") makePrivateAfterTest(api, expected.key);
+    const reader = await newReader(api, expected);
     if (choice === "revoked") {
       await api.request(updateUserRoute, {
         params: { id: reader.user.id },
@@ -268,14 +266,18 @@ for (const choice of ["public", "private", "revoked"] as const) {
       expect(writes).toHaveLength(0);
       if (choice === "revoked") {
         await api.request(removeProjectMemberRoute, {
-          params: { key: project.key, actorId: reader.user.id },
+          params: { key: expected.key, actorId: reader.user.id },
         });
+        const members = page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname ===
+            `/api/v1/projects/${expected.key}/members`,
+        );
         roster.resolve();
-        await expect(
-          propertyChip(dialog, "Assignee"),
-        ).toHaveAccessibleDescription("Choose another assignee or Unassigned.");
+        expect((await members).status()).toBe(404);
+        await expect(propertyChip(dialog, "Assignee")).toBeDisabled();
         await field.press("Enter");
-        await expect(propertyChip(dialog, "Assignee")).toBeFocused();
+        await expect(field).toHaveValue(title);
         expect(writes).toHaveLength(0);
       } else {
         roster.resolve();
@@ -318,7 +320,9 @@ test("Browse teams opens a joined team without reading any team members", async 
     .getByRole("listitem")
     .filter({ hasText: hiddenTeam.name });
   await expect(
-    available.getByText("Ask a team owner to add you to their private team."),
+    available.getByText(
+      "You can join any private team. Members will see that you joined.",
+    ),
   ).toBeVisible();
   await expect(
     hiddenRow.getByRole("button", { name: `Join ${hiddenTeam.name}` }),
@@ -354,14 +358,16 @@ test("Assignee puts people before a separate group of agents and keeps every cho
   const team = await owner.api.request(createTeamRoute, {
     body: { ...teamInput("A"), visibility: "private" },
   });
-  const person = await newReader(api, team, "Willow");
+  const person = await newReader(api, project, "Willow");
   const agent = await api.request(createAgentRoute, {
     body: { displayName: "Aster", handle: `aster-${suffix()}` },
   });
-  await owner.api.request(setProjectMemberRoute, {
-    params: { key: team.key, actorId: agent.id },
-    body: { role: "member" },
-  });
+  for (const actorId of [person.user.id, agent.id]) {
+    await owner.api.request(setProjectMemberRoute, {
+      params: { key: team.key, actorId },
+      body: { role: "member" },
+    });
+  }
   const { task } = await owner.api.request(createTaskRoute, {
     body: { projectId: team.id, title: "Sort the seedlings" },
   });

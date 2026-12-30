@@ -30,7 +30,7 @@ async function setupTeam(visibility: TeamVisibility) {
   const team = await owner.api.request(createTeamRoute, {
     body: { key: `B${suffix}`, name: `Beyond ${suffix}`, visibility },
   });
-  makePrivateAfterTest(api, team.key);
+  makePrivateAfterTest(owner.api, team.key);
   const { task } = await owner.api.request(createTaskRoute, {
     body: { projectId: team.id, title: `Public work ${suffix}` },
   });
@@ -198,14 +198,8 @@ test("mentioning an unjoined person in a public team comment suggests and notifi
 test("a mention of a former member still shows their name in the editor and view", async ({
   page,
 }) => {
-  const {
-    api,
-    team,
-    owner,
-    outsider: former,
-    task,
-  } = await setupTeam("private");
-  await api.request(setProjectMemberRoute, {
+  const { team, owner, outsider: former, task } = await setupTeam("private");
+  await owner.api.request(setProjectMemberRoute, {
     params: { key: team.key, actorId: former.user.id },
     body: { role: "member" },
   });
@@ -213,7 +207,7 @@ test("a mention of a former member still shows their name in the editor and view
     params: { ref: task.identifier },
     body: { body: `Handed off from @${former.user.handle}` },
   });
-  await api.request(removeProjectMemberRoute, {
+  await owner.api.request(removeProjectMemberRoute, {
     params: { key: team.key, actorId: former.user.id },
   });
 
@@ -430,11 +424,11 @@ test("Delegate resets to the placeholder when the chosen person disappears from 
     password: passphrases.reader,
     role: "member",
   });
-  await api.request(setProjectMemberRoute, {
+  await owner.api.request(setProjectMemberRoute, {
     params: { key: team.key, actorId: outsider.user.id },
     body: { role: "member" },
   });
-  await api.request(setProjectMemberRoute, {
+  await owner.api.request(setProjectMemberRoute, {
     params: { key: team.key, actorId: twin.id },
     body: { role: "member" },
   });
@@ -457,7 +451,7 @@ test("Delegate resets to the placeholder when the chosen person disappears from 
   await select.selectOption(outsider.user.id);
   await expect(select).toHaveValue(outsider.user.id);
 
-  await api.request(removeProjectMemberRoute, {
+  await owner.api.request(removeProjectMemberRoute, {
     params: { key: team.key, actorId: outsider.user.id },
   });
   await page.clock.setFixedTime(Date.now() + 31_000);

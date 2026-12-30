@@ -12,6 +12,7 @@ import {
   addAgent,
   addAgentCreatedBy,
   agentToken,
+  joinAsOwner,
   setMember,
   setUpWorkspace,
   type Workspace,
@@ -284,9 +285,10 @@ describe("events that involve an agent", () => {
     const workspace = await setUpWorkspace();
     const alice = { ...(await person(workspace, "alice")), handle: "alice" };
     const eng = await projectWithStatuses(workspace, alice.credentials, "ENG");
+    await joinAsOwner(workspace, eng.key);
     const coder = await agentWithWebhook(workspace, "coder");
     const from = await lastSeq(workspace);
-    await setMember(workspace, "ENG", coder.id);
+    await setMember(workspace, "ENG", coder.id, "member", alice.credentials);
 
     const held = await newTask(workspace, alice.credentials, {
       projectId: eng.id,
@@ -381,7 +383,7 @@ describe("events that involve an agent", () => {
     const alice = await person(workspace, "alice");
     const eng = await projectWithStatuses(workspace, alice.credentials, "ENG");
     const coder = await agentWithWebhook(workspace, "coder");
-    await setMember(workspace, "ENG", coder.id);
+    await setMember(workspace, "ENG", coder.id, "member", alice.credentials);
     const task = await newTask(workspace, alice.credentials, {
       projectId: eng.id,
       title: "Ship",
@@ -398,13 +400,15 @@ describe("events that involve an agent", () => {
     expect(delivered.map((event) => event.type)).toEqual(["comment.created"]);
   });
 
-  test("a hand-off context names a neighbor in a project the agent has not joined only as a hidden placeholder, while a workspace admin reads it", async () => {
+  test("a hand-off context names a neighbor in a project the agent has not joined only as a hidden placeholder, while a workspace owner who joined both teams reads it", async () => {
     const workspace = await setUpWorkspace();
     const alice = await person(workspace, "alice");
     const eng = await projectWithStatuses(workspace, alice.credentials, "ENG");
     const ops = await projectWithStatuses(workspace, alice.credentials, "OPS");
+    await joinAsOwner(workspace, "ENG");
+    await joinAsOwner(workspace, "OPS");
     const coder = await agentWithWebhook(workspace, "coder");
-    await setMember(workspace, "ENG", coder.id);
+    await setMember(workspace, "ENG", coder.id, "member", alice.credentials);
     const from = await lastSeq(workspace);
     const task = await newTask(workspace, alice.credentials, {
       projectId: eng.id,
@@ -541,11 +545,12 @@ describe("involvesOwner under concurrency", () => {
       alice.credentials,
       "ENG",
     );
-    await setMember(workspace, "ENG", bob.id);
+    await joinAsOwner(workspace, project.key);
+    await setMember(workspace, "ENG", bob.id, "member", alice.credentials);
     const coder = await agentWithWebhook(workspace, "coder");
     const reviewer = await agentWithWebhook(workspace, "reviewer");
-    await setMember(workspace, "ENG", coder.id);
-    await setMember(workspace, "ENG", reviewer.id);
+    await setMember(workspace, "ENG", coder.id, "member", alice.credentials);
+    await setMember(workspace, "ENG", reviewer.id, "member", alice.credentials);
     const people: Someone[] = [alice, bob, coder, reviewer];
 
     await fc.assert(

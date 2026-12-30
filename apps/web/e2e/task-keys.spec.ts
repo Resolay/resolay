@@ -7,6 +7,7 @@ import {
   createTaskRoute,
   createViewPreferencesRoute,
   getTaskRoute,
+  joinTeamRoute,
   type Task,
   updateTaskRoute,
   updateUserRoute,
@@ -331,7 +332,7 @@ test("the command menu of a task assigns, labels, delegates, adds a sub-task and
   await expect(comment).toBeInViewport({ ratio: 1 });
 });
 
-test("a workspace owner outside a private team is not offered Assign to me, and I leaves the task as it is", async ({
+test("a workspace owner cannot use task shortcuts in a private team before joining it", async ({
   page,
 }) => {
   const { api, me, stored } = await team();
@@ -344,11 +345,18 @@ test("a workspace owner outside a private team is not offered Assign to me, and 
   });
   await installApiSession(page, api);
   await open(page, `/tasks/${task.identifier}`);
+  await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
+  const blocked = patchesOf(page);
+  await page.keyboard.press("i");
+  await page.keyboard.press("p");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  expect(blocked).toEqual([]);
+  await api.request(joinTeamRoute, { params: { key: shed.key } });
+  await open(page, `/tasks/${task.identifier}`);
   const offered = await commandsOf(page, task.identifier);
   expect(offered).toContain("Change assignee…");
-  expect(offered).not.toContain("Assign to me");
+  expect(offered).toContain("Assign to me");
   const focusedMenu = page.locator('[role="menu"]:focus-within');
-  await page.keyboard.press("i");
   await page.keyboard.press("p");
   await expect(focusedMenu).toBeVisible();
   await page.keyboard.type("High");
@@ -362,7 +370,6 @@ test("a workspace owner outside a private team is not offered Assign to me, and 
   await expect(page.locator("a[data-row]")).toBeVisible();
   await page.keyboard.press("j");
   await expect(page.locator("a[data-row]")).toBeFocused();
-  await page.keyboard.press("i");
   await page.keyboard.press("p");
   await expect(focusedMenu).toBeVisible();
   await page.keyboard.type("Low");

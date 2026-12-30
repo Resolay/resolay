@@ -22,7 +22,6 @@ import {
 import { auditCutoff } from "../../auth/audit.ts";
 import { liveGrant } from "../../auth/oauth/grant-access.ts";
 import { outcomeVisibility } from "../../db/outcome-visibility.ts";
-import { reachesEveryTeam, visitsPublicTeams } from "../../db/projects.ts";
 import {
   connectionEvent,
   event,
@@ -41,7 +40,7 @@ import {
 } from "../../events/matching.ts";
 import { viewerOfCaller } from "../../events/viewer.ts";
 import type { AppDependencies } from "../app.ts";
-import { type AppEnv, authorize, authorizeHuman } from "../caller.ts";
+import { type AppEnv, authorize, authorizeHumanVisit } from "../caller.ts";
 import { decodeCursor, pageOf, unknownCursor } from "../pagination.ts";
 import { problem } from "../problem.ts";
 
@@ -174,20 +173,13 @@ export function registerEventRoutes(
   });
 
   app.openapi(listConnectionEventsRoute, async (c) => {
-    const auth = authorizeHuman(c, "admin");
+    const auth = await authorizeHumanVisit(c, db, "admin");
     if ("denied" in auth) return auth.denied;
     const { taskId, cursor, limit } = c.req.valid("query");
     const start = decodeCursor(cursor);
     if (!start.valid) return problem(c, "validation", { errors: start.errors });
     const { after } = start;
-    const caller = {
-      ...auth.caller,
-      visits: await visitsPublicTeams(db, auth.caller),
-    };
-    const visible = or(
-      reachesEveryTeam(caller),
-      sql`exists (select 1 from ${task} where ${task.id} = ${connectionEvent.taskId} and ${readableBy(caller)})`,
-    );
+    const visible = sql`exists (select 1 from ${task} where ${task.id} = ${connectionEvent.taskId} and ${readableBy(auth.caller)})`;
     const [last] =
       after === null
         ? []

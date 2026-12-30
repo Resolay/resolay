@@ -340,7 +340,11 @@ for (const width of [1280, 390]) {
     for (let index = 2; index <= 29; index++) {
       last = await createTeam(String(index).padStart(2, "0"));
     }
-    const member = await newReader(api, team);
+    const member = await newReader(api, project);
+    await owner.api.request(setProjectMemberRoute, {
+      params: { key: team.key, actorId: member.user.id },
+      body: { role: "member" },
+    });
     await owner.api.request(createFavoriteRoute, {
       body: { type: "team", id: team.id },
     });

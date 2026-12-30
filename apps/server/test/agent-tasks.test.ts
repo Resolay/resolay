@@ -85,7 +85,13 @@ test("agent-tasks matches the union of per-agent task lists across callers and f
       )
     ).status,
   ).toBe(200);
-  await setMember(workspace, privateTeam.key, member.id);
+  await setMember(
+    workspace,
+    privateTeam.key,
+    member.id,
+    "member",
+    lead.credentials,
+  );
 
   const alpha = await addAgent(workspace, "alpha");
   const beta = await addAgent(workspace, "beta");
@@ -93,8 +99,20 @@ test("agent-tasks matches the union of per-agent task lists across callers and f
   const idle = await addAgent(workspace, "idle");
   const agentIds = [alpha.id, beta.id, former.id, idle.id];
   for (const agent of [alpha, beta, former, idle]) {
-    await setMember(workspace, publicTeam.key, agent.id);
-    await setMember(workspace, privateTeam.key, agent.id);
+    await setMember(
+      workspace,
+      publicTeam.key,
+      agent.id,
+      "member",
+      lead.credentials,
+    );
+    await setMember(
+      workspace,
+      privateTeam.key,
+      agent.id,
+      "member",
+      lead.credentials,
+    );
   }
   const agentCreds = await agentToken(workspace, alpha, [
     "read",
@@ -215,7 +233,7 @@ test("agent-tasks matches the union of per-agent task lists across callers and f
       creds: visitor.credentials,
       canSeePrivView: false,
     },
-    { name: "workspace owner", creds: admin, canSeePrivView: true },
+    { name: "workspace owner", creds: admin, canSeePrivView: false },
     { name: "agent credential", creds: agentCreds, canSeePrivView: true },
   ];
 

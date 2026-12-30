@@ -294,10 +294,7 @@ export async function storedTeamRefusal(
   const [access] = await storedTeams(db, caller).where(
     and(eq(project.id, id), or(isNull(project.deletedAt), beforeDeadline)),
   );
-  if (
-    !access ||
-    (!access.manages && !access.joined && access.row.visibility === "private")
-  )
+  if (!access || (!access.joined && access.row.visibility === "private"))
     return { problem: "not-found" };
   return access.manages ? null : { problem: "forbidden" };
 }

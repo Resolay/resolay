@@ -159,7 +159,7 @@ describe("notification settings", () => {
       ada.credentials,
       "ENG",
     );
-    await setMember(workspace, "ENG", bob.id);
+    await setMember(workspace, "ENG", bob.id, "member", ada.credentials);
     const off = { desktop: false, mobile: false, email: false };
     await patchSettings(workspace, bob.credentials, {
       notificationCategoryPreferences: Object.fromEntries(

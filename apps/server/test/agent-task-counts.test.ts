@@ -41,9 +41,21 @@ async function setUpCounts() {
   const former = await addAgent(workspace, "former");
   const agents = [coordinator, worker, former];
   for (const agent of agents) {
-    await setMember(workspace, publicTeam.key, agent.id);
+    await setMember(
+      workspace,
+      publicTeam.key,
+      agent.id,
+      "member",
+      lead.credentials,
+    );
   }
-  await setMember(workspace, privateTeam.key, worker.id);
+  await setMember(
+    workspace,
+    privateTeam.key,
+    worker.id,
+    "member",
+    lead.credentials,
+  );
   const agent = await agentToken(workspace, coordinator, ["read"]);
   const counts = async (as: Credentials) => {
     const response = await send(app, "GET", "/api/v1/agent-task-counts", {
@@ -116,7 +128,7 @@ test("agent counts match visible open held work for each credential", async () =
   expect(fromVisitor).toEqual(visible);
   expect(fromAgent).toEqual(visible);
   expect(fromKey).toEqual({ open: 0, blocked: 0 });
-  expect(fromAdmin).toEqual({ open: 4, blocked: 1 });
+  expect(fromAdmin).toEqual(visible);
   const listed = (
     await Promise.all(
       agents.map(async ({ id }) => {

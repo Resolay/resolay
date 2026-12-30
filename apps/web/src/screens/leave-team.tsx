@@ -27,8 +27,7 @@ export function LeaveTeam({ team, showPages, sidebar }: Props) {
   const left = useRef(false);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const staysVisible =
-    team.visibility === "public" || me.workspaceRole === "owner";
+  const staysVisible = team.visibility === "public";
   const leave = useMutation({
     mutationFn: () => removeMember(team.key, me.id),
     onSuccess: async () => {

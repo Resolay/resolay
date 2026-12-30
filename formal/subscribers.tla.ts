@@ -1,40 +1,42 @@
 type Subscribe = {
-  sawOwner: boolean;
-  owner: boolean | null;
+  sawActive: boolean;
+  active: boolean | null;
   member: boolean | null;
   admitted: boolean | null;
 };
 
 const mutation = {};
 const subscribeOptions = {
-  trustRoleBeforeWait: false,
+  trustAccountBeforeWait: false,
   decideByFreeRead: false,
   ...mutation,
 };
 
-let owner = true;
+let active = true;
 let joined = false;
 let subscribe: Subscribe | null = null;
-let demoting = false;
+let changing = false;
 let removing = false;
 let admittedReader: boolean | null = null;
 
 export const beginSubscribe = () => {
   if (subscribe) return;
   admittedReader = null;
-  subscribe = { sawOwner: owner, owner: null, member: null, admitted: null };
+  subscribe = { sawActive: active, active: null, member: null, admitted: null };
 };
 
-export const lockRole = () => {
-  if (!subscribe || subscribe.owner !== null || demoting) return;
+export const lockAccount = () => {
+  if (!subscribe || subscribe.active !== null || changing) return;
   subscribe = {
     ...subscribe,
-    owner: subscribeOptions.trustRoleBeforeWait ? subscribe.sawOwner : owner,
+    active: subscribeOptions.trustAccountBeforeWait
+      ? subscribe.sawActive
+      : active,
   };
 };
 
 export const lockMembership = () => {
-  if (!subscribe || subscribe.owner === null || subscribe.member !== null) {
+  if (!subscribe || subscribe.active === null || subscribe.member !== null) {
     return;
   }
   if (removing) return;
@@ -46,24 +48,24 @@ export const decide = () => {
     return;
   }
   const member = subscribeOptions.decideByFreeRead ? joined : subscribe.member;
-  subscribe = { ...subscribe, admitted: subscribe.owner || member };
+  subscribe = { ...subscribe, admitted: subscribe.active && member };
 };
 
 export const commitSubscribe = () => {
   if (!subscribe || subscribe.admitted === null) return;
-  if (subscribe.admitted) admittedReader = owner || joined;
+  if (subscribe.admitted) admittedReader = active && joined;
   subscribe = null;
 };
 
-export const lockRoleForChange = () => {
-  if (demoting || (subscribe && subscribe.owner !== null)) return;
-  demoting = true;
+export const lockAccountForChange = () => {
+  if (changing || (subscribe && subscribe.active !== null)) return;
+  changing = true;
 };
 
-export const commitRoleChange = () => {
-  if (!demoting) return;
-  owner = !owner;
-  demoting = false;
+export const commitAccountChange = () => {
+  if (!changing) return;
+  active = !active;
+  changing = false;
 };
 
 export const join = () => {

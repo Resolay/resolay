@@ -168,7 +168,7 @@ test.each(["public", "private"] as const)(
     await fanOutNotifications(database(pool));
     for (const [reader, canRead, narrow] of [
       [admin, true],
-      [unjoinedOwner.credentials, true],
+      [unjoinedOwner.credentials, visibility === "public"],
       [member.credentials, true],
       [adminVisitor.credentials, visibility === "public"],
       [visitor.credentials, visibility === "public"],
@@ -231,7 +231,7 @@ test.each(["public", "private"] as const)(
     await fanOutNotifications(database(pool));
     for (const [reader, canRead] of [
       [admin, true],
-      [unjoinedOwner.credentials, true],
+      [unjoinedOwner.credentials, visibility === "public"],
       [member.credentials, true],
       [agentKey, true],
       [visitor.credentials, visibility === "public"],
@@ -265,14 +265,19 @@ test.each(["public", "private"] as const)(
     await transition(workspace, team, deleted, ownerId);
     const removal = await transition(workspace, team, purged, ownerId);
     const result = await listed(workspace, admin, start, lifecycleQuery);
-    expect(result.data.map(({ type }) => type)).toEqual([
+    expect(result).toEqual({ data: [], lastSeq: removal });
+    const { rows } = await pool.query(
+      "select type, actor_kind, data from event where project_id=$1 and seq>$2 and type=any($3) order by seq",
+      [team.id, start, lifecycle],
+    );
+    expect(rows.map(({ type }) => type)).toEqual([
       deleted,
       restored,
       deleted,
       purged,
     ]);
-    expect(result.data.at(-1)).toMatchObject({
-      actor: { kind: "system" },
+    expect(rows.at(-1)).toMatchObject({
+      actor_kind: "system",
       data: { teamId: team.id },
     });
     for (const reader of [member, visitor, former, adminVisitor]) {

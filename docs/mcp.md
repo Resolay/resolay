@@ -198,7 +198,7 @@ Every answer under `/oauth/`, the consent page included, carries `Content-Securi
 
 A workspace admin connects a client as an agent by choosing the agent under **Connect as**. The client then works as that agent: `whoami` names the agent, its changes carry the agent's name, and it reads the Teams the agent belongs to, not those of the admin. Adding the agent to a Team or removing it takes effect on the next request, without a new approval.
 
-The server checks the choice again when the admin presses **Approve**. When the person is no longer a workspace admin, the agent was deactivated or does not exist, or the agent is in a private Team that a workspace admin who is not an owner has not joined, the browser shows an error page and nothing is connected, not even as the person.
+The server checks the choice again when the admin presses **Approve**. When the person is no longer a workspace admin, the agent was deactivated or does not exist, or the agent is in a private Team that the approving workspace owner or admin has not joined, the browser shows an error page and nothing is connected, not even as the person.
 
 The connection belongs to the admin who approved it. It ends when that admin is deactivated, stops being a workspace admin, or goes from workspace owner to admin, when `resolay-server admin reset-password` resets their password, or when the agent is deactivated. None of these comes back when the change is undone. Work that must go on without that person uses the agent's [client credentials](agents.md) instead.
 

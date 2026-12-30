@@ -1,13 +1,8 @@
 import type { OutcomeId, ProjectId, TaskChange } from "@resolay/schema";
-import { and, eq, exists, isNull, or, type SQL, sql } from "drizzle-orm";
+import { and, eq, exists, isNull, type SQL, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import type { Queryable } from "./client.ts";
-import {
-  accountOf,
-  reachesEveryTeam,
-  readsTeam,
-  type TeamReader,
-} from "./projects.ts";
+import { accountOf, readsTeam, type TeamReader } from "./projects.ts";
 import { actor, outcomeTeam, task } from "./schema.ts";
 
 function activeActor(db: Queryable, reader: TeamReader) {
@@ -44,10 +39,7 @@ export const canReadOutcome = (
 export function shownTaskOutcome(db: Queryable, reader: TeamReader) {
   const visible = and(
     activeActor(db, reader),
-    or(
-      reachesEveryTeam(reader),
-      exists(outcomeMemberships(db, reader, task.outcomeId)),
-    ),
+    exists(outcomeMemberships(db, reader, task.outcomeId)),
   );
   return sql<OutcomeId | null>`case when ${visible} then ${task.outcomeId} end`;
 }

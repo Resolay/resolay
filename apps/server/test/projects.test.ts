@@ -13,6 +13,7 @@ import {
   addUser,
   agentToken,
   createProject,
+  joinAsOwner,
   oauthToken,
   personalToken,
   setMember,
@@ -25,12 +26,16 @@ async function me(workspace: Workspace, as: Credentials) {
   return User.parse(sent.body);
 }
 
-async function members(workspace: Workspace, key: string) {
+async function members(
+  workspace: Workspace,
+  key: string,
+  as: Credentials = workspace.admin,
+) {
   const sent = await send(
     workspace.app,
     "GET",
     `/api/v1/projects/${key}/members`,
-    { as: workspace.admin },
+    { as },
   );
   expect(sent.status).toBe(200);
   return (sent.body as { data: unknown[] }).data.map((row) =>
@@ -38,12 +43,16 @@ async function members(workspace: Workspace, key: string) {
   );
 }
 
-async function events(workspace: Workspace, types: string) {
+async function events(
+  workspace: Workspace,
+  types: string,
+  as: Credentials = workspace.admin,
+) {
   const sent = await send(
     workspace.app,
     "GET",
     `/api/v1/events?types=${types}`,
-    { as: workspace.admin },
+    { as },
   );
   return EventsPage.parse(sent.body).data;
 }
@@ -151,7 +160,10 @@ describe("projects", () => {
       myRole: "admin",
     });
     expect(
-      (await members(workspace, "ENG")).map((m) => [m.actor.id, m.role]),
+      (await members(workspace, "ENG", mia.credentials)).map((m) => [
+        m.actor.id,
+        m.role,
+      ]),
     ).toEqual([[mia.id, "admin"]]);
     const statuses = await send(
       workspace.app,
@@ -181,9 +193,9 @@ describe("projects", () => {
     const workspace = await setUpWorkspace();
     const mia = await addUser(workspace, "mia");
     const created = await createProject(workspace, mia.credentials, "ENG");
-    const appended = (await events(workspace, "project.*,status.*")).filter(
-      (event) => event.projectId === created.id,
-    );
+    const appended = (
+      await events(workspace, "project.*,status.*", mia.credentials)
+    ).filter((event) => event.projectId === created.id);
     expect(appended.map((event) => [event.type, event.actor.id])).toEqual([
       ["project.created", mia.id],
       ["project.member_added", mia.id],
@@ -221,7 +233,7 @@ describe("projects", () => {
     expect(malformed.status).toBe(400);
   });
 
-  test("a user lists the projects they joined, and a workspace admin lists every project", async () => {
+  test("members and workspace owners list only the private teams they joined", async () => {
     const workspace = await setUpWorkspace();
     const mia = await addUser(workspace, "mia");
     const noah = await addUser(workspace, "noah");
@@ -236,11 +248,7 @@ describe("projects", () => {
         .map((project) => [project.key, project.myRole]);
     };
     expect(await list(mia.credentials)).toEqual([["ENG", "admin"]]);
-    expect(await list(workspace.admin)).toEqual([
-      ["ACM", "admin"],
-      ["ENG", null],
-      ["OPS", null],
-    ]);
+    expect(await list(workspace.admin)).toEqual([["ACM", "admin"]]);
   });
 
   test("the project list pages with a cursor", async () => {
@@ -322,18 +330,22 @@ describe("projects", () => {
     }
   });
 
-  test("a workspace admin manages a project without joining it", async () => {
+  test("a workspace owner manages a team after joining it", async () => {
     const workspace = await setUpWorkspace();
     const mia = await addUser(workspace, "mia");
     const noah = await addUser(workspace, "noah");
     await createProject(workspace, mia.credentials, "ENG");
     const as = workspace.admin;
+    await joinAsOwner(workspace, "ENG");
     const patched = await send(workspace.app, "PATCH", "/api/v1/projects/ENG", {
       as,
       body: { name: "Engineering" },
     });
     expect(patched.status).toBe(200);
-    expect(patched.body).toMatchObject({ name: "Engineering", myRole: null });
+    expect(patched.body).toMatchObject({
+      name: "Engineering",
+      myRole: "member",
+    });
     const added = await send(
       workspace.app,
       "PUT",
@@ -349,9 +361,9 @@ describe("projects", () => {
     );
     expect(status.status).toBe(201);
     const root = await me(workspace, as);
-    expect(
-      (await members(workspace, "ENG")).map((m) => m.actor.id),
-    ).not.toContain(root.id);
+    expect((await members(workspace, "ENG")).map((m) => m.actor.id)).toContain(
+      root.id,
+    );
   });
 
   test("PATCH changes the name and agent guidance, and appends project.updated with the previous values", async () => {
@@ -408,7 +420,7 @@ describe("projects", () => {
 });
 
 describe("project members", () => {
-  test("a workspace admin's token changes a role in a project the admin has not joined only with the admin scope", async () => {
+  test("a workspace owner's token changes a team role only after joining and with the admin scope", async () => {
     const workspace = await setUpWorkspace();
     const mia = await addUser(workspace, "mia");
     const noah = await addUser(workspace, "noah");
@@ -434,6 +446,9 @@ describe("project members", () => {
     ]);
     expect(await request("PUT", limited, { role: "admin" })).toBe(404);
     expect(await request("DELETE", limited)).toBe(404);
+    expect(await request("PUT", full, { role: "admin" })).toBe(404);
+    await joinAsOwner(workspace, "OPS");
+    expect(await request("PUT", limited, { role: "admin" })).toBe(403);
     expect(await roleOfNoah()).toBe("member");
     expect(await request("PUT", full, { role: "admin" })).toBe(200);
     expect(await roleOfNoah()).toBe("admin");
@@ -536,7 +551,7 @@ describe("project members", () => {
     const mia = await addUser(workspace, "mia");
     const noah = await addUser(workspace, "noah");
     const project = await createProject(workspace, mia.credentials, "ENG");
-    await setMember(workspace, "ENG", noah.id);
+    await setMember(workspace, "ENG", noah.id, "member", mia.credentials);
     const left = await send(
       workspace.app,
       "DELETE",
@@ -549,7 +564,7 @@ describe("project members", () => {
     });
     expect(after.status).toBe(404);
     const [removed] = (
-      await events(workspace, "project.member_removed")
+      await events(workspace, "project.member_removed", mia.credentials)
     ).filter((event) => event.projectId === project.id);
     expect(removed).toMatchObject({
       actor: { id: noah.id },

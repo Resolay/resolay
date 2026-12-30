@@ -7,6 +7,7 @@ import { type Credentials, send } from "./client.ts";
 import {
   changeVisibility,
   createProject,
+  joinAsOwner,
   setMember,
   setUpWorkspace,
   type Workspace,
@@ -47,6 +48,8 @@ async function setUp() {
   const bob = await person(workspace, "bob");
   const eng = await createProject(workspace, alice.credentials, "ENG");
   const ops = await createProject(workspace, alice.credentials, "OPS");
+  await joinAsOwner(workspace, "ENG");
+  await joinAsOwner(workspace, "OPS");
   await setMember(workspace, "ENG", bob.id);
   const seenBy = async (as: Credentials, change: () => Promise<unknown>) => {
     await fanOutNotifications(database(workspace.pool));

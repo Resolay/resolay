@@ -1,14 +1,9 @@
 import {
-  createProjectChatIntegrationRoute,
   createProjectRoute,
-  createWebhookRoute,
   getProjectRoute,
   listAuditEntriesRoute,
-  problemMediaType,
-  problemType,
   setProjectMemberRoute,
   updateUserRoute,
-  updateWebhookRoute,
   type WorkspaceRoleWithOwner,
 } from "@resolay/schema";
 import { type Client, ProblemError } from "@resolay/sdk";
@@ -126,8 +121,8 @@ test("an admin who is not an owner manages members and agents, sees no owner-onl
   expect(await refusal(noa.api.request(getProjectRoute, { params }))).toBe(
     "not-found",
   );
-  expect((await olga.api.request(getProjectRoute, { params })).id).toBe(
-    team.id,
+  expect(await refusal(olga.api.request(getProjectRoute, { params }))).toBe(
+    "not-found",
   );
   await page.goto("/teams");
   await page.getByRole("button", { name: `Join ${team.name}` }).click();
@@ -145,36 +140,13 @@ test("an admin who is not an owner manages members and agents, sees no owner-onl
   );
 });
 
-test("an owner makes a member an owner, and the dialog that makes an owner an admin lists what they set up in private teams they have not joined", async ({
+test("an owner changes workspace roles without changing private team membership", async ({
   emptyWorkspace: { page, url },
 }) => {
   const { api } = await workspace(url);
   const olga = await personWithRole(api, "owner", url);
   const mia = await personWithRole(api, "member", url);
   const team = await privateTeamOf(mia);
-  await olga.api.request(createWebhookRoute, {
-    body: {
-      resource: "team",
-      teamId: team.id,
-      url: `http://127.0.0.1:9/${suffix()}`,
-    },
-  });
-  const paused = await olga.api.request(createWebhookRoute, {
-    body: {
-      resource: "team",
-      teamId: team.id,
-      url: `http://127.0.0.1:9/${suffix()}`,
-    },
-  });
-  await olga.api.request(updateWebhookRoute, {
-    params: { id: paused.id },
-    body: { disabledReason: "paused" },
-  });
-  await olga.api.request(createProjectChatIntegrationRoute, {
-    params: { key: team.key },
-    body: { target: "discord", url: `http://127.0.0.1:9/${suffix()}` },
-  });
-
   await openSignedIn(page, api);
   const table = await openMembers(page);
   const promotion = await changeRoleOf(page, table, mia);
@@ -188,46 +160,14 @@ test("an owner makes a member an owner, and the dialog that makes an owner an ad
   await promotion.getByRole("button", { name: "Save" }).click();
   await expect(rowOf(table, mia).getByRole("cell").nth(1)).toHaveText("Owner");
 
-  const webhooks = /\/api\/v1\/webhooks(\?|$)/;
-  let answer = () => {};
-  const held = new Promise<void>((resolve) => {
-    answer = resolve;
-  });
-  let holding = true;
-  await page.route(webhooks, async (route) => {
-    if (!holding) return route.fallback();
-    await held;
-    await route.fulfill({
-      status: 404,
-      contentType: problemMediaType,
-      body: JSON.stringify({
-        type: problemType("not-found"),
-        title: "Not found",
-        status: 404,
-      }),
-    });
-  });
   const demotion = await changeRoleOf(page, table, olga);
   const save = demotion.getByRole("button", { name: "Save" });
-  const kept = demotion.getByRole("listitem");
-  await expect(kept).toHaveCount(0);
   await demotion
     .getByLabel("Role", { exact: true })
     .selectOption({ label: "Admin" });
-  await expect(demotion.getByRole("status")).toContainText("Checking what");
-  await expect(save).toBeDisabled();
-  answer();
-  const retry = demotion.getByRole("button", { name: "Try again" });
-  await expect(retry).toBeVisible();
-  await expect(demotion.getByRole("alert")).toBeVisible();
-  await expect(save).toBeDisabled();
-  holding = false;
-  await retry.click();
-  await expect(kept).toHaveText([
-    new RegExp(`^${team.name}: webhook .*, Enabled$`),
-    new RegExp(`^${team.name}: webhook .*, Disabled$`),
-    new RegExp(`^${team.name}: chat channel .*, Enabled$`),
-  ]);
+  await expect(demotion).toContainText(
+    "Their team memberships will stay the same.",
+  );
   await save.click();
   await expect(rowOf(table, olga).getByRole("cell").nth(1)).toHaveText("Admin");
   expect(
@@ -237,7 +177,7 @@ test("an owner makes a member an owner, and the dialog that makes an owner an ad
   ).toBe("not-found");
 });
 
-test("the member list of a private team names the workspace owners and admins in it and says that workspace owners can view it, also at 390 pixels wide", async ({
+test("the member list of a private team names the workspace owners and admins in it, also at 390 pixels wide", async ({
   page,
 }) => {
   const { api } = await workspace();
@@ -268,7 +208,9 @@ test("the member list of a private team names the workspace owners and admins in
       ).toBeInViewport({ ratio: 1 });
     }
     await expect(rowFor(lead)).not.toContainText("Workspace");
-    await expect(members).toContainText("Workspace owners can view this team.");
+    await expect(members).not.toContainText(
+      "Workspace owners can view this team.",
+    );
     await expectNoHorizontalScroll(page);
   }
 });

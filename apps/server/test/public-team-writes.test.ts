@@ -10,6 +10,7 @@ import {
   addUser,
   changeVisibility,
   createProject,
+  joinAsOwner,
   personalToken,
   setMember,
   setUpWorkspace,
@@ -842,6 +843,7 @@ test("a favorite of a public team added with an admin's token answers 404 when t
 async function naming() {
   const team = await openTeam();
   const { workspace, noah, vera, ops, shared } = team;
+  await joinAsOwner(workspace, ops.key);
   const mia = await person(workspace, "mia");
   const as = noah.credentials;
   const mention = "@mia";

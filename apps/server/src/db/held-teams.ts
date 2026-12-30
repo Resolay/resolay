@@ -6,7 +6,7 @@ import type {
   TeamVisibility,
 } from "@resolay/schema";
 import { and, asc, eq, inArray, isNull, or, type SQL } from "drizzle-orm";
-import { actsAsWorkspaceOwner, type Reader } from "../auth/scopes.ts";
+import type { Reader } from "../auth/scopes.ts";
 import type { Queryable, Transaction } from "./client.ts";
 import { holdCallerRole, lockTaskGraph, lockTeams } from "./locks.ts";
 import { type ProjectLookup, projectFor } from "./projects.ts";
@@ -113,13 +113,11 @@ export async function holdTeams(
     .where(and(inArray(actor.id, ids), isNull(actor.deactivatedAt)));
   const active = new Map(actors.map(({ id, kind }) => [id, kind]));
   if (!active.has(me)) return null;
-  const every = actsAsWorkspaceOwner(caller) ? activeIds : [];
   const mine = joined.filter((row) => row.actorId === me);
   return {
     teams,
     open,
     reached: new Set([
-      ...every,
       ...mine.map(({ teamId }) => teamId),
       ...(caller.visits ? open : []),
     ]),

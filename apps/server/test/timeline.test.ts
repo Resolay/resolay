@@ -43,7 +43,13 @@ async function team(): Promise<TestProject> {
     `L${projects}`,
   );
   for (const member of [bob.id, coder.id, reviewer.id]) {
-    await setMember(workspace, project.key, member);
+    await setMember(
+      workspace,
+      project.key,
+      member,
+      "member",
+      alice.credentials,
+    );
   }
   return project;
 }

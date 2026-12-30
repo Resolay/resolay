@@ -14,6 +14,7 @@ import {
   agentToken,
   changeVisibility,
   createProject,
+  joinAsOwner,
   personalToken,
   setMember,
   setUpWorkspace,
@@ -168,6 +169,7 @@ test("a change writes one public event and one audit entry in both directions, a
   const lead = await person(workspace, "lead");
   const noah = await person(workspace, "noah");
   const team = await createProject(workspace, lead.credentials, "ENG");
+  await joinAsOwner(workspace, team.key);
   await newTask(workspace, lead.credentials, {
     projectId: team.id,
     title: "Written while private",
@@ -243,9 +245,9 @@ test("only a person who manages the team changes its visibility, and neither an 
   const joined = await adminWhoIsNotAnOwner(workspace, "joined");
   const bot = await addAgent(workspace, "bot");
   const team = await createProject(workspace, lead.credentials, "ENG");
-  await setMember(workspace, "ENG", mia.id);
-  await setMember(workspace, "ENG", joined.id);
-  await setMember(workspace, "ENG", bot.id, "admin");
+  await setMember(workspace, "ENG", mia.id, "member", lead.credentials);
+  await setMember(workspace, "ENG", joined.id, "member", lead.credentials);
+  await setMember(workspace, "ENG", bot.id, "admin", lead.credentials);
   const token = (as: Credentials, ...scopes: Scope[]) =>
     personalToken(workspace, as, ["read", "tasks:write", ...scopes]);
   const mcp = { "Resolay-Client": "mcp" };
@@ -257,8 +259,12 @@ test("only a person who manages the team changes its visibility, and neither an 
   ][] = [
     ["team owner", lead.credentials, null],
     ["team owner's token", await token(lead.credentials), null],
-    ["workspace owner", admin, null],
-    ["workspace owner's token with admin", await token(admin, "admin"), null],
+    ["workspace owner", admin, "not-found"],
+    [
+      "workspace owner's token with admin",
+      await token(admin, "admin"),
+      "not-found",
+    ],
     ["workspace owner's token", await token(admin), "not-found"],
     ["joined admin", joined.credentials, null],
     ["joined admin's token", await token(joined.credentials), "forbidden"],

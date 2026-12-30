@@ -170,7 +170,7 @@ test("a lost answer replays only for the same manager and each change has one ev
   refused(await remove(token, as, null), "validation");
   refused(await restore(1, as, null), "validation");
   refused(await remove(token, as, "wrong", "OPS"), "team-changed");
-  refused(await remove(token, admin), "team-changed");
+  refused(await remove(token, admin), "not-found");
   const first = receipt(await deleting());
   expect(first).toMatchObject({ teamId: id, generation: 1 });
   const replay = await deleting();
@@ -230,7 +230,7 @@ test("a lost answer replays only for the same manager and each change has one ev
     ).rows,
   ).toEqual([{ action: "teamDelete" }, { action: "teamRestore" }]);
   refused(await remove(token, as), "team-changed");
-  await setMember(workspace, key, owner.id, "member");
+  await setMember(workspace, key, owner.id, "member", as);
   for (const retry of [deleting, restoring])
     refused(await retry(), "forbidden");
   await pool.query("delete from project_member where project_id=$1", [id]);
@@ -259,7 +259,7 @@ test.each(["private", "public"] as const)(
     await setMember(workspace, key, bot.id, "admin");
     const hidden = visibility === "private" ? 404 : 403;
     for (const [who, status] of [
-      [owner, 409],
+      [owner, hidden],
       [manager, 409],
       [joined, 409],
       [member, 403],
@@ -301,7 +301,7 @@ test.each(["private", "public"] as const)(
       joined.id,
     ]);
     const head = await lastSeq(workspace);
-    receipt(await restore(1, owner.credentials));
+    receipt(await restore(1, admin));
     expect(
       (
         await pool.query(

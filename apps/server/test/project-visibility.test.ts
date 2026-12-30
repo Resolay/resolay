@@ -211,15 +211,20 @@ describe("webhook payloads for a member", () => {
   test("a ping reaches a webhook whose owner is a member of no Team", async () => {
     const workspace = await setUpWorkspace();
     const receiver = await startReceiver();
-    await memberWithWebhook(workspace, receiver, ["task.created"]);
-    const { rows } = await workspace.pool.query<{ id: string }>(
-      "SELECT id FROM webhook_subscription",
+    const creator = await addUser(workspace, "mia", "admin");
+    const { id } = await subscribe(
+      workspace,
+      creator.credentials,
+      receiver.url,
+      {
+        types: ["task.created"],
+      },
     );
     const pinged = await send(
       workspace.app,
       "POST",
-      `/api/v1/webhooks/${rows[0]?.id}/ping`,
-      { as: workspace.admin },
+      `/api/v1/webhooks/${id}/ping`,
+      { as: creator.credentials },
     );
     expect(pinged.status).toBe(202);
     expect(

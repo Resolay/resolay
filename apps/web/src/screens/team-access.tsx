@@ -314,7 +314,7 @@ function CloseTeam({ project, change }: DialogProps) {
   return (
     <DialogContent
       title={`Make ${project.name} private?`}
-      description="Everyone who has not joined, except workspace owners, loses access at once. Tasks delegated to people who have not joined return to their assignees, and assigned tasks stay assigned."
+      description="Everyone who has not joined loses access at once. Tasks delegated to people who have not joined return to their assignees, and assigned tasks stay assigned."
     >
       <Confirmation
         action="Make private"

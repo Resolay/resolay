@@ -224,24 +224,44 @@ test.each(webhookKeyReach)(
       ).id;
     const ofOwnTeam = { resource: "team", teamId: own.id };
     const ownHook = await stored("POST", "webhooks", ofOwnTeam);
+    const hidden = [
+      WebhookWithSecret.parse(
+        (
+          await answerTo(
+            "POST",
+            "webhooks",
+            { url, resource: "team", teamId: other.id },
+            mia.credentials,
+          )
+        ).body,
+      ).id,
+      (await addOlderWebhook(workspace, mia.credentials, { url })).id,
+    ];
     const otherHooks = [
-      await stored("POST", "webhooks", { resource: "team", teamId: other.id }),
       await stored("POST", "webhooks", { resource: "workspace" }),
       await stored("PUT", `agents/${coder.id}/webhook`, {}),
       (await addOlderWebhook(workspace, owner, { url })).id,
     ];
 
-    const onOther = { refused: 403, "own teams": 404, "every webhook": 200 };
+    const onOther = { refused: 403, "own teams": 404, "managed webhooks": 200 };
     const reached = {
       refused: [],
       "own teams": [ownHook],
-      "every webhook": [ownHook, ...otherHooks].sort(),
+      "managed webhooks": [ownHook, ...otherHooks].sort(),
     };
     const list = await answerTo("GET", "webhooks");
     expect(list.status).toBe(reach === "refused" ? 403 : 200);
     if (reach !== "refused") {
       const { data } = page(WebhookSubscription).parse(list.body);
       expect(data.map(({ id }) => id).sort()).toEqual(reached[reach]);
+    }
+    for (const id of hidden) {
+      const status = reach === "refused" ? 403 : 404;
+      expect((await answerTo("GET", `webhooks/${id}`)).status).toBe(status);
+      expect(
+        (await answerTo("PATCH", `webhooks/${id}`, { description: "Renamed" }))
+          .status,
+      ).toBe(status);
     }
     for (const id of otherHooks) {
       const changed = await answerTo("PATCH", `webhooks/${id}`, {
@@ -266,7 +286,10 @@ test.each(webhookKeyReach)(
     }
     for (const [body, status] of [
       [{ url, ...ofOwnTeam }, allowed(201)],
-      [{ url, resource: "workspace" }, reach === "every webhook" ? 201 : 403],
+      [
+        { url, resource: "workspace" },
+        reach === "managed webhooks" ? 201 : 403,
+      ],
       [{ url }, 400],
     ] as const) {
       const sent = await answerTo("POST", "webhooks", body);

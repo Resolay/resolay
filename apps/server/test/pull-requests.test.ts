@@ -11,6 +11,7 @@ import {
   addAgent,
   agentToken,
   createProject,
+  joinAsOwner,
   personalToken,
   setMember,
   setUpWorkspace,
@@ -121,7 +122,12 @@ async function linkHistory(
 }
 
 function taskEvents(from: number) {
-  return eventsAfter(workspace, from, "task.*,dependency.*,comment.*");
+  return eventsAfter(
+    workspace,
+    from,
+    "task.*,dependency.*,comment.*",
+    alice.credentials,
+  );
 }
 
 describe("pull request addresses", () => {
@@ -687,9 +693,10 @@ describe("the same pull request on tasks of different teams", () => {
 });
 
 describe("who may read and change links", () => {
-  test("a member, an agent in the team and a workspace admin link and unlink; a read-only key reads only; someone outside the team finds no task", async () => {
+  test("a member, an agent in the team and a joined workspace owner link and unlink; a read-only key reads only; someone outside the team finds no task", async () => {
     const linked = address();
     const target = await taskOf(alice, { pullRequests: [{ url: linked }] });
+    await joinAsOwner(workspace, `PR${projects}`);
     const agent = await addAgent(workspace, `linker${projects}`);
     await join(target, agent.id);
     const asAgent = await agentToken(workspace, agent);
@@ -799,7 +806,7 @@ describe("events stored before the count existed", () => {
       workspace.app,
       "GET",
       `/api/v1/events?after=${from}&types=task.delegated`,
-      { as: workspace.admin },
+      { as: alice.credentials },
     );
     const [delegated] = (
       sent.body as { data: { data: { context: { task: object } } }[] }

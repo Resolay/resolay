@@ -59,7 +59,9 @@ describe("archive and resolution", () => {
       1,
     );
     expect(
-      (await eventsAfter(workspace, from, "task.*")).map((event) => event.type),
+      (await eventsAfter(workspace, from, "task.*", as)).map(
+        (event) => event.type,
+      ),
     ).toEqual(["task.archived", "task.archived"]);
   });
 });

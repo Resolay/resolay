@@ -83,7 +83,7 @@ test.each([
   ["public visitor", 200, 201, 403, 403],
   ["workspace admin in lead team", 200, 201, 403, 204],
   ["workspace admin outside", 404, 404, 404, 404],
-  ["workspace owner", 200, 201, 403, 204],
+  ["workspace owner outside", 404, 404, 404, 404],
   ["read agent", 200, 403, 403, 403],
   ["lead agent", 200, 201, 403, 403],
   ["lost access", 404, 404, 404, 404],
@@ -95,7 +95,7 @@ test.each([
     const { w, lead, other, id, owner, mine, api, writer } = await setup();
     const original = saved(await mine.post("original"));
     let as: Credentials;
-    if (role === "workspace owner")
+    if (role === "workspace owner outside")
       as = (await addUser(w, "owner", "admin")).credentials;
     else if (role.endsWith("agent")) {
       const agent = await addAgent(w, "reporter");

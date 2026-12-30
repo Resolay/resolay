@@ -35,7 +35,7 @@ async function twoPeople() {
   const bob = await addUser(workspace, "bob", "admin");
   const agent = await addAgentCreatedBy(workspace, ada, "ada-agent");
   const team = await createProject(workspace, ada.credentials, "ENG");
-  await setMember(workspace, "ENG", agent.id, "admin");
+  await setMember(workspace, "ENG", agent.id, "admin", ada.credentials);
   return {
     ...workspace,
     app: appFor(workspace, {

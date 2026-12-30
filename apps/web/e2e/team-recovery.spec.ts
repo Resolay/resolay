@@ -11,6 +11,7 @@ import {
   createTeamChatIntegrationRoute,
   deleteTeamRoute,
   getTeamDeletionPreviewRoute,
+  joinTeamRoute,
   listDeletedTeamsRoute,
   listProjectsRoute,
   meRoute,
@@ -64,6 +65,16 @@ async function personalTeam() {
   const { api, project } = await workspace();
   const owner = await newReader(api, project);
   return { api: owner.api, team: await makeTeam(owner.api) };
+}
+
+async function teammate(manager: Client, team: Team) {
+  const { api, project } = await workspace();
+  const reader = await newReader(api, project);
+  await manager.request(setProjectMemberRoute, {
+    params: { key: team.key, actorId: reader.user.id },
+    body: { role: "member" },
+  });
+  return reader;
 }
 
 const mine = (page: Page) => page.getByRole("region", { name: "Your teams" });
@@ -184,18 +195,25 @@ test.describe("Recently deleted", () => {
     expect(activity.rows).toHaveLength(1);
   });
 
-  test("a workspace owner restoring a team they never joined returns to the Teams heading", async ({
-    page,
+  test("a deleted private team stays hidden from an unjoined workspace owner and its only member can restore it", async ({
+    emptyWorkspace: { page, url },
   }) => {
-    const { api, team } = await personalTeam();
+    const owner = await workspace(url);
+    const { api } = await newReader(owner.api, owner.project, undefined, url);
+    const team = await makeTeam(api);
     await remove(api, team);
-    const owner = await workspace();
+    const response = page.waitForResponse(
+      (r) => new URL(r.url()).pathname === listPath,
+    );
     await openSignedIn(page, owner.api, "/teams");
+    expect((await response).status()).toBe(200);
+    await expect(reopen(page, team)).toHaveCount(0);
+    await openSignedIn(page, api, "/teams");
     await reopen(page, team).click();
     await confirm(page, team).click();
     await expect(
-      page.getByRole("heading", { name: "Teams", exact: true }),
-    ).toBeFocused();
+      mine(page).getByRole("link", { name: team.name, exact: true }),
+    ).toBeVisible();
     await expect(notice(page, `${team.name} restored`)).toBeAttached();
   });
 
@@ -346,7 +364,7 @@ test("the open task keeps its draft while My tasks and navigation follow deletio
   page,
 }) => {
   const { api: manager, team } = await personalTeam();
-  const { api } = await newReader((await workspace()).api, team);
+  const { api } = await teammate(manager, team);
   await pin(api, team);
   const { task } = await api.request(createTaskRoute, {
     body: {
@@ -587,7 +605,7 @@ test.describe("Delete team", () => {
       browser,
     }) => {
       const { api, team } = await personalTeam();
-      const reader = await newReader((await workspace()).api, team);
+      const reader = await teammate(api, team);
       const create = (name: string) =>
         api.request(createOutcomeRoute, {
           body: { name, leadTeamId: team.id },
@@ -897,12 +915,13 @@ test.describe("Delete team", () => {
     });
   }
 
-  test("the dialog counts only readable links and asks an owner to review hidden ones", async ({
+  test("the dialog counts only readable links and asks a member of both teams to review hidden ones", async ({
     page,
   }) => {
     const { api, team } = await personalTeam();
     const { api: owner } = await workspace();
     const project = await makeTeam(owner);
+    await owner.request(joinTeamRoute, { params: { key: team.key } });
     const { task } = await owner.request(createTaskRoute, {
       body: { projectId: project.id, title: "Hidden plan" },
     });
@@ -912,7 +931,7 @@ test.describe("Delete team", () => {
     await openSignedIn(page, api, settings(team));
     await trigger(page).click();
     await expect(deletion(page).getByRole("listitem")).toHaveText([
-      "A workspace owner must review hidden links.",
+      "Ask someone who belongs to both teams to review hidden links.",
     ]);
     await expect(deletion(page)).not.toContainText(task.title);
     await expect(deletion(page).getByRole("textbox")).toHaveCount(0);
@@ -1185,10 +1204,7 @@ test.describe("Delete team", () => {
     const team = await makeTeam(owner.api);
     await openSignedIn(page, owner.api, settings(team));
     await enterKey(page, team);
-    await api.request(setProjectMemberRoute, {
-      params: { key: team.key, actorId: (await api.request(meRoute)).id },
-      body: { role: "admin" },
-    });
+    await api.request(joinTeamRoute, { params: { key: team.key } });
     await api.request(setProjectMemberRoute, {
       params: { key: team.key, actorId: owner.user.id },
       body: { role: "member" },

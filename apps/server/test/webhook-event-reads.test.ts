@@ -20,6 +20,7 @@ import {
   addUser,
   agentToken,
   createProject,
+  joinAsOwner,
   setMember,
   setUpWorkspace,
   type Workspace,
@@ -171,6 +172,7 @@ test("a fan-out pass over many subscriptions reads none of an event's context bu
   const alice = await person(workspace, "alice");
   const project = await createProject(workspace, alice.credentials, "ENG");
   const coder = await addAgent(workspace, "coder");
+  await joinAsOwner(workspace, "ENG");
   await setMember(workspace, "ENG", coder.id);
   const description = randomBytes(75_000).toString("base64");
   const task = await newTask(workspace, alice.credentials, {

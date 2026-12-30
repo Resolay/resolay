@@ -4,8 +4,9 @@ import { describe, expect, test } from "vitest";
 import { type Credentials, send } from "./client.ts";
 import {
   addAgent,
-  adminId,
+  addUser,
   createProject,
+  joinAsOwner,
   personalToken,
   setMember,
   setUpWorkspace,
@@ -37,6 +38,7 @@ async function teamWorkspace() {
   const bob = await person(workspace, "bob");
   const coder = await addAgent(workspace, "coder");
   const eng = await createProject(workspace, alice.credentials, "ENG");
+  await joinAsOwner(workspace, "ENG");
   await setMember(workspace, "ENG", bob.id);
   await setMember(workspace, "ENG", coder.id);
   return { workspace, alice, bob, coder, eng };
@@ -350,7 +352,12 @@ describe("task numbers", () => {
     const { workspace, alice, eng } = await teamWorkspace();
     await createProject(workspace, alice.credentials, "OPS");
     const outsider = await person(workspace, "dave");
-    const opsBacklog = await statusIdOf(workspace, "OPS", "backlog");
+    const opsBacklog = await statusIdOf(
+      workspace,
+      "OPS",
+      "backlog",
+      alice.credentials,
+    );
     await newTask(workspace, alice.credentials, {
       projectId: eng.id,
       title: "First",
@@ -613,7 +620,12 @@ describe("task status", () => {
   test("a status of another project, or an unknown status, is refused with status-not-in-project", async () => {
     const { workspace, alice, eng } = await teamWorkspace();
     await createProject(workspace, alice.credentials, "OPS");
-    const opsStarted = await statusIdOf(workspace, "OPS", "started");
+    const opsStarted = await statusIdOf(
+      workspace,
+      "OPS",
+      "started",
+      alice.credentials,
+    );
     refused(
       await postTask(workspace, alice.credentials, {
         projectId: eng.id,
@@ -850,14 +862,14 @@ describe("hand-off rules", () => {
     await setMember(workspace, "ENG", departed.id);
     await deactivate(workspace, departed.id);
     const stray = await addAgent(workspace, "infra-agent");
-    const root = await adminId(workspace);
+    const owner = await addUser(workspace, "owner", "admin");
     const created = await newTask(workspace, alice.credentials, {
       projectId: eng.id,
       title: "Who can hold it",
     });
     for (const [body, actorIds] of [
       [{ assigneeId: outsider.id }, [outsider.id]],
-      [{ delegateId: root }, [root]],
+      [{ delegateId: owner.id }, [owner.id]],
       [{ delegateId: departed.id }, [departed.id]],
       [{ assigneeId: stray.id }, [stray.id]],
       [
@@ -1311,7 +1323,7 @@ describe("visibility and scopes", () => {
     );
   });
 
-  test("a workspace admin reads and writes the tasks of projects they did not join", async () => {
+  test("a joined workspace owner reads and writes tasks", async () => {
     const { workspace, alice, eng } = await teamWorkspace();
     await newTask(workspace, alice.credentials, {
       projectId: eng.id,
@@ -1412,7 +1424,12 @@ describe("listing tasks", () => {
       started: await statusIdOf(workspace, "ENG", "started"),
       unstarted: await statusIdOf(workspace, "ENG", "unstarted"),
       completed: await statusIdOf(workspace, "ENG", "completed"),
-      opsCanceled: await statusIdOf(workspace, "OPS", "canceled"),
+      opsCanceled: await statusIdOf(
+        workspace,
+        "OPS",
+        "canceled",
+        alice.credentials,
+      ),
     };
     const as = alice.credentials;
     await newTask(workspace, as, {
@@ -2135,7 +2152,12 @@ describe("idempotency keys", () => {
   test("a refused request stores nothing, so its key can succeed later", async () => {
     const { workspace, alice, eng } = await teamWorkspace();
     await createProject(workspace, alice.credentials, "OPS");
-    const opsBacklog = await statusIdOf(workspace, "OPS", "backlog");
+    const opsBacklog = await statusIdOf(
+      workspace,
+      "OPS",
+      "backlog",
+      alice.credentials,
+    );
     const createKey = { "Idempotency-Key": "create-retry" };
     refused(
       await postTask(
@@ -2216,7 +2238,7 @@ describe("hand-off flows", () => {
     const alice = await person(workspace, "alice");
     const infra = await addAgent(workspace, "infra-agent");
     const project = await createProject(workspace, alice.credentials, "INFRA");
-    await setMember(workspace, "INFRA", infra.id);
+    await setMember(workspace, "INFRA", infra.id, "member", alice.credentials);
 
     const created = await newTask(workspace, alice.credentials, {
       projectId: project.id,
@@ -2255,7 +2277,7 @@ describe("hand-off flows", () => {
       version: 3,
     });
 
-    const events = await eventsOf(workspace, created.id);
+    const events = await eventsOf(workspace, created.id, alice.credentials);
     expect(events.map((event) => event.type)).toEqual([
       "task.created",
       "task.assigned",
@@ -2284,15 +2306,20 @@ describe("hand-off flows", () => {
       assigneeId: infra.id,
       delegateId: null,
     });
-    const done = await statusIdOf(workspace, "INFRA", "completed");
+    const done = await statusIdOf(
+      workspace,
+      "INFRA",
+      "completed",
+      alice.credentials,
+    );
     written(
       await patchTask(workspace, alice.credentials, "INFRA-1", {
         statusId: done,
       }),
     );
-    const closing = (await eventsOf(workspace, created.id)).slice(
-      events.length,
-    );
+    const closing = (
+      await eventsOf(workspace, created.id, alice.credentials)
+    ).slice(events.length);
     expect(closing.map((event) => event.type)).toEqual(["task.updated"]);
   });
 

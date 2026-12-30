@@ -24,6 +24,7 @@ import {
   agentToken,
   changeVisibility,
   createProject,
+  joinAsOwner,
   setMember,
   setUpWorkspace,
   type Workspace,
@@ -101,7 +102,8 @@ test("team reads match an unknown team during deletion and match the original re
   const bot = await addAgent(w, "agent");
   const team = await createProject(w, lead.credentials, "HID");
   const open = await createProject(w, lead.credentials, "OPEN");
-  await changeVisibility(w, w.admin, open.key, "public");
+  await changeVisibility(w, lead.credentials, open.key, "public");
+  await joinAsOwner(w, team.key);
   for (const id of [member.id, joined.id, bot.id]) {
     await setMember(w, team.key, id);
   }

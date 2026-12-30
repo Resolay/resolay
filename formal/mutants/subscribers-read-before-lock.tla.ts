@@ -1,1 +1,1 @@
-export default { trustRoleBeforeWait: true };
+export default { trustAccountBeforeWait: true };

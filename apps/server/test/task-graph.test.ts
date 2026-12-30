@@ -1,7 +1,12 @@
 import { type Task, TaskGraph } from "@resolay/schema";
 import { beforeAll, describe, expect, test } from "vitest";
 import { type Credentials, send } from "./client.ts";
-import { createProject, setUpWorkspace, type Workspace } from "./fixtures.ts";
+import {
+  createProject,
+  joinAsOwner,
+  setUpWorkspace,
+  type Workspace,
+} from "./fixtures.ts";
 import { holdTaskSummary, settledBeforeTeardown } from "./held-locks.ts";
 import { outcomes, result } from "./outcome-fixtures.ts";
 import {
@@ -177,8 +182,10 @@ describe("the task graph", () => {
   });
 
   test("a neighbor the caller cannot read appears as a hidden placeholder with its edge, and the walk does not pass through it", async () => {
-    const { id } = await project();
+    const { id, key } = await project();
+    await joinAsOwner(workspace, key);
     const hiddenProject = await createProject(workspace, bob, "GHID");
+    await joinAsOwner(workspace, hiddenProject.key);
     const visible = await task(id, "Visible");
     const hidden = await newTask(workspace, bob, {
       projectId: hiddenProject.id,
@@ -262,7 +269,8 @@ test.each([
 ])(
   "a graph hides the %s that moved to a private team after it was found",
   async (moved, key) => {
-    const { id } = await project();
+    const { id, key: source } = await project();
+    await joinAsOwner(workspace, source);
     const { admin } = workspace;
     const target = await createProject(workspace, admin, key);
     const outcome = result(

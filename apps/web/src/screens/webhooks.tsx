@@ -590,7 +590,7 @@ function WebhookFields({
       {projectIds === undefined ? null : (
         <CheckboxGroup
           legend="Teams"
-          hint="None checked sends the events of every team, and events outside teams."
+          hint="Leave all unchecked to include events from teams you belong to and events outside teams."
           name="projectIds"
           options={projectOptionsWith(projects, projectIds).map(
             ({ id, label, detail }) => ({ value: id, label, detail }),
