@@ -59,7 +59,6 @@ import {
   everyActorQuery,
   inboxScope,
   invalidateOutcomeProgress,
-  keepaliveApi,
   labelsQuery,
   managesProject,
   membersQuery,
@@ -441,7 +440,7 @@ function useReadTaskNotifications(
     scope: inboxScope,
     mutationFn: (eventSeq: number) =>
       enqueueInbox(queryClient, `task:${identifier}`, () =>
-        keepaliveApi.request(readTaskNotificationsRoute, {
+        api.request(readTaskNotificationsRoute, {
           params: { ref: identifier },
           body: { upToEventSeq: eventSeq },
         }),

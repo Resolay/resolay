@@ -122,7 +122,16 @@ export function useDisplayOptions(
       save("user", personalSave(view.viewType, stored(), latest.current)),
     );
   };
-  useEffect(() => () => flush.current(), []);
+  useEffect(() => {
+    const savePending = () => flush.current();
+    window.addEventListener("beforeunload", savePending);
+    window.addEventListener("pagehide", savePending);
+    return () => {
+      window.removeEventListener("beforeunload", savePending);
+      window.removeEventListener("pagehide", savePending);
+      savePending();
+    };
+  }, []);
 
   const current = storedDisplay(records);
   const display = {

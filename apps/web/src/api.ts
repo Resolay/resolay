@@ -211,6 +211,39 @@ function firstAborted(signals: AbortSignal[]): Promise<void> {
 export const networkFailures = new WeakSet<Error>();
 export const savedReads = new WeakSet<AbortSignal>();
 
+const keepaliveBodyLimit = 48 * 1024;
+const keepaliveBudget = 64 * 1024;
+let keepaliveBytesInFlight = 0;
+
+async function sendWrite(request: Request, body: RequestInit["body"]) {
+  const bytes =
+    request.body === null
+      ? 0
+      : typeof body === "string"
+        ? new Blob([body]).size
+        : Infinity;
+  if (bytes > keepaliveBodyLimit) return fetch(request);
+  keepaliveBytesInFlight += bytes;
+  const mayExceedBudget = bytes > 0 && keepaliveBytesInFlight > keepaliveBudget;
+  try {
+    return await fetch(request, {
+      keepalive: true,
+      ...(typeof body === "string" && { body }),
+    });
+  } catch (error) {
+    if (
+      !mayExceedBudget ||
+      !(error instanceof TypeError) ||
+      request.signal.aborted
+    )
+      throw error;
+    startingOver.signal.throwIfAborted();
+    return fetch(request, { keepalive: false });
+  } finally {
+    keepaliveBytesInFlight -= bytes;
+  }
+}
+
 export const apiFetch: typeof fetch = async (input, init) => {
   startingOver.signal.throwIfAborted();
   const session = currentSession();
@@ -231,7 +264,9 @@ export const apiFetch: typeof fetch = async (input, init) => {
   const sent = connectivity.requestSent();
   let response: Response;
   try {
-    response = await fetch(request);
+    response = isWrite
+      ? await sendWrite(request, init?.body)
+      : await fetch(request);
   } catch (error) {
     if (!(error instanceof TypeError) || request.signal.aborted) throw error;
     networkFailures.add(error);
@@ -281,11 +316,6 @@ export function onMismatch(response: Response) {
 }
 
 export const api = createClient({ fetch: apiFetch, onMismatch });
-
-export const keepaliveApi = createClient({
-  onMismatch,
-  fetch: (input, init) => apiFetch(input, { ...init, keepalive: true }),
-});
 
 const liveTasks = createClient({
   onMismatch,

@@ -5,7 +5,7 @@ import "../../scripts/clean-run-direct.ts";
 
 const firstRun = /first-run\.spec\.ts$/;
 const onEveryBrowser =
-  /\/(inbox|push|offline|board-card-drag|wide-markdown)\.spec\.ts$/;
+  /\/(inbox|push|offline|board-card-drag|wide-markdown|writes-survive-reload)\.spec\.ts$/;
 const notificationsDenied = 2;
 
 const acceptance = /(accessibility|acceptance-layout|keyboard-only)\.spec\.ts$/;
