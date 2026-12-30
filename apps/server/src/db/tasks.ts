@@ -35,7 +35,7 @@ import {
   type ValidationIssue,
   ViewFilter,
   type ViewId,
-  type WorkspaceViewFilter,
+  WorkspaceViewFilter,
   type WorkspaceViewPreview,
   withTeamId,
 } from "@resolay/schema";
@@ -2571,7 +2571,7 @@ function meets(
 function viewConditions(
   db: Queryable,
   caller: Caller,
-  view: { timeZone: string; projectId?: ProjectId },
+  view: { timeZone: string; projectId?: ProjectId | null },
   filter: WorkspaceViewFilter,
   now: Date,
 ) {
@@ -2582,7 +2582,7 @@ function viewConditions(
       db,
       condition,
       caller.actor.id,
-      view.projectId,
+      view.projectId ?? undefined,
       today,
       timeZone,
     );
@@ -2594,10 +2594,18 @@ function viewConditions(
   return { conditions, day: usesDay ? today : undefined };
 }
 
-async function readView(db: Queryable, caller: Caller, id: ViewId, now: Date) {
-  const [view] = await readableView(db, caller, id);
+async function readView(
+  db: Queryable,
+  caller: Caller,
+  id: ViewId,
+  now: Date,
+  scope: "team" | "both" = "team",
+) {
+  const [view] = await readableView(db, caller, id, scope);
   if (!view) return { problem: "not-found" } as const;
-  const filter = ViewFilter.safeParse(view.filter);
+  const filter = (view.projectId ? ViewFilter : WorkspaceViewFilter).safeParse(
+    view.filter,
+  );
   if (!filter.success) return { problem: "view-filter-unsupported" } as const;
   const match = viewConditions(db, caller, view, filter.data, now);
   const shown = { id: view.id, version: view.version };
@@ -2607,7 +2615,7 @@ async function readView(db: Queryable, caller: Caller, id: ViewId, now: Date) {
     shown,
     paged: match.day ? { ...shown, day: match.day } : shown,
     matching: and(
-      eq(task.projectId, view.projectId),
+      view.projectId ? eq(task.projectId, view.projectId) : undefined,
       inArray(status.type, startingTypes[view.viewType]),
       ...match.conditions,
     ),
@@ -2774,7 +2782,8 @@ export async function taskPage(
     const errors = [{ in: "query" as const, pointer: "/limit", detail }];
     return { problem: "validation", errors };
   }
-  const view = query.view && (await readView(db, caller, query.view, now));
+  const view =
+    query.view && (await readView(db, caller, query.view, now, "both"));
   if (view?.problem) return { problem: view.problem };
   const reader = caller.actor;
   const activity =
@@ -2813,7 +2822,9 @@ export async function taskPage(
     projectId = lookup.found.row.id;
   }
   const manual = query.sort === "manual";
-  const teamId = manual ? (projectId ?? view?.projectId) : undefined;
+  const teamId = manual
+    ? (projectId ?? view?.projectId ?? undefined)
+    : undefined;
   if (manual && (!teamId || (view && teamId !== view.projectId))) {
     const detail =
       "For `sort=manual`, specify one team using `team`, `project` or `view`.";
@@ -2825,7 +2836,9 @@ export async function taskPage(
     preview && viewConditions(db, caller, preview, preview.filter, now);
   const paged = preview
     ? sha256(JSON.stringify([reader.id, preview, match?.day])).toString("hex")
-    : view?.paged;
+    : view?.projectId === null
+      ? JSON.stringify([view.paged, query.statusType])
+      : view?.paged;
   const start = decodeTaskCursor(query, key, paged, teamId);
   if (!start.valid) return { problem: "validation", errors: start.errors };
   let inOutcome: SQL | undefined;

@@ -3054,3 +3054,56 @@ test("personal view displays start empty and team lists still accept older write
     { preferences: { layout: "board" } },
   ]);
 });
+
+test("workspace views keep team rows and indexes in place and accept team writes", async () => {
+  const blank = await createDatabase("empty");
+  const { pool } = blank;
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0080_task_status_priority"),
+  });
+  const w = await setUpWorkspace(blank);
+  const team = await createProject(w, w.admin, "ENG");
+  const create = () =>
+    send(w.app, "POST", "/api/v1/views", {
+      as: w.admin,
+      body: { teamId: team.id, name: "Backlog", viewType: "backlog" },
+    });
+  expect((await create()).status).toBe(201);
+  const snapshot = async () => [
+    (await pool.query("SELECT * FROM saved_view")).rows,
+    (
+      await pool.query(
+        "SELECT relname,relfilenode FROM pg_class WHERE relname LIKE 'saved_view%' ORDER BY relname",
+      )
+    ).rows,
+  ];
+  const before = await snapshot();
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`SET LOCAL lock_timeout = '4s'`);
+    await tx.execute(
+      sql.raw(
+        readFileSync(
+          join(migrationsFolder, "0081_workspace_views.sql"),
+          "utf8",
+        ),
+      ),
+    );
+    expect((await tx.execute(sql`SHOW lock_timeout`)).rows).toEqual([
+      { lock_timeout: "4s" },
+    ]);
+  });
+  expect(await snapshot()).toEqual(before);
+  expect((await create()).status).toBe(201);
+  await expect(
+    pool.query("UPDATE saved_view SET project_id=NULL"),
+  ).rejects.toThrow("saved_view_workspace_type");
+  expect(
+    (
+      await send(w.app, "POST", "/api/v1/workspace-views", {
+        as: w.admin,
+        body: { name: "All" },
+      })
+    ).status,
+  ).toBe(201);
+});

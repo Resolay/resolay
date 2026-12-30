@@ -872,6 +872,10 @@
           "team": {
             "type": "string",
             "pattern": "^[A-Z][A-Z0-9]{1,9}$"
+          },
+          "scope": {
+            "type": "string",
+            "const": "workspace"
           }
         },
         "$schema": "http://json-schema.org/draft-07/schema#",

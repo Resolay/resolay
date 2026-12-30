@@ -238,11 +238,16 @@ import {
 } from "./view-preferences.ts";
 import {
   createViewRoute,
+  createWorkspaceViewRoute,
   deleteViewRoute,
+  deleteWorkspaceViewRoute,
   getViewRoute,
+  getWorkspaceViewRoute,
   listViewsRoute,
+  listWorkspaceViewsRoute,
   previewWorkspaceViewRoute,
   updateViewRoute,
+  updateWorkspaceViewRoute,
   ViewFilter,
 } from "./views.ts";
 import {
@@ -548,6 +553,11 @@ export const contractRoutes = [
   createTeamChatIntegrationRoute,
   listActivityRoute,
   listActivityTasksRoute,
+  listWorkspaceViewsRoute,
+  createWorkspaceViewRoute,
+  getWorkspaceViewRoute,
+  updateWorkspaceViewRoute,
+  deleteWorkspaceViewRoute,
 ] as const;
 
 const componentsSeenNullableFirst = { ActorRef, DueOn, HandoffComment };

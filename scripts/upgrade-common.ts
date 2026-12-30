@@ -42,6 +42,7 @@ export type SectionName =
   | "comments"
   | "notifications"
   | "chat integrations"
+  | "saved views"
   | "event log views"
   | "identity providers";
 
@@ -199,6 +200,7 @@ export const firstReleaseWithSection: Record<SectionName, string> = {
   comments: "0.1.0",
   notifications: "0.1.0",
   "chat integrations": "0.1.0",
+  "saved views": "0.10.0",
   "event log views": "0.1.0",
   "identity providers": "0.1.0",
 };
@@ -332,6 +334,11 @@ const representativeReads: Record<SectionName, Record<string, RegExp>> = {
     "the caller's chat integrations": new RegExp(
       `${apiRoot}/me/chat-integrations${pathEnd}`,
     ),
+  },
+  "saved views": {
+    "the view list": new RegExp(`${apiRoot}/views${pathEnd}`),
+    "a saved view": new RegExp(`${apiRoot}/views/${idForm}${pathEnd}`),
+    "the favorites": new RegExp(`${apiRoot}/favorites${pathEnd}`),
   },
   "event log views": {
     "an event log": new RegExp(`${apiRoot}/events${pathEnd}`),

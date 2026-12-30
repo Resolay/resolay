@@ -18317,6 +18317,578 @@
           "rows"
         ]
       },
+      "WorkspaceView": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ViewId"
+          },
+          "ownerId": {
+            "$ref": "#/components/schemas/ActorId"
+          },
+          "name": {
+            "type": "string"
+          },
+          "shared": {
+            "type": "boolean"
+          },
+          "viewType": {
+            "type": "string",
+            "enum": [
+              "allTasks"
+            ]
+          },
+          "filter": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ViewCondition"
+            }
+          },
+          "display": {
+            "type": "object",
+            "properties": {
+              "layout": {
+                "type": "string",
+                "enum": [
+                  "list",
+                  "board"
+                ]
+              },
+              "taskGrouping": {
+                "type": "string",
+                "enum": [
+                  "statusType",
+                  "team",
+                  "priority",
+                  "assignee",
+                  "holder",
+                  "none"
+                ]
+              },
+              "viewOrdering": {
+                "type": "string",
+                "enum": [
+                  "priority",
+                  "dateCreated",
+                  "dateUpdated"
+                ]
+              },
+              "orderReversed": {
+                "type": "boolean",
+                "description": "Reverses the chosen ordering when it is not manual."
+              },
+              "fieldPriority": {
+                "type": "boolean"
+              },
+              "fieldAssignee": {
+                "type": "boolean"
+              },
+              "fieldLabels": {
+                "type": "boolean"
+              },
+              "fieldLastHandoff": {
+                "type": "boolean"
+              },
+              "showEmptyGroupsList": {
+                "type": "boolean"
+              },
+              "showEmptyGroupsBoard": {
+                "type": "boolean"
+              },
+              "fieldTimeInStatus": {
+                "type": "boolean"
+              },
+              "fieldTimeWithHolder": {
+                "type": "boolean"
+              },
+              "orderByTimeInStatus": {
+                "type": "boolean",
+                "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+              },
+              "orderByRecentlyFinished": {
+                "type": "boolean",
+                "description": "`true` orders by finish time, newest first, instead of `viewOrdering`."
+              },
+              "fieldParent": {
+                "type": "boolean"
+              },
+              "fieldSubTasks": {
+                "type": "boolean"
+              },
+              "showCompletedTasks": {
+                "type": "string",
+                "enum": [
+                  "all",
+                  "none"
+                ]
+              }
+            }
+          },
+          "personalDisplay": {
+            "type": "object",
+            "properties": {
+              "layout": {
+                "type": "string",
+                "enum": [
+                  "list",
+                  "board"
+                ]
+              },
+              "taskGrouping": {
+                "type": "string",
+                "enum": [
+                  "statusType",
+                  "team",
+                  "priority",
+                  "assignee",
+                  "holder",
+                  "none"
+                ]
+              },
+              "viewOrdering": {
+                "type": "string",
+                "enum": [
+                  "priority",
+                  "dateCreated",
+                  "dateUpdated"
+                ]
+              },
+              "orderReversed": {
+                "type": "boolean",
+                "description": "Reverses the chosen ordering when it is not manual."
+              },
+              "fieldPriority": {
+                "type": "boolean"
+              },
+              "fieldAssignee": {
+                "type": "boolean"
+              },
+              "fieldLabels": {
+                "type": "boolean"
+              },
+              "fieldLastHandoff": {
+                "type": "boolean"
+              },
+              "showEmptyGroupsList": {
+                "type": "boolean"
+              },
+              "showEmptyGroupsBoard": {
+                "type": "boolean"
+              },
+              "fieldTimeInStatus": {
+                "type": "boolean"
+              },
+              "fieldTimeWithHolder": {
+                "type": "boolean"
+              },
+              "orderByTimeInStatus": {
+                "type": "boolean",
+                "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+              },
+              "orderByRecentlyFinished": {
+                "type": "boolean",
+                "description": "`true` orders by finish time, newest first, instead of `viewOrdering`."
+              },
+              "fieldParent": {
+                "type": "boolean"
+              },
+              "fieldSubTasks": {
+                "type": "boolean"
+              },
+              "showCompletedTasks": {
+                "type": "string",
+                "enum": [
+                  "all",
+                  "none"
+                ]
+              }
+            }
+          },
+          "timeZone": {
+            "type": "string",
+            "description": "The time zone whose days `due` and `updated` use."
+          },
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 0
+          },
+          "version": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedById": {
+            "$ref": "#/components/schemas/ActorId"
+          }
+        },
+        "required": [
+          "id",
+          "ownerId",
+          "name",
+          "shared",
+          "viewType",
+          "filter",
+          "display",
+          "timeZone",
+          "missing",
+          "version",
+          "createdAt",
+          "updatedAt",
+          "updatedById"
+        ]
+      },
+      "CreateWorkspaceView": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "shared": {
+            "type": "boolean",
+            "default": false
+          },
+          "filter": {
+            "$ref": "#/components/schemas/WorkspaceViewFilter"
+          },
+          "display": {
+            "type": "object",
+            "properties": {
+              "layout": {
+                "type": "string",
+                "enum": [
+                  "list",
+                  "board"
+                ],
+                "default": "board"
+              },
+              "taskGrouping": {
+                "type": "string",
+                "enum": [
+                  "statusType",
+                  "team",
+                  "priority",
+                  "assignee",
+                  "holder",
+                  "none"
+                ],
+                "default": "statusType"
+              },
+              "viewOrdering": {
+                "type": "string",
+                "enum": [
+                  "priority",
+                  "dateCreated",
+                  "dateUpdated"
+                ],
+                "default": "priority"
+              },
+              "fieldPriority": {
+                "type": "boolean",
+                "default": true
+              },
+              "fieldAssignee": {
+                "type": "boolean",
+                "default": true
+              },
+              "fieldLabels": {
+                "type": "boolean",
+                "default": true
+              },
+              "showEmptyGroupsList": {
+                "type": "boolean",
+                "default": false
+              },
+              "showEmptyGroupsBoard": {
+                "type": "boolean",
+                "default": true
+              },
+              "fieldTimeInStatus": {
+                "type": "boolean"
+              },
+              "fieldTimeWithHolder": {
+                "type": "boolean"
+              },
+              "orderByTimeInStatus": {
+                "type": "boolean",
+                "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+              },
+              "orderByRecentlyFinished": {
+                "type": "boolean",
+                "description": "`true` orders by finish time, newest first, instead of `viewOrdering`."
+              },
+              "orderReversed": {
+                "type": "boolean",
+                "description": "Reverses the chosen ordering when it is not manual."
+              },
+              "fieldParent": {
+                "type": "boolean"
+              },
+              "fieldSubTasks": {
+                "type": "boolean"
+              },
+              "fieldLastHandoff": {
+                "type": "boolean"
+              },
+              "showCompletedTasks": {
+                "type": "string",
+                "enum": [
+                  "all",
+                  "none"
+                ],
+                "default": "all"
+              }
+            },
+            "default": {
+              "layout": "board",
+              "taskGrouping": "statusType",
+              "viewOrdering": "priority",
+              "fieldPriority": true,
+              "fieldAssignee": true,
+              "fieldLabels": true,
+              "showEmptyGroupsList": false,
+              "showEmptyGroupsBoard": true,
+              "showCompletedTasks": "all"
+            },
+            "additionalProperties": false
+          },
+          "viewType": {
+            "type": "string",
+            "enum": [
+              "allTasks"
+            ],
+            "default": "allTasks"
+          },
+          "timeZone": {
+            "type": "string",
+            "default": "UTC",
+            "description": "An IANA name, such as `Europe/Berlin`."
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "UpdateWorkspaceView": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "shared": {
+            "type": "boolean"
+          },
+          "filter": {
+            "$ref": "#/components/schemas/WorkspaceViewFilter"
+          },
+          "display": {
+            "type": "object",
+            "properties": {
+              "layout": {
+                "type": "string",
+                "enum": [
+                  "list",
+                  "board"
+                ],
+                "default": "board"
+              },
+              "taskGrouping": {
+                "type": "string",
+                "enum": [
+                  "statusType",
+                  "team",
+                  "priority",
+                  "assignee",
+                  "holder",
+                  "none"
+                ],
+                "default": "statusType"
+              },
+              "viewOrdering": {
+                "type": "string",
+                "enum": [
+                  "priority",
+                  "dateCreated",
+                  "dateUpdated"
+                ],
+                "default": "priority"
+              },
+              "fieldPriority": {
+                "type": "boolean",
+                "default": true
+              },
+              "fieldAssignee": {
+                "type": "boolean",
+                "default": true
+              },
+              "fieldLabels": {
+                "type": "boolean",
+                "default": true
+              },
+              "showEmptyGroupsList": {
+                "type": "boolean",
+                "default": false
+              },
+              "showEmptyGroupsBoard": {
+                "type": "boolean",
+                "default": true
+              },
+              "fieldTimeInStatus": {
+                "type": "boolean"
+              },
+              "fieldTimeWithHolder": {
+                "type": "boolean"
+              },
+              "orderByTimeInStatus": {
+                "type": "boolean",
+                "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+              },
+              "orderByRecentlyFinished": {
+                "type": "boolean",
+                "description": "`true` orders by finish time, newest first, instead of `viewOrdering`."
+              },
+              "orderReversed": {
+                "type": "boolean",
+                "description": "Reverses the chosen ordering when it is not manual."
+              },
+              "fieldParent": {
+                "type": "boolean"
+              },
+              "fieldSubTasks": {
+                "type": "boolean"
+              },
+              "fieldLastHandoff": {
+                "type": "boolean"
+              },
+              "showCompletedTasks": {
+                "type": "string",
+                "enum": [
+                  "all",
+                  "none"
+                ],
+                "default": "all"
+              }
+            },
+            "additionalProperties": false
+          },
+          "removeFields": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "status",
+                "assignee",
+                "holder",
+                "priority",
+                "label",
+                "project",
+                "due",
+                "updated",
+                "pullRequest",
+                "text",
+                "team",
+                "statusType"
+              ]
+            }
+          },
+          "personalDisplay": {
+            "type": "object",
+            "properties": {
+              "layout": {
+                "type": "string",
+                "enum": [
+                  "list",
+                  "board"
+                ]
+              },
+              "taskGrouping": {
+                "type": "string",
+                "enum": [
+                  "statusType",
+                  "team",
+                  "priority",
+                  "assignee",
+                  "holder",
+                  "none"
+                ]
+              },
+              "viewOrdering": {
+                "type": "string",
+                "enum": [
+                  "priority",
+                  "dateCreated",
+                  "dateUpdated"
+                ]
+              },
+              "orderReversed": {
+                "type": "boolean",
+                "description": "Reverses the chosen ordering when it is not manual."
+              },
+              "fieldPriority": {
+                "type": "boolean"
+              },
+              "fieldAssignee": {
+                "type": "boolean"
+              },
+              "fieldLabels": {
+                "type": "boolean"
+              },
+              "fieldLastHandoff": {
+                "type": "boolean"
+              },
+              "showEmptyGroupsList": {
+                "type": "boolean"
+              },
+              "showEmptyGroupsBoard": {
+                "type": "boolean"
+              },
+              "fieldTimeInStatus": {
+                "type": "boolean"
+              },
+              "fieldTimeWithHolder": {
+                "type": "boolean"
+              },
+              "orderByTimeInStatus": {
+                "type": "boolean",
+                "description": "`true` orders by time in status, longest first, instead of `viewOrdering`."
+              },
+              "orderByRecentlyFinished": {
+                "type": "boolean",
+                "description": "`true` orders by finish time, newest first, instead of `viewOrdering`."
+              },
+              "fieldParent": {
+                "type": "boolean"
+              },
+              "fieldSubTasks": {
+                "type": "boolean"
+              },
+              "showCompletedTasks": {
+                "type": "string",
+                "enum": [
+                  "all",
+                  "none"
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
       "OAuthTokenResponse": {
         "type": "object",
         "properties": {
@@ -34907,6 +35479,20 @@
             "sessionCookie": []
           }
         ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            },
+            "required": false,
+            "name": "workspaceViews",
+            "in": "query"
+          }
+        ],
         "responses": {
           "200": {
             "description": "The caller's own favorites that they can read, in order.",
@@ -40214,6 +40800,541 @@
           },
           "422": {
             "description": "`view-filter-unsupported`: the view's filter has a condition that this server does not know.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/workspace-views": {
+      "get": {
+        "operationId": "listWorkspaceViews",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Shared views and the caller's own, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/WorkspaceView"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "nextCursor"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such view is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createWorkspaceView",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "description": "Makes a retry safe for 24 hours. The same key with the same request replays the stored answer with `Idempotency-Replayed: true`."
+            },
+            "required": false,
+            "description": "Makes a retry safe for 24 hours. The same key with the same request replays the stored answer with `Idempotency-Replayed: true`.",
+            "name": "idempotency-key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateWorkspaceView"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The view.",
+            "headers": {
+              "ETag": {
+                "description": "The version of the view, such as \"3\".",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller can read the view and not change it this way, the credentials lack the `tasks:write` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such team is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency-key-in-use",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "idempotency-key-reused",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/workspace-views/{id}": {
+      "get": {
+        "operationId": "getWorkspaceView",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ViewId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The view.",
+            "headers": {
+              "ETag": {
+                "description": "The version of the view, such as \"3\".",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such view is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateWorkspaceView",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ViewId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\"[0-9]+\"$"
+            },
+            "required": true,
+            "name": "if-match",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateWorkspaceView"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The view.",
+            "headers": {
+              "ETag": {
+                "description": "The version of the view, such as \"3\".",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller can read the view and not change it this way, the credentials lack the `tasks:write` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such view is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "precondition-failed carries the current version.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteWorkspaceView",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ViewId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(\\*|\"[0-9]+\")$",
+              "description": "The view's ETag or *."
+            },
+            "required": false,
+            "description": "The view's ETag or *.",
+            "name": "if-match",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The view is gone."
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller can read the view and not change it this way, the credentials lack the `tasks:write` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such view is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "precondition-failed carries the current version.",
             "content": {
               "application/problem+json": {
                 "schema": {

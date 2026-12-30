@@ -1,0 +1,398 @@
+import { randomUUID } from "node:crypto";
+import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
+import {
+  Favorite,
+  openApiDocument,
+  SavedView,
+  TaskListPage,
+  WorkspaceView,
+} from "@resolay/schema";
+import { expect, test } from "vitest";
+import { database } from "../src/db/client.ts";
+import { purgeDueTeams } from "../src/db/team-purge.ts";
+import { adminWhoIsNotAnOwner } from "./admin-not-owner.ts";
+import { type Credentials, type Sent, send } from "./client.ts";
+import {
+  addAgent,
+  addUser,
+  agentToken,
+  changeVisibility,
+  createProject,
+  personalToken,
+  setMember,
+  setUpWorkspace,
+  type Workspace,
+} from "./fixtures.ts";
+import { outcomes, result } from "./outcome-fixtures.ts";
+import { act, newTask, statusIdOf } from "./task-fixtures.ts";
+
+const path = "/api/v1/workspace-views";
+const is = (field: string, ...values: string[]) => ({
+  field,
+  operator: "is",
+  values,
+});
+function asReader({ app }: Workspace, as: Credentials, mcp = false) {
+  const access = { as, ...(mcp && { mcpEndpoint: "/mcp" as const }) };
+  return {
+    get: (url: string) => send(app, "GET", url, access),
+    create: (body: object = {}, key?: string) =>
+      send(app, "POST", path, {
+        ...access,
+        body: { name: "Open", ...body },
+        headers: key ? { "Idempotency-Key": key } : {},
+      }),
+    edit: (id: string, body: object, version = 1) =>
+      send(app, "PATCH", `${path}/${id}`, {
+        ...access,
+        body,
+        headers: { "If-Match": `"${version}"` },
+      }),
+    remove: (id: string) => send(app, "DELETE", `${path}/${id}`, access),
+    star: (id: string) =>
+      send(app, "POST", "/api/v1/favorites", {
+        ...access,
+        body: { type: "view", id },
+      }),
+    tasks: (id: string, more = "") =>
+      send(app, "GET", `/api/v1/tasks?view=${id}${more}`, access),
+  };
+}
+function view(sent: Sent, status = 200) {
+  expect(sent.status, sent.text).toBe(status);
+  expect(sent.body).not.toHaveProperty("teamId");
+  const parsed = WorkspaceView.parse(sent.body);
+  expect(sent.headers.get("etag")).toBe(`"${parsed.version}"`);
+  return parsed;
+}
+
+test("workspace access applies to the actor and the authority of this request", async () => {
+  const w = await setUpWorkspace();
+  const member = await addUser(w, "member");
+  const admin = await adminWhoIsNotAnOwner(w, "manager");
+  const suspended = await addUser(w, "suspended");
+  const removed = await addUser(w, "removed");
+  const other = asReader(w, (await addUser(w, "other")).credentials);
+  const agent = await addAgent(w, "bot");
+  const scopes = ["read", "tasks:write"];
+  const key = await personalToken(w, w.admin, scopes);
+  const privileged = await personalToken(w, w.admin, [...scopes, "admin"]);
+  const lead = await addUser(w, "lead");
+  const privateTeam = await createProject(w, lead.credentials, "HID");
+  const open = await createProject(w, lead.credentials, "OPEN");
+  await changeVisibility(w, w.admin, open.key, "public");
+  await setMember(w, "HID", removed.id);
+  await act(w, w.admin, "DELETE", `/api/v1/teams/HID/members/${removed.id}`);
+  await act(w, w.admin, "PATCH", `/api/v1/users/${suspended.id}`, {
+    deactivated: true,
+  });
+  const owner = asReader(w, w.admin);
+  const personal = view(await other.create(), 201);
+  const cases: [
+    name: string,
+    caller: Credentials,
+    read: number,
+    editShared: number,
+    deleteShared: number,
+    personalDisplay: number,
+    readableTeams: string[],
+  ][] = [
+    ["member", member.credentials, 200, 200, 403, 200, [open.id]],
+    ["admin", admin.credentials, 200, 200, 204, 200, [open.id]],
+    ["owner", w.admin, 200, 200, 204, 200, [privateTeam.id, open.id]],
+    ["agent", await agentToken(w, agent, scopes), 200, 403, 403, 403, []],
+    ["ordinary key", key, 200, 403, 403, 200, []],
+    ["admin key", privileged, 200, 200, 204, 200, [privateTeam.id, open.id]],
+    ["admin key over MCP", privileged, 200, 403, 403, 200, []],
+    ["removed from team", removed.credentials, 200, 200, 403, 200, [open.id]],
+    ["suspended", suspended.credentials, 401, 401, 401, 401, []],
+  ];
+  for (const [name, as, read, edit, del, display, teams] of cases) {
+    const client = asReader(w, as, name.endsWith("MCP"));
+    const shared = view(
+      await owner.create({
+        shared: true,
+        filter: [is("team", privateTeam.id, open.id)],
+      }),
+      201,
+    );
+    const target = view(await other.create({ shared: true }), 201);
+    const check = async (request: Promise<Sent>, expected: number) => {
+      const sent = await request;
+      expect(sent.status, `${name} ${sent.text}`).toBe(expected);
+      return sent;
+    };
+    const otherPersonal = read === 401 ? 401 : 404;
+    await check(client.get(path), read);
+    await check(client.get(`${path}/${personal.id}`), otherPersonal);
+    await check(client.edit(personal.id, { name: "Changed" }), otherPersonal);
+    await check(client.remove(personal.id), otherPersonal);
+    const found = await check(client.get(`${path}/${shared.id}`), read);
+    if (read === 200)
+      expect(view(found).filter, name).toEqual([is("team", ...teams)]);
+    await check(client.tasks(shared.id), read);
+    await check(
+      client.edit(target.id, { shared: false }),
+      read === 401 ? 401 : 403,
+    );
+    const choices = await check(
+      client.edit(target.id, { personalDisplay: { layout: "list" } }),
+      display,
+    );
+    if (display === 200)
+      expect(view(choices).personalDisplay).toEqual({ layout: "list" });
+    await check(client.star(target.id), display === 200 ? 201 : display);
+    await check(
+      client.edit(target.id, {
+        name: "Renamed",
+        filter: [is("priority", "1")],
+      }),
+      edit,
+    );
+    await check(client.remove(target.id), del);
+    await check(client.create({ shared: true }), edit === 200 ? 201 : edit);
+    const created = await check(client.create(), read === 401 ? 401 : 201);
+    if (read === 401) continue;
+    const own = view(created, 201);
+    await check(client.get(`${path}/${own.id}`), 200);
+    await check(client.edit(own.id, { name: "My view" }), 200);
+    await check(client.edit(own.id, { shared: true }, 2), edit);
+    if (edit === 200) {
+      await check(client.edit(own.id, { shared: false }, 3), 200);
+      await check(client.edit(own.id, { shared: true }, 4), 200);
+    }
+    await check(client.remove(own.id), 204);
+    if (as === key || name.endsWith("MCP")) {
+      await check(client.edit(shared.id, { shared: false }), 403);
+      await check(client.remove(shared.id), 403);
+    }
+  }
+}, 30_000);
+
+test("two readers see their own teams on read, edit, task pages and create replay", async () => {
+  const w = await setUpWorkspace();
+  const user = await addUser(w, "reader");
+  const editor = asReader(w, user.credentials);
+  const owner = asReader(w, w.admin);
+  const eng = await createProject(w, w.admin, "ENG");
+  const ops = await createProject(w, w.admin, "OPS");
+  for (const team of [eng, ops]) await setMember(w, team.key, user.id);
+  const label = await send(w.app, "POST", "/api/v1/labels", {
+    as: w.admin,
+    body: { name: "Bug", teamId: ops.id, color: "#eb5757" },
+  });
+  const bug = (label.body as { id: string }).id;
+  const status = await statusIdOf(w, "OPS", "started");
+  const hidden = result(
+    await outcomes(w, w.admin).create({ name: "Hidden", leadTeamId: ops.id }),
+    201,
+  );
+  const common = result(
+    await outcomes(w, w.admin).create({
+      name: "Visible",
+      leadTeamId: eng.id,
+      teamIds: [ops.id],
+    }),
+    201,
+  );
+  const filter = [
+    is("team", eng.id, ops.id),
+    is("label", bug),
+    is("status", status),
+    is("project", hidden.id, common.id),
+  ];
+  const body = { shared: true, filter, timeZone: "Asia/Tokyo" };
+  const saved = view(await editor.create(body, "save"), 201);
+  await newTask(w, w.admin, {
+    projectId: ops.id,
+    title: "Second",
+    statusId: status,
+    labelIds: [bug],
+    outcomeId: hidden.id,
+  });
+  for (const title of ["First", "Third"])
+    await newTask(w, w.admin, { projectId: eng.id, title });
+  await act(w, w.admin, "DELETE", `/api/v1/teams/OPS/members/${user.id}`);
+  const url = `${path}/${saved.id}`;
+  const visible = [
+    is("team", eng.id),
+    is("label"),
+    is("status"),
+    is("project", common.id),
+  ];
+  const read = view(await editor.get(url));
+  expect(read).toMatchObject({ filter: visible, missing: [] });
+  const replaceStored = (value: unknown) =>
+    w.pool.query("UPDATE saved_view SET filter=$1 WHERE id=$2", [
+      JSON.stringify(value),
+      saved.id,
+    ]);
+  await replaceStored([
+    is("team", eng.id, randomUUID()),
+    is("label", randomUUID()),
+    is("status", randomUUID()),
+    is("project", randomUUID(), common.id),
+  ]);
+  expect(view(await editor.get(url))).toEqual(read);
+  await replaceStored(filter);
+  expect((await editor.get(path)).body).toEqual({
+    data: [{ ...saved, filter: visible }],
+    nextCursor: null,
+  });
+  expect(view(await editor.create(body, "save"), 201)).toEqual(read);
+  expect((await editor.tasks(saved.id)).body).toMatchObject({ data: [] });
+  expect((await owner.tasks(saved.id)).body).toMatchObject({
+    data: [{ title: "Second" }],
+  });
+  for (const [field, id] of [
+    ["team", ops.id],
+    ["status", status],
+    ["label", bug],
+    ["project", hidden.id],
+  ] as const) {
+    const write = async (value: string) =>
+      editor.edit(saved.id, { filter: [is(field, value)] });
+    const denied = await write(id);
+    expect(denied.status).toBe(400);
+    expect(denied.body).toEqual((await write(randomUUID())).body);
+  }
+  await act(w, w.admin, "POST", "/api/v1/labels", {
+    name: "Bug",
+    color: "#eb5757",
+    replaceProjectLabels: true,
+  });
+  expect(view(await owner.get(url))).toMatchObject({
+    version: 1,
+    filter: [filter[0], is("label"), filter[2], filter[3]],
+  });
+  const patch = {
+    removeFields: ["label", "status", "project"],
+    filter: [is("statusType", "backlog", "unstarted", "started")],
+  };
+  const { components } = openApiDocument();
+  const schema = {
+    $ref: "#/components/schemas/UpdateWorkspaceView",
+    components,
+  };
+  const validate = new AjvJsonSchemaValidator().getValidator(schema);
+  expect(validate(patch)).toMatchObject({ valid: true });
+  expect(validate({ teamId: eng.id }).valid).toBe(false);
+  const updated = view(await editor.edit(saved.id, patch));
+  expect(updated.filter).toEqual([is("team", eng.id), ...patch.filter]);
+  expect(view(await owner.get(url)).filter).toEqual([
+    filter[0],
+    ...patch.filter,
+  ]);
+  expect((await owner.edit(saved.id, { name: "Late" })).status).toBe(412);
+  const tasks = TaskListPage.parse(
+    (await editor.tasks(saved.id, "&limit=1")).body,
+  );
+  expect(tasks.view).toEqual({ id: saved.id, version: 2 });
+  expect(tasks.nextCursor).toBeTruthy();
+  const more = `&cursor=${tasks.nextCursor}`;
+  expect(
+    (await editor.tasks(saved.id, `${more}&statusType=started`)).status,
+  ).toBe(400);
+  expect((await editor.tasks(saved.id, more)).body).toMatchObject({
+    data: [{ title: "First" }],
+  });
+  view(await editor.edit(saved.id, { filter: [is("team", eng.id)] }, 2));
+  expect(view(await owner.get(url)).filter[0]).toEqual(is("team", eng.id));
+  expect((await editor.tasks(saved.id, more)).status).toBe(400);
+});
+
+test("team routes and default stars stay separate through deletion, restore and purge", async () => {
+  const w = await setUpWorkspace();
+  const owner = asReader(w, w.admin);
+  const team = await createProject(w, w.admin, "OPS");
+  await newTask(w, w.admin, { projectId: team.id, title: "Work" });
+  const teamView = SavedView.parse(
+    (
+      await send(w.app, "POST", "/api/v1/views", {
+        as: w.admin,
+        body: { teamId: team.id, name: "Team" },
+      })
+    ).body,
+  );
+  const saved = view(
+    await owner.create({ filter: [is("team", team.id)] }),
+    201,
+  );
+  const url = `${path}/${saved.id}`;
+  const next = view(await owner.create({ name: "Newer" }), 201);
+  const first = (await owner.get(`${path}?limit=1`)).body as {
+    data: WorkspaceView[];
+    nextCursor: string;
+  };
+  expect(first.data).toEqual([next]);
+  expect((await owner.get(`${path}?cursor=${first.nextCursor}`)).body).toEqual({
+    data: [saved],
+    nextCursor: null,
+  });
+  const added = await owner.star(saved.id);
+  expect(added.status, added.text).toBe(201);
+  const star = Favorite.parse(added.body);
+  expect(star.path).toBe(`/views/${saved.id}`);
+  expect((await owner.get("/api/v1/favorites")).body).toEqual({ data: [] });
+  expect((await owner.get("/api/v1/views?limit=1")).body).toEqual({
+    data: [teamView],
+    nextCursor: null,
+  });
+  for (const wrong of [`/api/v1/views/${saved.id}`, `${path}/${teamView.id}`]) {
+    for (const method of ["GET", "PATCH", "DELETE"]) {
+      const result = await send(w.app, method, wrong, {
+        as: w.admin,
+        headers: { "If-Match": '"1"' },
+        ...(method === "PATCH" && { body: { name: "Changed" } }),
+      });
+      expect(result.status).toBe(404);
+    }
+  }
+  const check = async (active: boolean) => {
+    expect(view(await owner.get(url))).toMatchObject({
+      filter: [is("team", ...(active ? [team.id] : []))],
+      missing: [],
+    });
+    expect(
+      (await owner.get("/api/v1/favorites?workspaceViews=true")).body,
+    ).toEqual({ data: [star] });
+    expect((await owner.tasks(saved.id)).body).toMatchObject({
+      data: active ? [{ title: "Work" }] : [],
+    });
+    if (!active) {
+      const write = (id: string) =>
+        owner.edit(saved.id, { filter: [is("team", id)] });
+      expect((await write(team.id)).status).toBe(400);
+      expect((await write(team.id)).body).toEqual(
+        (await write(randomUUID())).body,
+      );
+    }
+  };
+  const expire = () =>
+    w.pool.query(
+      "UPDATE project SET deleted_at=now()-interval '31 days', deletion_deadline=now()-interval '1 day', deletion_generation=1 WHERE id=$1",
+      [team.id],
+    );
+  await expire();
+  await check(false);
+  await w.pool.query(
+    "UPDATE project SET deleted_at=null, deletion_deadline=null WHERE id=$1",
+    [team.id],
+  );
+  await check(true);
+  await expire();
+  await purgeDueTeams(database(w.pool));
+  expect(
+    (
+      await w.pool.query(
+        "SELECT removal_finished_at FROM project WHERE id=$1",
+        [team.id],
+      )
+    ).rows[0].removal_finished_at,
+  ).not.toBeNull();
+  await check(false);
+  await act(w, w.admin, "DELETE", `/api/v1/favorites/${star.id}`);
+  expect(
+    (await owner.get("/api/v1/favorites?workspaceViews=true")).body,
+  ).toEqual({ data: [] });
+});

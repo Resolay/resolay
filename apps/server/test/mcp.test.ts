@@ -113,7 +113,7 @@ const toolFields = {
     ...fieldsOf(CreateOutcomeUpdate),
   ],
   list_templates: fieldsOf(listTemplatesRoute.request.query),
-  list_views: fieldsOf(listViewsRoute.request.query),
+  list_views: [...fieldsOf(listViewsRoute.request.query), "scope"],
   list_task_statuses: ["project", "team"],
   get_task_status: ["project", "team", "id", "name"],
   list_task_labels: fieldsOf(LabelScopeInput),
@@ -383,6 +383,45 @@ describe("the MCP server", () => {
     expect(tasks).toMatchObject({
       data: [{ title: "Mine" }],
       view: { id, version: 1 },
+    });
+    const other = await createProject(workspace, workspace.admin, "HID");
+    const workspaceView = await send(
+      workspace.app,
+      "POST",
+      "/api/v1/workspace-views",
+      {
+        as: workspace.admin,
+        body: {
+          name: "Across teams",
+          shared: true,
+          filter: [
+            { field: "team", operator: "is", values: [project.id, other.id] },
+          ],
+        },
+      },
+    );
+    expect(workspaceView.status, workspaceView.text).toBe(201);
+    const workspaceId = (workspaceView.body as { id: string }).id;
+    expect(answered(await call(mcp, "list_views", { limit: 1 }))).toEqual({
+      data: [saved.body],
+      nextCursor: null,
+    });
+    expect(
+      answered(await call(mcp, "list_views", { scope: "workspace" })),
+    ).toEqual({
+      data: [
+        {
+          ...(workspaceView.body as object),
+          filter: [{ field: "team", operator: "is", values: [project.id] }],
+        },
+      ],
+      nextCursor: null,
+    });
+    expect(
+      answered(await call(mcp, "list_tasks", { view: workspaceId })),
+    ).toMatchObject({
+      view: { id: workspaceId, version: 1 },
+      data: [{ title: "Free" }, { title: "Mine" }],
     });
     const hidden = await call(mcp, "list_tasks", { view: randomUUID() });
     expect(hidden.isError).toBe(true);

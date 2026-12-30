@@ -473,9 +473,13 @@ test("a manifest whose seed left out a section that its start point must run is 
   );
 });
 
-test("every section is required of releases from 0.1.0 and of a current server, and none of an older start point", () => {
+test("saved views join the required snapshots in the first release with favorites", () => {
   const all = Object.keys(firstReleaseWithSection);
-  expect(sectionsRequiredFrom("0.1.0")).toEqual(all);
+  expect(sectionsRequiredFrom("0.1.0")).toEqual(
+    all.filter((s) => s !== "saved views"),
+  );
+  expect(sectionsRequiredFrom("0.9.0")).not.toContain("saved views");
+  expect(sectionsRequiredFrom("0.10.0")).toEqual(all);
   expect(sectionsRequiredFrom("0.10.2")).toEqual(all);
   expect(sectionsRequiredFrom(undefined)).toEqual(all);
   expect(sectionsRequiredFrom(beforeEverySection)).toEqual([]);

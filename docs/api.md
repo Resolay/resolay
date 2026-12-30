@@ -391,6 +391,16 @@ Each page names the view and the version whose filter it used, as `"view": { "id
 
 A cursor continues only the list it came from: the same version of the same view, or a list without a view. With a `due` or `updated` condition it also ends with the day in the view's time zone. Any other cursor returns `400 validation` with the pointer `/cursor`, and you start again without a cursor. Two answers come before that check: `404 not-found` when you can no longer read the view or it was deleted, and `422 view-filter-unsupported` when the server does not know a condition of the filter.
 
+### Workspace views
+
+Use paged `GET /workspace-views` and `POST /workspace-views` to list and create views across teams. `GET`, `PATCH` and `DELETE /workspace-views/{id}` work on one view. Send `{"name":"Open bugs"}` to start with a personal board of all readable tasks grouped by status type. There is no `teamId`. Use the preview filter below and pass the saved ID to `GET /tasks?view={id}`.
+
+Reads require `read` and writes require `tasks:write`. Only the creator can read or change a personal view. Everyone in the workspace, including agents, can read a shared view's name and search text. In a browser or with an `admin` key, members can create and edit shared views. Only the creator can change sharing. The creator, workspace admins and workspace owners can delete a shared view. Agents and ordinary keys can only read shared views. People can also set a personal display and star views.
+
+Results depend on which teams you can see. Reads and repeated creates omit unavailable IDs and return `missing: []`. Writes reject unavailable and unknown IDs alike. Send the version ETag in `If-Match` on PATCH. Send only changed conditions in `filter`. Each replaces all its values for everyone. Omit a condition to keep all its values, including hidden ones. Send `{"removeFields":["team"]}` to remove the team condition.
+
+Star a workspace view as a `view`. Only `GET /favorites?workspaceViews=true` includes these stars, with paths like `/views/{id}`.
+
 ### Preview a workspace filter for the web app
 
 `POST /workspace-views/preview` requires `read` and returns a `GET /tasks` page without saving anything. Send `{"filter":[],"timeZone":"UTC"}` for unarchived tasks across all teams you can read. Add `statusType` for one board column, `sort` (default `-updatedAt`, no `manual`), `limit` or `cursor`.

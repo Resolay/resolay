@@ -505,6 +505,10 @@ export const inventory = {
     actions: ["changeByOther", "send", "retry", "undo"],
     invariants: ["othersChangesStay"],
   },
+  "workspace-views": {
+    actions: ["openView", "loseTeam", "editTeam", "saveName"],
+    invariants: ["untouchedTeamsStay"],
+  },
   "favorite-moves": {
     actions: ["readList", "saveMove"],
     invariants: ["movesFollowOneAnother"],
@@ -1215,6 +1219,10 @@ export const checks = {
   "formal/archive-undo.tla.ts": {
     inventory: inventory["archive-undo"],
     minimumStates: 15,
+  },
+  "formal/workspace-views.tla.ts": {
+    inventory: inventory["workspace-views"],
+    minimumStates: 10,
   },
   "formal/favorite-moves.tla.ts": {
     inventory: inventory["favorite-moves"],
@@ -2308,6 +2316,12 @@ export const checks = {
     "othersChangesStay",
     "send(*) changeByOther(*) undo",
     valueIs("changeLost", true),
+  ),
+  "formal/mutants/workspace-views-replace.tla.ts": mutant(
+    "workspace-views",
+    "untouchedTeamsStay",
+    "loseTeam openView saveName",
+    valueIs("team", false),
   ),
   "formal/mutants/favorite-moves-no-lock.tla.ts": mutant(
     "favorite-moves",

@@ -7,6 +7,7 @@ import {
   createAgentRoute,
   createCommentRoute,
   createDependencyRoute,
+  createFavoriteRoute,
   createIdentityProviderRoute,
   createInviteRoute,
   createLabelGroupRoute,
@@ -17,6 +18,7 @@ import {
   createStatusRoute,
   createTaskRoute,
   createTokenRoute,
+  createViewRoute,
   createWebhookRoute,
   deleteCommentRoute,
   getAgentRoute,
@@ -28,6 +30,7 @@ import {
   getTaskGraphRoute,
   getTaskRoute,
   getTaskTimelineRoute,
+  getViewRoute,
   getWebhookRoute,
   getWorkspaceRoute,
   instanceRoute,
@@ -36,6 +39,7 @@ import {
   listCommentsRoute,
   listDeliveriesRoute,
   listEventsRoute,
+  listFavoritesRoute,
   listIdentityProvidersRoute,
   listInvitesRoute,
   listLabelGroupsRoute,
@@ -50,6 +54,7 @@ import {
   listTasksRoute,
   listTokensRoute,
   listUsersRoute,
+  listViewsRoute,
   listWebhooksRoute,
   loginRoute,
   meRoute,
@@ -604,6 +609,32 @@ const sections: Section[] = [
             }),
             read("member", listStatusesRoute, { params: { key } }),
           ]),
+        ],
+      };
+    },
+  },
+  {
+    name: "saved views",
+    needs: [
+      createViewRoute,
+      createFavoriteRoute,
+      listViewsRoute,
+      getViewRoute,
+      listFavoritesRoute,
+    ],
+    seed: async (world) => {
+      const admin = callerOf(world, "admin").caller;
+      const teamId = seeded(world, "projects").engineering.id;
+      const saved = await admin.call(createViewRoute, {
+        body: { name: "Open", teamId, shared: true },
+      });
+      const id = textAt(saved, "id");
+      await admin.call(createFavoriteRoute, { body: { type: "view", id } });
+      return {
+        snapshots: [
+          read("admin", listViewsRoute, { query: whole }),
+          read("admin", getViewRoute, { params: { id } }),
+          read("admin", listFavoritesRoute, { query: {} }),
         ],
       };
     },
