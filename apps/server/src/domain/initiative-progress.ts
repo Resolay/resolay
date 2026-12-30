@@ -1,45 +1,48 @@
 import type { StatusType, TaskId } from "@resolay/schema";
 import { isResolved } from "./graph.ts";
 
-export type ProgressGroup = {
+export type ProgressScope = {
   initialTaskIds: readonly TaskId[];
   addedTaskIds: readonly TaskId[];
   excludedTaskIds: readonly TaskId[];
 };
 
 export function initiativeProgress(
-  groups: readonly ProgressGroup[],
+  scope: ProgressScope,
   visibleStatuses: ReadonlyMap<TaskId, StatusType>,
 ) {
-  const initial = new Set<TaskId>();
-  const added = new Set<TaskId>();
-  const current = new Map<TaskId, StatusType>();
-  for (const group of groups) {
-    const excluded = new Set(group.excludedTaskIds);
-    function collect(ids: readonly TaskId[], scope: Set<TaskId>) {
-      for (const id of ids) {
-        const status = visibleStatuses.get(id);
-        if (!status) continue;
-        scope.add(id);
-        if (!excluded.has(id)) current.set(id, status);
-      }
-    }
-    collect(group.initialTaskIds, initial);
-    collect(group.addedTaskIds, added);
-  }
-
-  const resolved = { completed: 0, canceled: 0 };
+  const initial = new Set(scope.initialTaskIds);
+  const excluded = new Set(scope.excludedTaskIds);
+  const initialTaskIds: TaskId[] = [];
+  const addedTaskIds: TaskId[] = [];
+  const excludedTaskIds: TaskId[] = [];
+  const taskIds: TaskId[] = [];
   const unfinishedTaskIds: TaskId[] = [];
-  for (const [id, status] of current) {
-    if (isResolved(status)) resolved[status] += 1;
-    else unfinishedTaskIds.push(id);
+  const canceledTaskIds: TaskId[] = [];
+  let completed = 0;
+  for (const id of new Set([...initial, ...scope.addedTaskIds])) {
+    const status = visibleStatuses.get(id);
+    if (!status) continue;
+    if (initial.has(id)) initialTaskIds.push(id);
+    else addedTaskIds.push(id);
+    if (excluded.has(id)) {
+      excludedTaskIds.push(id);
+      continue;
+    }
+    taskIds.push(id);
+    if (!isResolved(status)) unfinishedTaskIds.push(id);
+    else if (status === "canceled") canceledTaskIds.push(id);
+    else completed += 1;
   }
+  const total = completed + unfinishedTaskIds.length;
   return {
-    initialTaskIds: [...initial],
-    addedTaskIds: [...added.difference(initial)],
-    excludedTaskIds: [...initial.union(added).difference(current)],
-    taskIds: [...current.keys()],
+    initialTaskIds,
+    addedTaskIds,
+    excludedTaskIds,
+    taskIds,
     unfinishedTaskIds,
-    ...resolved,
+    canceledTaskIds,
+    completed,
+    progress: total === 0 ? null : completed / total,
   };
 }
