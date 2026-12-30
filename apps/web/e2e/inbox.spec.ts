@@ -1706,7 +1706,7 @@ for (const width of [1280, 390]) {
   });
 }
 
-test.describe("while the test can hold the archive request", () => {
+test.describe("while the test can hold a request", () => {
   test.use({ serviceWorkers: "block" });
 
   test("twenty quick archives advance the focus, roll back a refusal, and refresh the Inbox once", async ({
@@ -2296,6 +2296,62 @@ test.describe("while the test can hold the archive request", () => {
     await expect(taskRow).not.toContainText("Unread");
     await expect(noticeRow).toBeVisible();
     await expect(noticeRow).not.toContainText("Unread");
+  });
+
+  test("marking a visited notification unread stays unread across a reload", async ({
+    page,
+  }) => {
+    const { reader, assign } = await setUp();
+    const task = await assign("Refresh the release notes");
+    await untilInbox(reader, [
+      { title: "Refresh the release notes", type: "taskAssignedToYou" },
+    ]);
+    const [notification] = await inboxOf(reader);
+    if (!notification) throw new Error("Expected the task notification");
+    await reader.api.request(updateNotificationRoute, {
+      params: { id: notification.id },
+      body: { read: true },
+    });
+
+    const row = await openInbox(page, reader);
+    const readPath = new RegExp(
+      `^/api/v1/tasks/${task.identifier}/notifications/read$`,
+    );
+    const readStarted = Promise.withResolvers<void>();
+    const releaseRead = Promise.withResolvers<void>();
+    await page.route(
+      (url) => readPath.test(url.pathname),
+      async (route) => {
+        readStarted.resolve();
+        await releaseRead.promise;
+        await route.fallback();
+      },
+      { times: 1 },
+    );
+
+    const read = answered(page, "POST", readPath);
+    const unread = markedReadOrUnread(page);
+    try {
+      await row("Refresh the release notes").click();
+      await readStarted.promise;
+      await page.goBack();
+      await expect(page).toHaveURL("/inbox");
+      await expect(row("Refresh the release notes")).not.toContainText(
+        "Unread",
+      );
+      await row("Refresh the release notes").focus();
+      await page.keyboard.press("u");
+      await expect(row("Refresh the release notes")).toContainText("Unread");
+    } finally {
+      releaseRead.resolve();
+    }
+    await read;
+    await unread;
+    await page.reload();
+    await expect(row("Refresh the release notes")).toContainText("Unread");
+    await expect
+      .poll(async () => (await inboxOf(reader))[0]?.readAt ?? null)
+      .toBeNull();
   });
 });
 
@@ -3059,60 +3115,6 @@ test("opening a notification opens its task and marks it read", async ({
   await page.goto("/inbox");
   await expect(row("Migrate the build cache")).toBeVisible();
   await expect(row("Migrate the build cache")).not.toContainText("Unread");
-});
-
-test("marking a visited notification unread stays unread across a reload", async ({
-  page,
-}) => {
-  const { reader, assign } = await setUp();
-  const task = await assign("Refresh the release notes");
-  await untilInbox(reader, [
-    { title: "Refresh the release notes", type: "taskAssignedToYou" },
-  ]);
-  const [notification] = await inboxOf(reader);
-  if (!notification) throw new Error("Expected the task notification");
-  await reader.api.request(updateNotificationRoute, {
-    params: { id: notification.id },
-    body: { read: true },
-  });
-
-  const row = await openInbox(page, reader);
-  const readPath = new RegExp(
-    `^/api/v1/tasks/${task.identifier}/notifications/read$`,
-  );
-  const readStarted = Promise.withResolvers<void>();
-  const releaseRead = Promise.withResolvers<void>();
-  await page.route(
-    (url) => readPath.test(url.pathname),
-    async (route) => {
-      readStarted.resolve();
-      await releaseRead.promise;
-      await route.fallback();
-    },
-    { times: 1 },
-  );
-
-  const read = answered(page, "POST", readPath);
-  const unread = markedReadOrUnread(page);
-  try {
-    await row("Refresh the release notes").click();
-    await readStarted.promise;
-    await page.goBack();
-    await expect(page).toHaveURL("/inbox");
-    await expect(row("Refresh the release notes")).not.toContainText("Unread");
-    await row("Refresh the release notes").focus();
-    await page.keyboard.press("u");
-    await expect(row("Refresh the release notes")).toContainText("Unread");
-  } finally {
-    releaseRead.resolve();
-  }
-  await read;
-  await unread;
-  await page.reload();
-  await expect(row("Refresh the release notes")).toContainText("Unread");
-  await expect
-    .poll(async () => (await inboxOf(reader))[0]?.readAt ?? null)
-    .toBeNull();
 });
 
 test("the Inbox link shows the unread count and drops it once everything is read", async ({
