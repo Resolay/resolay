@@ -1621,6 +1621,152 @@ export const taskLabel = pgTable(
   ],
 );
 
+export const initiativeOutcome = pgTable(
+  "initiative_outcome",
+  {
+    initiativeId: uuid()
+      .notNull()
+      .references((): AnyPgColumn => initiative.id, { onDelete: "cascade" }),
+    outcomeId: uuid()
+      .notNull()
+      .references(() => outcome.id, { onDelete: "cascade" })
+      .$type<OutcomeId>(),
+    linked: boolean().notNull().default(true),
+    version: integer().notNull().default(1),
+  },
+  (t) => [
+    primaryKey({ columns: [t.initiativeId, t.outcomeId] }),
+    unique("initiative_outcome_link").on(t.initiativeId, t.outcomeId, t.linked),
+    index("initiative_outcome_reverse").on(t.outcomeId, t.initiativeId),
+    check("initiative_outcome_version", sql`${t.version} >= 1`),
+  ],
+);
+
+export const initiative = pgTable(
+  "initiative",
+  {
+    id: uuidv7().primaryKey(),
+    homeOutcomeId: uuid()
+      .notNull()
+      .references(() => outcome.id, { onDelete: "cascade" })
+      .$type<OutcomeId>(),
+    homeLinked: boolean().generatedAlwaysAs(sql`true`),
+    name: text().notNull(),
+    goal: text().notNull(),
+    ownerId: uuid().notNull().$type<ActorId>(),
+    ownerKind: actorKind().notNull().$type<"human" | "agent">(),
+    targetOn: date({ mode: "string" }).notNull(),
+    version: integer().notNull().default(1),
+  },
+  (t) => [
+    index("initiative_home").on(t.homeOutcomeId, t.id),
+    foreignKey({
+      name: "initiative_home_linked",
+      columns: [t.id, t.homeOutcomeId, t.homeLinked],
+      foreignColumns: [
+        initiativeOutcome.initiativeId,
+        initiativeOutcome.outcomeId,
+        initiativeOutcome.linked,
+      ],
+    }),
+    foreignKey({
+      name: "initiative_owner",
+      columns: [t.ownerId, t.ownerKind],
+      foreignColumns: [actor.id, actor.kind],
+    }),
+    check("initiative_owner_kind", sql`${t.ownerKind} IN ('human', 'agent')`),
+    check("initiative_name", sql`${t.name} ~ '[^[:space:]]'`),
+    check("initiative_goal", sql`${t.goal} ~ '[^[:space:]]'`),
+    check("initiative_version", sql`${t.version} >= 1`),
+  ],
+);
+
+export const milestone = pgTable(
+  "milestone",
+  {
+    id: uuidv7().primaryKey(),
+    outcomeId: uuid()
+      .notNull()
+      .references(() => outcome.id, { onDelete: "cascade" })
+      .$type<OutcomeId>(),
+    name: text().notNull(),
+    targetOn: date({ mode: "string" }).notNull(),
+    version: integer().notNull().default(1),
+  },
+  (t) => [
+    unique("milestone_outcome").on(t.outcomeId, t.id),
+    check("milestone_name", sql`${t.name} ~ '[^[:space:]]'`),
+    check("milestone_version", sql`${t.version} >= 1`),
+  ],
+);
+
+export const requiredTask = pgTable(
+  "required_task",
+  {
+    id: uuidv7().primaryKey(),
+    initiativeId: uuid().references(() => initiative.id, {
+      onDelete: "cascade",
+    }),
+    milestoneId: uuid(),
+    outcomeId: uuid().$type<OutcomeId>(),
+    taskId: uuid()
+      .notNull()
+      .references(() => task.id, { onDelete: "cascade" })
+      .$type<TaskId>(),
+    origin: text().notNull().$type<"initial" | "added">(),
+    included: boolean().notNull().default(true),
+    version: integer().notNull().default(1),
+  },
+  (t) => [
+    check(
+      "required_task_parent",
+      sql`num_nonnulls(${t.initiativeId}, ${t.milestoneId}) = 1
+        AND (${t.milestoneId} IS NULL) = (${t.outcomeId} IS NULL)`,
+    ),
+    foreignKey({
+      name: "required_task_milestone",
+      columns: [t.outcomeId, t.milestoneId],
+      foreignColumns: [milestone.outcomeId, milestone.id],
+    }).onDelete("cascade"),
+    uniqueIndex("required_task_initiative_task")
+      .on(t.initiativeId, t.taskId)
+      .where(sql`${t.initiativeId} IS NOT NULL`),
+    uniqueIndex("required_task_milestone_task")
+      .on(t.milestoneId, t.taskId)
+      .where(sql`${t.milestoneId} IS NOT NULL`),
+    uniqueIndex("required_task_included_milestone")
+      .on(t.outcomeId, t.taskId)
+      .where(sql`${t.milestoneId} IS NOT NULL AND ${t.included}`),
+    index("required_task_task").on(t.taskId),
+    check("required_task_origin", sql`${t.origin} IN ('initial', 'added')`),
+    check("required_task_version", sql`${t.version} >= 1`),
+  ],
+);
+
+export const scopeDecision = pgTable(
+  "scope_decision",
+  {
+    requiredTaskId: uuid()
+      .notNull()
+      .references(() => requiredTask.id, { onDelete: "cascade" }),
+    version: integer().notNull(),
+    action: text().notNull().$type<"initial" | "add" | "exclude" | "restore">(),
+    actorId: uuid()
+      .notNull()
+      .references(() => actor.id)
+      .$type<ActorId>(),
+    createdAt: instant().notNull().default(sql`clock_timestamp()`),
+  },
+  (t) => [
+    primaryKey({ columns: [t.requiredTaskId, t.version] }),
+    check(
+      "scope_decision_action",
+      sql`(${t.version} = 1 AND ${t.action} IN ('initial', 'add'))
+        OR (${t.version} > 1 AND ${t.action} IN ('exclude', 'restore'))`,
+    ),
+  ],
+);
+
 export const taskChange = pgTable(
   "task_change",
   {
