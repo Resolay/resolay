@@ -198,6 +198,16 @@ export const inventory = {
     ],
     invariants: ["filterSaveAccountsForOwnPublish"],
   },
+  "workspace-view-migration": {
+    actions: [
+      "requestExclusiveLock",
+      "timeoutLockAttempt",
+      "startReadAfterTimeout",
+      "retryExclusiveLock",
+      "releaseReader",
+    ],
+    invariants: ["readFinishesBeforeReaderRelease"],
+  },
   "command-highlight": {
     actions: ["receiveTasks", "loseTeam", "typeQuery", "pressArrow"],
     invariants: ["lostHighlightStaysCleared"],
@@ -1031,6 +1041,11 @@ export const checks = {
     minimumStates: 10,
     singleWorker: true,
   },
+  "formal/workspace-view-migration.tla.ts": {
+    inventory: inventory["workspace-view-migration"],
+    minimumStates: 6,
+    singleWorker: true,
+  },
   "formal/command-highlight.tla.ts": {
     inventory: inventory["command-highlight"],
     minimumStates: 12,
@@ -1825,6 +1840,12 @@ export const checks = {
     "filterSaveAccountsForOwnPublish",
     "publishDisplay saveFilter receiveDisplay writeFilter",
     valueIs("result", "conflict"),
+  ),
+  "formal/mutants/workspace-view-migration-no-pause.tla.ts": mutant(
+    "workspace-view-migration",
+    "readFinishesBeforeReaderRelease",
+    "requestExclusiveLock timeoutLockAttempt startReadAfterTimeout",
+    valueIs("readFinished", false),
   ),
   "formal/mutants/command-highlight-select-on-answer.tla.ts": mutant(
     "command-highlight",

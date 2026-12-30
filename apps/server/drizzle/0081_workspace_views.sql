@@ -9,6 +9,7 @@ BEGIN
       EXIT;
     EXCEPTION WHEN lock_not_available THEN
       IF attempt = 10 THEN RAISE; END IF;
+      PERFORM pg_sleep(0.5);
     END;
   END LOOP;
   PERFORM set_config('lock_timeout', prior_timeout, true);

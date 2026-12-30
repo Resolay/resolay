@@ -3136,13 +3136,16 @@ test("workspace view migration lets reads through between lock attempts", async 
     const pid = one(rows).pid;
     applying = changing.query(migration);
     await expect
-      .poll(async () => {
-        const { rows } = await pool.query<{ wait_event: string | null }>(
-          "SELECT wait_event FROM pg_stat_activity WHERE pid=$1",
-          [pid],
-        );
-        return rows[0]?.wait_event;
-      }, { timeout: 900 })
+      .poll(
+        async () => {
+          const { rows } = await pool.query<{ wait_event: string | null }>(
+            "SELECT wait_event FROM pg_stat_activity WHERE pid=$1",
+            [pid],
+          );
+          return rows[0]?.wait_event;
+        },
+        { timeout: 900 },
+      )
       .toBe("PgSleep");
     const read = pool.query("SELECT count(*)::int AS count FROM saved_view");
     let readCompleted = false;
@@ -3167,8 +3170,7 @@ test("workspace view migration lets reads through between lock attempts", async 
   } finally {
     if (held) await blocker.query("ROLLBACK").catch(() => {});
     if (applying) await applying.catch(() => {});
-    if (changingTransaction)
-      await changing.query("ROLLBACK").catch(() => {});
+    if (changingTransaction) await changing.query("ROLLBACK").catch(() => {});
     blocker.release();
     changing.release();
   }
