@@ -1,15 +1,30 @@
 import {
+  archiveOutcomeRoute,
   type CreateTask,
   createCommentRoute,
+  createOutcomeRoute,
   createProjectRoute,
   createTaskRoute,
+  getTaskRoute,
   type ProjectMember,
+  problemCatalog,
+  problemMediaType,
+  problemType,
+  removeProjectMemberRoute,
   resolveCommentRoute,
   setProjectMemberRoute,
   updateMeRoute,
+  updateOutcomeRoute,
   updateTaskRoute,
 } from "@resolay/schema";
-import { changeCheckAnswered, nextChangeCheck, returnToWindow } from "./api.ts";
+import {
+  answered,
+  changeCheckAnswered,
+  nextChangeCheck,
+  returnToWindow,
+  stopFollowingChanges,
+  watchReads,
+} from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { installApiSession, openSignedIn } from "./sign-in.ts";
@@ -41,6 +56,228 @@ async function setUp() {
 }
 
 const taskUrl = (task: { identifier: string }) => `/tasks/${task.identifier}`;
+
+test("a project keeps its keyboard focus when renamed and clears focus when removed", async ({
+  page,
+}) => {
+  const { api, team, reader, newTask } = await setUp();
+  const first = await api.request(createOutcomeRoute, {
+    body: { leadTeamId: team.id, name: "Floor plan" },
+  });
+  const second = await api.request(createOutcomeRoute, {
+    body: { leadTeamId: team.id, name: "Lighting plan" },
+  });
+  const task = await newTask("Choose paint", { outcomeId: first.id });
+  const stored = () =>
+    api.request(getTaskRoute, { params: { ref: task.id }, query: {} });
+  await openSignedIn(page, reader.api, taskUrl(task));
+  const picker = page.getByRole("button", { name: /^Project: / });
+  const menu = page.getByRole("menu");
+  const option = (name: string) =>
+    menu.getByRole("menuitem", { name, exact: true });
+  const list = (url: URL) =>
+    url.pathname === "/api/v1/outcomes" &&
+    url.searchParams.get("team") === team.key;
+  const reads = watchReads(page, (request) => list(new URL(request.url())));
+  const holdList = async () => {
+    const requested = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route(
+      list,
+      async (route) => {
+        requested.resolve();
+        await release.promise;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    return { requested: requested.promise, release: release.resolve };
+  };
+
+  const firstRead = await holdList();
+  try {
+    await picker.press("Enter");
+    await firstRead.requested;
+    await expect(option("No project")).toBeFocused();
+    await expect(option(second.name)).toHaveCount(0);
+  } finally {
+    firstRead.release();
+  }
+  await expect(option(second.name)).toBeVisible();
+  await expect(option("No project")).toBeFocused();
+  await page.keyboard.press("l");
+  await expect(option(second.name)).toBeFocused();
+
+  const refresh = await holdList();
+  const renamed = "Workshop lights";
+  let focusedDuringRefresh: string | null | undefined;
+  try {
+    await api.request(updateOutcomeRoute, {
+      params: { id: second.id },
+      body: { name: renamed },
+    });
+    await returnToWindow(page);
+    await refresh.requested;
+    focusedDuringRefresh = await page.evaluate(
+      () => document.activeElement?.textContent,
+    );
+    expect((await stored()).outcomeId).toBe(first.id);
+  } finally {
+    refresh.release();
+  }
+  await expect(option(renamed)).toBeVisible();
+  const selected = answered(page, "PATCH", /\/api\/v1\/tasks\//);
+  await page.keyboard.press("Enter");
+  expect((await selected).status()).toBe(200);
+  expect((await stored()).outcomeId).toBe(second.id);
+  expect(focusedDuringRefresh).toBe(second.name);
+
+  const reopened = reads.next();
+  await picker.press("Enter");
+  await reads.settled(reopened);
+  await expect(option(first.name)).toBeVisible();
+  await page.keyboard.press("f");
+  await expect(option(first.name)).toBeFocused();
+  await page.route(
+    list,
+    (route) =>
+      route.fulfill({
+        status: 429,
+        contentType: problemMediaType,
+        json: {
+          type: problemType("rate-limited"),
+          ...problemCatalog["rate-limited"],
+        },
+      }),
+    { times: 1 },
+  );
+  const refused = page.waitForResponse(
+    (response) => list(new URL(response.url())) && response.status() === 429,
+  );
+  await returnToWindow(page);
+  await reads.settled(refused);
+  await expect(option(first.name)).toBeFocused();
+  await api.request(archiveOutcomeRoute, { params: { id: first.id } });
+  await returnToWindow(page);
+  await expect(option(first.name)).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await expect(menu).toBeFocused();
+  expect((await stored()).outcomeId).toBe(second.id);
+});
+
+test("removing a focused teammate leaves the assignee in place", async ({
+  page,
+}) => {
+  const { api, team, reader, newTask } = await setUp();
+  const teammate = await newReader(api, team, "Temporary Teammate");
+  const lead = await newReader(api, team, "Workshop Lead");
+  const task = await newTask("Install the lights", {
+    assigneeId: reader.user.id,
+  });
+  const reads = [
+    `/api/v1/projects/${team.key}/members`,
+    `/api/v1/tasks/${task.identifier}`,
+  ].map((path) =>
+    watchReads(page, (request) => new URL(request.url()).pathname === path),
+  );
+  const directoryAnswered = () =>
+    page.waitForResponse(
+      async (response) =>
+        response.request().method() === "GET" &&
+        new URL(response.url()).pathname === "/api/v1/actors" &&
+        response.ok() &&
+        (await response.json()).nextCursor === null,
+    );
+  await stopFollowingChanges(page);
+  const initialDirectory = directoryAnswered();
+  await openSignedIn(page, reader.api, taskUrl(task));
+  const picker = page.getByRole("button", { name: /^Assignee: / });
+  const menu = page.getByRole("menu");
+  const option = menu.getByRole("menuitem", {
+    name: teammate.user.displayName,
+  });
+  const refresh = async () => {
+    const now = await page.evaluate(() => Date.now());
+    await page.clock.setFixedTime(now + 31_000);
+    const directory = directoryAnswered();
+    const pending = reads.map((read) => read.settled(read.next()));
+    await returnToWindow(page);
+    await Promise.all([directory, ...pending]);
+  };
+  await picker.press("Enter");
+  await expect(option).toBeVisible();
+  await page.keyboard.press("t");
+  await expect(option).toBeFocused();
+  await Promise.all([initialDirectory, ...reads.map((read) => read.settled())]);
+
+  await api.request(removeProjectMemberRoute, {
+    params: { key: team.key, actorId: teammate.user.id },
+  });
+  await refresh();
+  await expect(option).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Space");
+  await expect(menu).toBeFocused();
+  expect(
+    await api.request(getTaskRoute, { params: { ref: task.id }, query: {} }),
+  ).toMatchObject({ assigneeId: reader.user.id });
+  await page.keyboard.press("ArrowDown");
+  await expect(
+    menu.getByRole("menuitem", { name: "Unassigned" }),
+  ).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(picker).toBeFocused();
+
+  await api.request(setProjectMemberRoute, {
+    params: { key: team.key, actorId: teammate.user.id },
+    body: { role: "member" },
+  });
+  await refresh();
+  await page.keyboard.press("Enter");
+  await expect(option).toBeVisible();
+  await page.keyboard.press("t");
+  await expect(option).toBeFocused();
+  const renamed = "Zinc Installer";
+  await teammate.api.request(updateMeRoute, { body: { displayName: renamed } });
+  await refresh();
+  const renamedOption = menu.getByRole("menuitem", { name: renamed });
+  await expect(renamedOption).toBeFocused();
+  await page.keyboard.press("Escape");
+
+  await api.request(updateTaskRoute, {
+    params: { ref: task.id },
+    body: { assigneeId: lead.user.id },
+  });
+  const leadMembership = { key: team.key, actorId: lead.user.id };
+  await api.request(removeProjectMemberRoute, { params: leadMembership });
+  await refresh();
+  await expect(picker).toHaveAccessibleName(
+    `Assignee: ${lead.user.displayName}`,
+  );
+  await picker.press("Enter");
+  const search = menu.getByRole("searchbox", { name: "Filter people" });
+  await search.focus();
+  await api.request(setProjectMemberRoute, {
+    params: leadMembership,
+    body: { role: "member" },
+  });
+  await refresh();
+  await expect(
+    menu.getByRole("menuitem", { name: lead.user.displayName }),
+  ).toBeVisible();
+  await expect(search).toBeFocused();
+  await search.fill("Zinc");
+  await expect(renamedOption).toBeVisible();
+  await api.request(removeProjectMemberRoute, {
+    params: { key: team.key, actorId: teammate.user.id },
+  });
+  await refresh();
+  await expect(renamedOption).toHaveCount(0);
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue("Zinc");
+});
+
 test("a person's new name reaches a task that someone else has open", async ({
   page,
   context,

@@ -4,8 +4,10 @@ import {
   createContext,
   type KeyboardEvent,
   type SyntheticEvent,
+  useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from "react";
 import { preserveOverlayFocus, trackOverlayFocus } from "./overlay-focus.ts";
@@ -69,15 +71,23 @@ export function MenuTrigger(
   );
 }
 
+const lastMenuFocus = new WeakMap<HTMLElement, HTMLElement>();
+
 export function focusMenuStart(item: HTMLElement | null) {
   const menu = item?.closest<HTMLElement>('[role="menu"]');
-  if (!item || !menu) return;
+  if (
+    !item ||
+    !menu ||
+    (lastMenuFocus.has(menu) && lastMenuFocus.get(menu) !== item)
+  )
+    return;
   const focus = () => item.focus({ preventScroll: true });
   focus();
   if (document.activeElement !== item)
     menu.addEventListener(
       "focusin",
       (event) => {
+        if (!menu.contains(item)) return;
         event.stopPropagation();
         focus();
       },
@@ -132,6 +142,8 @@ function moveAtOnce(event: KeyboardEvent) {
   const from = event.target as HTMLElement;
   const menu = from.closest('[role="menu"]');
   if (!menu || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (from === menu && ["Enter", " "].includes(key))
+    return event.preventDefault();
   const items = [...menu.querySelectorAll<HTMLElement>(menuEntries)];
   const at = items.indexOf(from);
   if (at < 0 && from !== menu) return;
@@ -158,13 +170,43 @@ export function MenuContent({
   onCloseAutoFocus,
   ...props
 }: ComponentProps<typeof DropdownMenu.Content>) {
+  const observer = useRef<MutationObserver>(null);
+  const contentRef = useCallback((element: HTMLDivElement | null) => {
+    const untrack = trackOverlayFocus(element);
+    return () => {
+      observer.current?.disconnect();
+      untrack?.();
+    };
+  }, []);
   return (
     <DropdownMenu.Portal>
       <DropdownMenu.Content
-        ref={trackOverlayFocus}
+        ref={contentRef}
         sideOffset={4}
         className={`${menuSurface} ${className}`}
         onKeyDownCapture={moveAtOnce}
+        onFocusCapture={(event) => {
+          const item = event.target;
+          if (!(item instanceof HTMLElement)) return;
+          const menu = item.closest<HTMLElement>('[role="menu"]');
+          if (!menu) return;
+          if (item === menu) {
+            const last = lastMenuFocus.get(menu);
+            if (event.relatedTarget || !last) return;
+            event.stopPropagation();
+            if (menu.contains(last)) last.focus({ preventScroll: true });
+            return;
+          }
+          lastMenuFocus.set(menu, item);
+          observer.current?.disconnect();
+          observer.current = new MutationObserver(() => {
+            if (menu.isConnected && document.activeElement === document.body)
+              (menu.contains(item) ? item : menu).focus({
+                preventScroll: true,
+              });
+          });
+          observer.current.observe(menu, { childList: true, subtree: true });
+        }}
         onCloseAutoFocus={(event) => {
           const lost = () => document.activeElement === document.body;
           if (!lost()) event.preventDefault();
