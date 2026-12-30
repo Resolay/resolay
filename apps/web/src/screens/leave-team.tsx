@@ -95,7 +95,14 @@ export function LeaveTeam({ team, showPages, sidebar }: Props) {
                 key={name}
                 className={sidebar ? "" : "md:hidden"}
               >
-                <Link to={to}>{name}</Link>
+                <Link
+                  to={to}
+                  state={
+                    name === "Team settings" ? { settingsEntry: true } : {}
+                  }
+                >
+                  {name}
+                </Link>
               </MenuItem>
             ))}
           {team.myRole !== null && (

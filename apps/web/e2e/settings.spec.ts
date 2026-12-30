@@ -11,7 +11,7 @@ import {
 } from "@resolay/schema";
 import { expectFocusShown, tabbableControls } from "./acceptance/keyboard.ts";
 import { test as isolatedTest } from "./empty-workspace.ts";
-import { admin, serverUrl, uniqueSuffix } from "./instance.ts";
+import { admin, serverUrl, uniqueSuffix, workspaceName } from "./instance.ts";
 import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { installApiSession, openSignedIn } from "./sign-in.ts";
@@ -347,6 +347,117 @@ test("a workspace admin sees Account, Administration and Your teams in order, ea
   await expect(page).toHaveURL(`/teams/${project.key}?view=board`);
   await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
   await expect(nav).toHaveCount(0);
+});
+
+test.describe("settings at 390 pixels by touch", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test("account settings take three taps from the app", async ({ page }) => {
+    const { api } = await workspace();
+    const drawer = page.getByRole("dialog", { name: "Settings", exact: true });
+    const menuButton = page.getByRole("button", { name: "Open navigation" });
+    const fromSidebar = async () => {
+      await menuButton.tap();
+      await page
+        .getByRole("navigation", { name: "Main" })
+        .getByRole("link", { name: "Settings", exact: true })
+        .tap();
+    };
+    await openSignedIn(page, api, "/inbox");
+    await fromSidebar();
+    const preferences = drawer.getByRole("link", { name: "Preferences" });
+    await expect(preferences).toBeFocused();
+    await preferences.tap();
+    await expect(drawer).toBeHidden();
+    await expect(sectionHeading(page, "Preferences")).toBeFocused();
+    await page.goBack();
+    await expect(page).toHaveURL("/inbox");
+
+    await fromSidebar();
+    await drawer.getByRole("link", { name: "Notifications" }).tap();
+    await expect(drawer).toBeHidden();
+    await expect(sectionHeading(page, "Notifications")).toBeFocused();
+    await page.goBack();
+    await expect(page).toHaveURL("/inbox");
+
+    await fromSidebar();
+    await drawer.getByRole("link", { name: "API keys" }).tap();
+    await expect(drawer).toBeHidden();
+    await expect(sectionHeading(page, "API keys")).toBeFocused();
+    await page.goBack();
+    await expect(page).toHaveURL("/inbox");
+
+    await fromSidebar();
+    await expect(drawer).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL("/inbox");
+    await expect(drawer).toBeHidden();
+
+    await menuButton.tap();
+    await page.getByRole("button", { name: workspaceName, exact: true }).tap();
+    const menu = page.getByRole("menu");
+    await menu.getByRole("menuitem", { name: "Settings" }).tap();
+    await expect(drawer).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(drawer).toBeHidden();
+    await expect(sectionHeading(page, "Preferences")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Settings" })).toBeFocused();
+    await page.goBack();
+    await expect(page).toHaveURL("/inbox");
+    await page.goForward();
+    await expect(sectionHeading(page, "Preferences")).toBeVisible();
+    await expect(drawer).toBeHidden();
+    await page.goBack();
+
+    await fromSidebar();
+    await expect(drawer).toBeVisible();
+    await page.reload();
+    await expect(sectionHeading(page, "Preferences")).toBeVisible();
+    await expect(drawer).toBeHidden();
+    await page.goBack();
+    await expect(page).toHaveURL("/inbox");
+  });
+
+  test("team statuses take four taps from the app", async ({ page }) => {
+    const { api, project } = await workspace();
+    const drawer = page.getByRole("dialog", { name: "Settings", exact: true });
+    const team = drawer.getByRole("list", { name: project.name, exact: true });
+    const general = team.getByRole("link", { name: "General" });
+    const statuses = team.getByRole("link", { name: "Statuses" });
+    const nav = page.getByRole("navigation", { name: "Main" });
+    const chooseTeamSettings = () =>
+      page.getByRole("menuitem", { name: "Team settings", exact: true }).tap();
+    await openSignedIn(page, api, "/inbox");
+    await page.getByRole("button", { name: "Open navigation" }).tap();
+    await nav
+      .getByRole("button", { name: `${project.name} actions`, exact: true })
+      .tap();
+    await chooseTeamSettings();
+    await expect(general).toBeFocused();
+    await expect(general).toBeInViewport({ ratio: 1 });
+    await expect(statuses).toBeInViewport({ ratio: 1 });
+    await statuses.tap();
+    await expect(drawer).toBeHidden();
+    await expect(sectionHeading(page, "Statuses")).toBeFocused();
+    await page.goBack();
+    await expect(page).toHaveURL("/inbox");
+
+    const teamPage = `/teams/${project.key}`;
+    await page.goto(teamPage);
+    await page
+      .getByRole("button", {
+        name: `${project.name} page actions`,
+        exact: true,
+      })
+      .tap();
+    await chooseTeamSettings();
+    await expect(general).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(drawer).toBeHidden();
+    await expect(sectionHeading(page, "General")).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(teamPage);
+  });
 });
 
 test("below 768 pixels a deep settings URL opens as it is, a Settings control shows the settings navigation in a drawer without changing the URL, choosing a page closes it, and nothing scrolls sideways or overlaps at 390 pixels", async ({
