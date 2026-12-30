@@ -185,8 +185,14 @@ export function TaskPeek({
 }) {
   const actorText = useActorText();
   const saved = useConnectivity() !== "online";
+  const detail = peekQuery(row?.task.identifier ?? "");
   const { data } = useQuery({
-    ...peekQuery(row?.task.identifier ?? ""),
+    ...detail,
+    queryKey: [
+      ...detail.queryKey,
+      "departure",
+      String(row?.task.version ?? ""),
+    ],
     enabled: !!row && left,
   });
   const [copied, setCopied] = useState({ taskId: "", text: "" });
