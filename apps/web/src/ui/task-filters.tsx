@@ -112,6 +112,10 @@ type Props = {
   children?: ReactNode;
 };
 
+function focusFilterEntry(entry: HTMLElement | null) {
+  entry?.focus({ preventScroll: true });
+}
+
 export function focusFilterButton() {
   const button = document.querySelector<HTMLElement>(
     'button[aria-label="Filter"]',
@@ -189,6 +193,15 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
   const narrow =
     open &&
     window.matchMedia("(max-width: 767px) and (pointer: coarse)").matches;
+  const trigger = useRef<HTMLButtonElement>(null);
+  const anchor = narrow && trigger.current?.getBoundingClientRect();
+  const [step, setStep] = useState<{ key: FilterKey; values: boolean }>();
+  const field =
+    narrow && step?.values && shownFields.find(([k]) => k === step.key);
+  const showMenu = (next: boolean) => {
+    if (!next) setStep(undefined);
+    setOpen(next);
+  };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!isFilterKey(e, singleKeyShortcutsOn)) return;
@@ -246,8 +259,40 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
     updated: Object.entries(updatedText),
     pullRequest: Object.entries(pullRequestText),
   };
+  const valuesOf = (k: FilterKey) => {
+    const wrap = narrow || k === "updated";
+    return (
+      <>
+        {k === "holder" && <MenuLabel>Who has the task now</MenuLabel>}
+        {full(k) && (
+          <p
+            id={`limit-${k}`}
+            className={`sticky ${narrow ? "top-8" : "top-0"} bg-surface p-2`}
+          >
+            A condition holds at most 100 values.
+          </p>
+        )}
+        {choices[k]?.map(([v, text]) => (
+          <MenuCheckboxItem
+            key={v}
+            checked={filterValues(filters, k).includes(v)}
+            disabled={full(k) && !filterValues(filters, k).includes(v)}
+            className={`data-disabled:opacity-50 ${wrap ? "max-md:h-auto max-md:min-h-8 max-md:py-1" : ""}`}
+            onPointerLeave={ignoreStillLeave}
+            onCheckedChange={() => onChange(toggleFilter(filters, k, v))}
+          >
+            {wrap ? (
+              <bdi className="min-w-0 wrap-anywhere">{text}</bdi>
+            ) : (
+              <ClippedName label={text} />
+            )}
+          </MenuCheckboxItem>
+        ))}
+      </>
+    );
+  };
   return (
-    <Menu modal={false} open={open} onOpenChange={setOpen}>
+    <Menu modal={false} open={open} onOpenChange={showMenu}>
       <Dialog open={editing} onOpenChange={edit}>
         <DialogContent
           title="Text"
@@ -284,6 +329,7 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
         </DialogContent>
       </Dialog>
       <MenuTrigger
+        ref={trigger}
         aria-label="Filter"
         title="Filter"
         className={`${buttonStyles("secondary")} max-lg:w-7 max-lg:px-0`}
@@ -301,7 +347,15 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
       </MenuTrigger>
       <MenuContent
         align="end"
-        className="w-48"
+        side={
+          anchor && anchor.top > innerHeight - anchor.bottom ? "top" : "bottom"
+        }
+        className={`w-48 ${narrow ? "max-h-[min(22rem,var(--radix-dropdown-menu-content-available-height))]!" : ""} ${field ? "scroll-pt-9" : ""}`}
+        {...(field && {
+          "aria-label": field[1],
+          "aria-labelledby": undefined,
+          "aria-describedby": full(field[0]) ? `limit-${field[0]}` : undefined,
+        })}
         onPointerOverCapture={trackPointer}
         onPointerMoveCapture={trackPointer}
         onInteractOutside={() => {
@@ -311,7 +365,7 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
           const back = place.current;
           if (back?.at !== location.href || back.from.isConnected) return;
           event.preventDefault();
-          setOpen(false);
+          showMenu(false);
           focusFilterButton();
         }}
         onCloseAutoFocus={(event) => {
@@ -325,60 +379,64 @@ export function TaskFilterMenu(p: Props & { tasks?: readonly ListedTask[] }) {
           scrollTo(0, back.y);
         }}
       >
-        {shownFields.map(([k, label]) => (
-          <DropdownMenu.Sub
-            key={k}
-            onOpenChange={(open) => open && p.onFieldOpen?.(k)}
-          >
-            <DropdownMenu.SubTrigger
-              className={menuItem}
-              onPointerLeave={ignoreStillLeave}
+        {field ? (
+          <>
+            <MenuItem
+              ref={focusFilterEntry}
+              className="sticky top-0 z-10 bg-surface"
+              onSelect={(event) => {
+                event.preventDefault();
+                setStep({ key: field[0], values: false });
+              }}
             >
-              {filters.not.includes(k) ? `${label} is not` : label}
-              <Chevron className="ml-auto -rotate-90" />
-            </DropdownMenu.SubTrigger>
-            <DropdownMenu.Portal>
-              <DropdownMenu.SubContent
-                aria-describedby={full(k) ? `limit-${k}` : undefined}
-                sideOffset={narrow ? -152 : 0}
-                collisionPadding={8}
-                className={`${menuSurface} max-md:min-w-0 max-w-(--radix-dropdown-menu-content-available-width)!`}
-                onPointerOverCapture={trackPointer}
-                onPointerMoveCapture={trackPointer}
+              <Chevron className="rotate-90" />
+              {field[1]}
+            </MenuItem>
+            {valuesOf(field[0])}
+          </>
+        ) : (
+          shownFields.map(([k, label]) =>
+            narrow ? (
+              <MenuItem
+                key={k}
+                ref={step?.key === k ? focusFilterEntry : undefined}
+                onSelect={(event) => {
+                  event.preventDefault();
+                  setStep({ key: k, values: true });
+                  p.onFieldOpen?.(k);
+                }}
               >
-                {k === "holder" && <MenuLabel>Who has the task now</MenuLabel>}
-                {full(k) && (
-                  <p id={`limit-${k}`} className="sticky top-0 bg-surface p-2">
-                    A condition holds at most 100 values.
-                  </p>
-                )}
-                {choices[k]?.map(([v, text]) => (
-                  <MenuCheckboxItem
-                    key={v}
-                    checked={filterValues(filters, k).includes(v)}
-                    disabled={full(k) && !filterValues(filters, k).includes(v)}
-                    className={
-                      k === "updated"
-                        ? "max-md:h-auto max-md:min-h-8 max-md:py-1"
-                        : "data-disabled:opacity-50"
-                    }
-                    onPointerLeave={ignoreStillLeave}
-                    onCheckedChange={() =>
-                      onChange(toggleFilter(filters, k, v))
-                    }
+                {filters.not.includes(k) ? `${label} is not` : label}
+                <Chevron className="ml-auto -rotate-90" />
+              </MenuItem>
+            ) : (
+              <DropdownMenu.Sub
+                key={k}
+                onOpenChange={(open) => open && p.onFieldOpen?.(k)}
+              >
+                <DropdownMenu.SubTrigger
+                  className={menuItem}
+                  onPointerLeave={ignoreStillLeave}
+                >
+                  {filters.not.includes(k) ? `${label} is not` : label}
+                  <Chevron className="ml-auto -rotate-90" />
+                </DropdownMenu.SubTrigger>
+                <DropdownMenu.Portal>
+                  <DropdownMenu.SubContent
+                    aria-describedby={full(k) ? `limit-${k}` : undefined}
+                    collisionPadding={8}
+                    className={`${menuSurface} max-md:min-w-0 max-w-(--radix-dropdown-menu-content-available-width)!`}
+                    onPointerOverCapture={trackPointer}
+                    onPointerMoveCapture={trackPointer}
                   >
-                    {k === "updated" ? (
-                      <span className="min-w-0 wrap-anywhere">{text}</span>
-                    ) : (
-                      <ClippedName label={text} />
-                    )}
-                  </MenuCheckboxItem>
-                ))}
-              </DropdownMenu.SubContent>
-            </DropdownMenu.Portal>
-          </DropdownMenu.Sub>
-        ))}
-        {p.allowText !== false && (
+                    {valuesOf(k)}
+                  </DropdownMenu.SubContent>
+                </DropdownMenu.Portal>
+              </DropdownMenu.Sub>
+            ),
+          )
+        )}
+        {!field && p.allowText !== false && (
           <MenuItem
             onPointerLeave={ignoreStillLeave}
             onSelect={() => edit(true)}
@@ -511,7 +569,7 @@ export function TaskFilterChips(
             <button
               type="button"
               aria-label={`Remove ${name} filter`}
-              className="grid size-5 shrink-0 place-items-center rounded hover:bg-hover"
+              className="grid size-6 shrink-0 place-items-center rounded hover:bg-hover"
               onClick={() => {
                 p.removeFixed?.(field);
                 focusFilterButton();
@@ -532,7 +590,7 @@ export function TaskFilterChips(
             type="button"
             aria-label="Remove Text filter"
             onClick={() => update({ ...filters, q: undefined })}
-            className="grid size-5 shrink-0 place-items-center rounded text-ink-muted hover:bg-hover hover:text-ink"
+            className="grid size-6 shrink-0 place-items-center rounded text-ink-muted hover:bg-hover hover:text-ink"
           >
             ×
           </button>
@@ -550,7 +608,7 @@ export function TaskFilterChips(
               type="button"
               aria-label={`${label} ${isNot(k) ? "is not" : "is"}, switch to ${isNot(k) ? "is" : "is not"}`}
               onClick={() => onChange(flipFilter(filters, k))}
-              className="h-5 shrink-0 rounded px-1 font-medium text-ink-muted hover:bg-hover hover:text-ink"
+              className="h-6 min-w-6 shrink-0 rounded px-1 font-medium text-ink-muted hover:bg-hover hover:text-ink"
             >
               {isNot(k) ? "is not" : "is"}
             </button>{" "}
@@ -559,7 +617,7 @@ export function TaskFilterChips(
               type="button"
               aria-label={`Remove ${label} filter`}
               onClick={() => update(clearFilter(filters, k))}
-              className="grid size-5 shrink-0 place-items-center rounded text-ink-muted hover:bg-hover hover:text-ink"
+              className="grid size-6 shrink-0 place-items-center rounded text-ink-muted hover:bg-hover hover:text-ink"
             >
               ×
             </button>
