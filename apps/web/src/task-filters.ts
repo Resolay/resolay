@@ -26,12 +26,16 @@ export const filterKeys = [
   "updated",
   "pullRequest",
 ] as const;
-export type FilterKey = (typeof filterKeys)[number];
+export const allFilterKeys = [...filterKeys, "team", "statusType"] as const;
+type TeamFilterKey = (typeof filterKeys)[number];
+export type FilterKey = (typeof allFilterKeys)[number];
 export type TextSearch = { q?: string | undefined };
-export type TaskFilters = Record<FilterKey, string[]> & {
+export type TaskFilters = Record<TeamFilterKey, string[]> & {
+  team?: string[];
+  statusType?: string[];
   not: FilterKey[];
 } & TextSearch;
-export type TeamSearch = Partial<Record<FilterKey, string | number>> & {
+export type TeamSearch = Partial<Record<TeamFilterKey, string | number>> & {
   view?: Layout;
   newView?: true | undefined;
 } & TextSearch;
@@ -39,7 +43,7 @@ export type TeamSearch = Partial<Record<FilterKey, string | number>> & {
 export const textOf = (value: unknown) =>
   TaskListQuery.shape.q.safeParse(value).data;
 
-const valid: Record<FilterKey, (t: string) => boolean> = {
+const valid: Record<TeamFilterKey, (t: string) => boolean> = {
   status: (t) => StatusId.safeParse(t).success,
   assignee: (t) => t === "me" || t === "none" || ActorId.safeParse(t).success,
   holder: (t) => valid.assignee(t),
@@ -65,7 +69,7 @@ export const filtersFromSearch = (s: Record<string, unknown>) => {
           : [];
       return [k, k === "updated" ? values.slice(0, 1) : values];
     }),
-  ) as Record<FilterKey, string[]>;
+  ) as Record<TeamFilterKey, string[]>;
   const not = filterKeys.filter(
     (k) => f[k].length > 0 && typeof s[k] === "string" && s[k].startsWith("!"),
   );
@@ -96,18 +100,22 @@ export const teamSearchOf = (s: Record<string, unknown>): TeamSearch => ({
 });
 
 export const hasFilters = (f: TaskFilters) =>
-  !!f.q || filterKeys.some((k) => f[k].length > 0);
+  !!f.q || allFilterKeys.some((k) => hasCondition(f, k));
+export const filterValues = (f: TaskFilters, k: FilterKey) => f[k] ?? [];
+export const hasCondition = (f: TaskFilters, k: FilterKey) =>
+  filterValues(f, k).length > 0;
 export const clearFilter = (f: TaskFilters, k: FilterKey): TaskFilters => ({
   ...f,
   [k]: [],
   not: f.not.filter((x) => x !== k),
 });
 export const toggleFilter = (f: TaskFilters, k: FilterKey, v: string) => {
-  const next = f[k].includes(v)
-    ? f[k].filter((x) => x !== v)
+  const values = filterValues(f, k);
+  const next = values.includes(v)
+    ? values.filter((x) => x !== v)
     : k === "updated"
       ? [v]
-      : [...f[k], v];
+      : [...values, v];
   return next.length ? { ...f, [k]: next } : clearFilter(f, k);
 };
 export const flipFilter = (f: TaskFilters, k: FilterKey): TaskFilters => ({
@@ -122,7 +130,7 @@ export const forReader = (f: TaskFilters, me: ActorId): TaskFilters => ({
 });
 
 export const startOf = (f: TaskFilters): ComposeStart => {
-  const only = (k: FilterKey) =>
+  const only = (k: TeamFilterKey) =>
     f.not.includes(k) || f[k].length > 1 ? undefined : f[k][0];
   const start = {
     statusId: StatusId.safeParse(only("status")).data,
@@ -135,7 +143,7 @@ export const startOf = (f: TaskFilters): ComposeStart => {
   return Object.fromEntries(chosen);
 };
 
-const pass = (f: TaskFilters, k: FilterKey, hit: boolean) =>
+const pass = (f: TaskFilters, k: TeamFilterKey, hit: boolean) =>
   !f[k].length || hit !== f.not.includes(k);
 
 type FilterTask =

@@ -426,9 +426,20 @@ export const inventory = {
     actions: ["startRead", "learnAboutDeletion", "restoreTeam", "finishRead"],
     invariants: ["deletedAnswersStayGone"],
   },
+  "workspace-view-paging": {
+    actions: [
+      "tabToMore",
+      "startRefresh",
+      "pressMore",
+      "finishRefresh",
+      "finishPage",
+      "failPage",
+    ],
+    invariants: ["pagingKeepsFocus"],
+  },
   "workspace-view-reads": {
-    actions: ["startPage", "loseTeam", "finishPage"],
-    invariants: ["onlyReadableTasksAppear"],
+    actions: ["startPage", "loseTeam", "changeConditions", "finishPage"],
+    invariants: ["onlyReadableTasksAppear", "onlyMatchingTasksAppear"],
   },
   "team-list-answers": {
     actions: [
@@ -1215,6 +1226,11 @@ export const checks = {
   "formal/team-saved-answers.tla.ts": {
     inventory: inventory["team-saved-answers"],
     minimumStates: 10,
+    singleWorker: true,
+  },
+  "formal/workspace-view-paging.tla.ts": {
+    inventory: inventory["workspace-view-paging"],
+    minimumStates: 8,
     singleWorker: true,
   },
   "formal/workspace-view-reads.tla.ts": {
@@ -2230,6 +2246,18 @@ export const checks = {
     "startRead learnAboutDeletion finishRead",
     valueIs("saved", 0),
     valueIs("showedLateAnswer", true),
+  ),
+  "formal/mutants/workspace-view-paging-disables-during-refresh.tla.ts": mutant(
+    "workspace-view-paging",
+    "pagingKeepsFocus",
+    "tabToMore startRefresh",
+    valueIs("focus", "lost"),
+  ),
+  "formal/mutants/workspace-view-reads-accepts-old-conditions.tla.ts": mutant(
+    "workspace-view-reads",
+    "onlyMatchingTasksAppear",
+    "startPage changeConditions finishPage",
+    valueIs("shown", true),
   ),
   "formal/mutants/workspace-view-reads-accepts-old-page.tla.ts": mutant(
     "workspace-view-reads",

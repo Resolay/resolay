@@ -629,10 +629,12 @@ test("Show more and a failed refresh retain the loaded rows", async ({
       { times: 1 },
     );
     try {
-      await more.click();
+      await more.focus();
+      await page.keyboard.press("Enter");
       await held.promise;
       await expect(rows).toHaveCount(count);
       await expect(more).toBeDisabled();
+      await expect(more).toBeFocused();
     } finally {
       release.resolve();
     }

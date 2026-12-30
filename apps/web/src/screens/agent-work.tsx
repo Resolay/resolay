@@ -449,6 +449,7 @@ function AgentGroups({
     const more = result.data?.nextCursor;
     const count = more ? `${tasks.length}+` : tasks.length;
     const load = () => {
+      if (result.isFetching) return;
       if (!result.isError && result.data) {
         client.setQueryData<AgentTasks>(
           agentTasksKey(id, blocked, scope),
@@ -497,7 +498,11 @@ function AgentGroups({
             )}
             {result.isError && "Could not load tasks"}
             {(result.isError || more) && (
-              <Button disabled={result.isFetching} onClick={load}>
+              <Button
+                aria-disabled={result.isFetching}
+                className="aria-disabled:opacity-50"
+                onClick={load}
+              >
                 {result.isError ? "Retry" : "Show more"}
               </Button>
             )}

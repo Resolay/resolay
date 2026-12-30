@@ -1,4 +1,8 @@
 import { SavedView, ViewCondition } from "@resolay/schema";
+import {
+  defaultParseSearch,
+  defaultStringifySearch,
+} from "@tanstack/react-router";
 import { describe, expect, test } from "vitest";
 import {
   displayOf,
@@ -9,6 +13,9 @@ import {
   isKnownView,
   type ViewDraft,
   viewFilterOf,
+  workspaceFilterControls,
+  workspaceFilterFromAddress,
+  workspaceFilterOf,
 } from "./saved-view.ts";
 import { filtersFromSearch, type TaskFilters } from "./task-filters.ts";
 
@@ -243,4 +250,47 @@ describe("a change of an open view", () => {
     const other = { ...again, orderByRecentlyFinished: false };
     expect(isChanged(ordered, { ...draft, display: other })).toBe(true);
   });
+});
+
+test("a workspace link keeps each condition and its operator", () => {
+  const filter = [
+    { field: "team", operator: "is", values: [id, other] },
+    { field: "statusType", operator: "isNot", values: ["canceled"] },
+    { field: "priority", operator: "isNot", values: ["0", "3"] },
+    { field: "project", operator: "is", values: ["none"] },
+    { field: "text", operator: "is", values: ["a & b #1"] },
+  ];
+  const fromLink = (value: unknown) => {
+    const parsed = defaultParseSearch(
+      defaultStringifySearch({ filter: value }),
+    );
+    return (parsed as { filter?: unknown }).filter;
+  };
+  const controls = workspaceFilterControls(
+    workspaceFilterFromAddress(fromLink(filter)) ?? [],
+  );
+  expect(controls).toMatchObject({
+    team: [id, other],
+    statusType: ["canceled"],
+    not: ["statusType", "priority"],
+    q: "a & b #1",
+  });
+  const written = workspaceFilterOf(controls);
+  expect(written).toEqual(filter);
+  expect(workspaceFilterFromAddress(fromLink(written))).toEqual(filter);
+});
+
+test("a workspace link distinguishes invalid conditions from no filter", () => {
+  const condition = { field: "team", operator: "is", values: [id] };
+  expect(workspaceFilterFromAddress(undefined)).toEqual([]);
+  for (const input of [
+    "broken",
+    [{ ...condition, values: ["not-an-id"] }],
+    [{ ...condition, values: [] }],
+    [{ ...condition, field: "status" }],
+    [{ field: "text", operator: "isNot", values: ["word"] }],
+    [{ ...condition, unknown: true }],
+    [condition, condition],
+  ])
+    expect(workspaceFilterFromAddress(input)).toBeNull();
 });
