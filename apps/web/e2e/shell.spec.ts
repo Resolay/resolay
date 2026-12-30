@@ -5,7 +5,7 @@ import {
   setProjectMemberRoute,
 } from "@resolay/schema";
 import { stopFollowingChanges } from "./api.ts";
-import { admin, serverUrl, uniqueSuffix } from "./instance.ts";
+import { admin, serverUrl, uniqueSuffix, workspaceName } from "./instance.ts";
 import { expectEllipsis, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { clickAfterSessionEnds, signIn, signInElsewhere } from "./sign-in.ts";
@@ -189,14 +189,14 @@ test("below 768 pixels a drawer replaces the sidebar: focus stays inside it, Esc
   await trigger.click();
   const menu = await openWorkspaceMenu(page);
   await menu.getByRole("menuitem", { name: "Settings" }).click();
-  await expect(drawer).toBeHidden();
+  await expect(page.getByRole("dialog", { name: workspaceName })).toBeHidden();
   await expect(page).toHaveURL("/settings/account/preferences");
 
   const settingsControl = page.getByRole("button", { name: "Settings" });
-  await settingsControl.click();
-  await expect(drawer).toBeVisible();
+  const settingsDrawer = page.getByRole("dialog", { name: "Settings" });
+  await expect(settingsDrawer).toBeVisible();
   await page.setViewportSize({ width: 768, height: 844 });
-  await expect(drawer).toBeHidden();
+  await expect(settingsDrawer).toBeHidden();
   await expect(settingsControl).toBeHidden();
   await expect(
     page.getByRole("navigation", { name: "Settings" }),

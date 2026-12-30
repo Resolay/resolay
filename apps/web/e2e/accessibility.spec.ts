@@ -408,9 +408,18 @@ test.describe(`by keyboard alone at ${smallerZoom.id}`, () => {
       page.getByRole("menuitem", { name: "Settings" }),
     );
     await page.keyboard.press("Enter");
+    const settings = page.getByRole("dialog", {
+      name: "Settings",
+      exact: true,
+    });
+    await expectFocusShown(
+      page,
+      settings.getByRole("link", { name: "Preferences", exact: true }),
+    );
+    await page.keyboard.press("Enter");
     await expect(
       page.getByRole("heading", { level: 1, name: "Preferences" }),
-    ).toBeVisible();
+    ).toBeFocused();
   });
 
   test("Tab reaches a list row's status picker, Enter opens it, an arrow reaches In Progress, Enter changes the status, and every stop shows a focus indicator", async ({

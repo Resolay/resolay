@@ -53,6 +53,18 @@ export function checkTestWaits(source: string) {
       )
     )
       report(node, "Use uniqueSuffix or emptyWorkspace for team keys.");
+    const counter =
+      ts.isBinaryExpression(node) && node.operatorToken.getText() === "-="
+        ? node.left
+        : (ts.isPrefixUnaryExpression(node) ||
+            ts.isPostfixUnaryExpression(node)) &&
+          node.operator === ts.SyntaxKind.MinusMinusToken &&
+          node.operand;
+    if (counter && ts.isIdentifier(counter)) {
+      const fn = ts.findAncestor(node, ts.isFunctionLike);
+      if (fn?.parameters.some((arg) => arg.name.getText() === "request"))
+        report(node, "Track in-flight requests with a Set or watchReads.");
+    }
     if (ts.isCallExpression(node)) {
       const callee = node.expression;
       if (ts.isPropertyAccessExpression(callee)) {
@@ -78,6 +90,14 @@ export function checkTestWaits(source: string) {
           report(node, "Use setWorkerOffline for the page and its worker.");
         if (name === "waitForTimeout")
           report(node, "Wait for the event that allows the test to continue.");
+        const [state] = node.arguments;
+        if (
+          name === "waitForLoadState" &&
+          state &&
+          ts.isStringLiteralLike(state) &&
+          state.text === "networkidle"
+        )
+          report(node, "Wait for a specific response or UI state.");
         if (repeated && actions.has(name))
           report(node, "Keep actions outside toPass and poll.");
         if (name === "toPass" || name === "poll") repeated = true;

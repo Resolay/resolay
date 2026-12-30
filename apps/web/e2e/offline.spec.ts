@@ -137,6 +137,7 @@ function savedApiAnswersInFull(page: Page): Promise<SavedAnswer[]> {
       (await cache.keys()).map(async (request) => {
         const { pathname, search } = new URL(request.url);
         const answer = await cache.match(request);
+        if (!answer) return;
         return {
           key: pathname + search,
           status: answer.status,
@@ -144,7 +145,7 @@ function savedApiAnswersInFull(page: Page): Promise<SavedAnswer[]> {
         };
       }),
     );
-    return saved.sort((one, other) => one.key.localeCompare(other.key));
+    return saved.filter(Boolean).sort((one, other) => one.key.localeCompare(other.key));
   })()`);
 }
 
@@ -432,6 +433,7 @@ test("the app opens offline with a team list that an earlier version saved witho
     for (const request of await cache.keys()) {
       if (new URL(request.url).pathname !== "/api/v1/projects") continue;
       const saved = await cache.match(request);
+      if (!saved) continue;
       const page = await saved.json();
       for (const team of page.data) delete team.visibility;
       teams += page.data.length;
@@ -530,6 +532,7 @@ test("offline, Assigned ordered by time in status starts with Waiting for you, a
     for (const request of await cache.keys()) {
       if (new URL(request.url).pathname !== "/api/v1/tasks") continue;
       const saved = await cache.match(request);
+      if (!saved) continue;
       const page = await saved.json();
       for (const task of page.data) {
         delete task.isWaiting;
