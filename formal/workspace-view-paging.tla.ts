@@ -3,7 +3,13 @@ export const options = { disableOnRefresh: false, ...mutation };
 
 let refresh = "idle";
 let page = "idle";
-let focus = "button";
+let focus = "before";
+
+export const tabToMore = () => {
+  if (focus !== "before" || (options.disableOnRefresh && refresh === "pending"))
+    return;
+  focus = "button";
+};
 
 export const startRefresh = () => {
   if (refresh !== "idle" || page === "pending") return;
@@ -32,4 +38,5 @@ export const failPage = () => {
 };
 
 export const pagingKeepsFocus = () =>
-  focus === (page === "loaded" ? "task" : "button");
+  focus === (page === "loaded" ? "task" : "button") ||
+  (page === "idle" && focus === "before");

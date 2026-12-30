@@ -428,6 +428,7 @@ export const inventory = {
   },
   "workspace-view-paging": {
     actions: [
+      "tabToMore",
       "startRefresh",
       "pressMore",
       "finishRefresh",
@@ -2249,7 +2250,7 @@ export const checks = {
   "formal/mutants/workspace-view-paging-disables-during-refresh.tla.ts": mutant(
     "workspace-view-paging",
     "pagingKeepsFocus",
-    "startRefresh",
+    "tabToMore startRefresh",
     valueIs("focus", "lost"),
   ),
   "formal/mutants/workspace-view-reads-accepts-old-conditions.tla.ts": mutant(
