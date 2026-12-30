@@ -3,6 +3,7 @@ import {
   getTaskRoute,
   type Label,
   type ListedTask,
+  type Project,
   type Status,
   type StatusId,
   type Task,
@@ -110,6 +111,7 @@ export type TaskPresentation = {
     Extract<keyof Display, `field${string}`> | "orderByRecentlyFinished"
   >;
   statusInHeading: boolean;
+  workspace?: { teams: Project[]; scope: string };
   holder: "name" | "role" | "group";
   timeZone?: string | undefined;
   axis?: Axis;
@@ -123,11 +125,13 @@ export type TaskChange =
 
 export type TaskWrite = {
   available: boolean;
+  workspace?: TaskPresentation["workspace"];
   offline: ReturnType<typeof useWriteTrigger>;
   change: (
     tasks: ListedTask[],
     body: TaskChange,
     ownerFor?: (task: ListedTask, to: string) => UpdateTask | null,
+    statusName?: string,
   ) => Promise<Set<string>>;
   problem: string | null;
   followFocus: (task: ListedTask, moved?: boolean) => void;
@@ -226,9 +230,11 @@ type Region = RefObject<HTMLElement | null>;
 function useTaskWrite(
   region: Region,
   release: () => void,
+  workspace: TaskPresentation["workspace"],
   peek?: ListedTask,
   board = false,
 ): TaskWrite {
+  const scope = workspace?.scope;
   const available = useOnline();
   const offline = useWriteTrigger();
   const notice = useContext(UndoNotice);
@@ -277,7 +283,24 @@ function useTaskWrite(
     }
     restoreFocus(orderOf(task));
   };
-  const change: TaskWrite["change"] = async (tasks, body, ownerFor) => {
+  const change: TaskWrite["change"] = async (
+    tasks,
+    body,
+    ownerFor,
+    statusName,
+  ) => {
+    if (
+      scope &&
+      new Set(tasks.map(({ projectId }) => projectId)).size > 1 &&
+      body !== "archive" &&
+      (typeof body === "function" ||
+        !Object.keys(body).every(
+          (key) => key === "priority" || key === "dueOn",
+        ))
+    ) {
+      reportRefusal("Select tasks from one team.");
+      return new Set();
+    }
     const session = captureSession(queryClient);
     const signedIn = currentSession();
     const heading = pageHeading();
@@ -364,9 +387,9 @@ function useTaskWrite(
     );
     const undo = typeof body === "function" ? "labelIds" : body;
     const step = undo === "archive" ? "archivedAt" : undo;
-    if (!target) notice?.record(step, writing, tasks.length);
+    if (!target) notice?.record(step, writing, tasks.length, scope, statusName);
     await writing;
-    if (!session?.isCurrent()) return changed;
+    if (!session?.isCurrent() || (scope && !region.current)) return changed;
     const refused = notChanged(tasks, changed, reasons);
     if (refused) {
       if (tasks.length > 1) {
@@ -395,6 +418,7 @@ function useTaskWrite(
   };
   return {
     available,
+    workspace,
     offline,
     change,
     problem,
@@ -545,19 +569,28 @@ export function BlockedSign() {
 
 export function TaskPropertySummary({
   id,
-  row: { task, status },
-  presentation: { statusInHeading, timeZone, axis },
+  row: { task, status, statusChoices },
+  presentation: { statusInHeading, timeZone, axis, workspace },
 }: {
   id: string;
   row: TaskRowData;
   presentation: TaskPresentation;
 }) {
+  const team = workspace?.teams.find(({ id }) => id === task.projectId);
+  const showStatus = workspace
+    ? statusChoices.filter(({ type }) => type === status?.type).length > 1
+    : !statusInHeading;
   return (
     <span id={id} className="contents">
-      {statusInHeading || status === null ? null : (
+      {team && (
+        <span className="text-xs text-ink-muted wrap-anywhere">
+          {team.name}
+        </span>
+      )}
+      {!showStatus || status === null ? null : (
         <span
           title={status.name}
-          className={`min-w-0 truncate text-xs text-ink-muted max-sm:sr-only ${axis ? "shrink-[99] xl:max-w-20 xl:shrink" : "max-w-48 shrink-[2999] @min-[44rem]/rows:shrink"}`}
+          className={`min-w-0 truncate text-xs text-ink-muted ${workspace ? "whitespace-normal wrap-anywhere" : "max-sm:sr-only"} ${axis ? "shrink-[99] xl:max-w-20 xl:shrink" : "max-w-48 shrink-[2999] @min-[44rem]/rows:shrink"}`}
         >
           {status.name}
         </span>
@@ -1238,7 +1271,7 @@ export function WriteProblem({ write }: { write: TaskWrite }) {
 }
 
 type ViewProps = {
-  groups: TaskGroup<TaskRowData>[];
+  groups: (TaskGroup<TaskRowData> & GroupDetails)[];
   presentation: TaskPresentation;
   empty?: ReactNode;
 };
@@ -1323,12 +1356,22 @@ export function TaskList({
     selected,
   );
   const total = groups.reduce((sum, g) => sum + g.rows.length, 0);
-  let left = useProgressiveLimit(total, 25, 120, selection.rows.length > 0);
+  let left = useProgressiveLimit(
+    total,
+    25,
+    120,
+    !!presentation.workspace || selection.rows.length > 0,
+  );
   const partial = left < total;
   const peek = useTaskPeek(active);
   const listRef = useRowNavigation<HTMLDivElement>("list", selection.extend);
   const onOpen = useReturnFocus(listRef);
-  const write = useTaskWrite(listRef, release, peek.row?.task);
+  const write = useTaskWrite(
+    listRef,
+    release,
+    presentation.workspace,
+    peek.row?.task,
+  );
   useFocusOnTheMovedRow(listRef);
   const headingLabel = useHeadingLabel();
   const rowsOf = (group: TaskGroup<TaskRowData>) => {
@@ -1381,7 +1424,7 @@ export function TaskList({
   return (
     <div
       ref={listRef}
-      {...events}
+      {...(presentation.workspace ? {} : events)}
       data-task-rows
       data-selecting={selection.rows.length > 0 || undefined}
       className="mt-4 grid grid-cols-1 gap-6"
@@ -1436,13 +1479,26 @@ export function TaskBoard({
   const headingLabel = useHeadingLabel();
   const selection = useTaskSelection(active, (task) => write.followFocus(task));
   const longest = Math.max(0, ...groups.map((g) => g.rows.length));
-  const limit = useProgressiveLimit(longest, 8, 30, selection.rows.length > 0);
+  const workspace = presentation.workspace;
+  const { reportRefusal } = useCommandHost();
+  const limit = useProgressiveLimit(
+    longest,
+    8,
+    30,
+    !!workspace || selection.rows.length > 0,
+  );
   const partial = limit < longest;
   const peek = useTaskPeek(active);
   const boardRef = useRowNavigation<HTMLElement>("column", selection.extend);
   const lanesRef = useRef<HTMLDivElement>(null);
   const onOpen = useReturnFocus(boardRef);
-  const write = useTaskWrite(boardRef, release, peek.row?.task, true);
+  const write = useTaskWrite(
+    boardRef,
+    release,
+    workspace,
+    peek.row?.task,
+    true,
+  );
   useFocusOnTheMovedRow(boardRef);
   const [overflow, setOverflow] = useState({ start: false, end: false });
   const [drag, setDrag] = useState<BoardDrag | null>(null);
@@ -1511,7 +1567,7 @@ export function TaskBoard({
       <div hidden={groups.length === 0} className="relative min-w-0 px-2">
         <section
           ref={boardRef}
-          {...events}
+          {...(workspace ? {} : events)}
           data-task-rows
           aria-label="Board"
           data-scroll-restoration-id="task-board"
@@ -1533,13 +1589,18 @@ export function TaskBoard({
               const label =
                 group.heading === null ? "" : headingLabel(group.heading);
               const start = group.heading && startOf(group.heading);
-              const drop = dragging && cardDropWrite(dragging, group.heading);
+              const drop =
+                dragging &&
+                (workspace && drag?.from === group.key
+                  ? "same"
+                  : cardDropWrite(dragging, group.heading, !!workspace));
               const over = drag?.over === group.key;
               const onTarget = (e: DragEvent) => {
                 if (!drop) return;
                 const ok = typeof drop !== "string";
-                if (ok) e.preventDefault();
-                e.dataTransfer.dropEffect = ok ? "move" : "none";
+                if (ok || workspace) e.preventDefault();
+                e.dataTransfer.dropEffect =
+                  ok || (workspace && drop === "refused") ? "move" : "none";
                 if (!over) setDrag((d) => d && { ...d, over: group.key });
               };
               return (
@@ -1554,14 +1615,32 @@ export function TaskBoard({
                     over && left(e) && setDrag((d) => d && { ...d, over: null })
                   }
                   onDrop={(e) => {
-                    if (!dragging || !drop || typeof drop === "string") return;
+                    if (!dragging || !drop) return;
                     e.preventDefault();
+                    setDrag(null);
+                    if (typeof drop === "string") {
+                      if (workspace && drop === "refused")
+                        reportRefusal(
+                          group.heading?.kind === "statusType"
+                            ? "This team has no status of that type."
+                            : "Drop tasks within the same team.",
+                        );
+                      return;
+                    }
                     const { task } = dragging;
                     release();
-                    setDrag(null);
                     setMoves((m) => ({ ...m, [task.id]: group.key }));
                     void write
-                      .change([task], drop)
+                      .change(
+                        [task],
+                        drop,
+                        undefined,
+                        workspace
+                          ? dragging.statusChoices.find(
+                              ({ id }) => id === drop.statusId,
+                            )?.name
+                          : undefined,
+                      )
                       .finally(() => setMoves(({ [task.id]: _, ...r }) => r));
                   }}
                   className="flex w-72 shrink-0 flex-col gap-2 rounded-lg bg-hover/60 p-2 data-[drop-state=accept]:bg-tint data-[drop-state=accept]:outline-2 data-[drop-state=accept]:outline-dashed data-[drop-state=accept]:outline-focus data-[drop-state=accept]:-outline-offset-2 data-[drop-state=refused]:opacity-50 data-[drop-state=refused-over]:bg-danger-surface/60 data-[drop-state=refused-over]:opacity-60 data-[drop-state=refused-over]:outline-2 data-[drop-state=refused-over]:outline-dotted data-[drop-state=refused-over]:outline-danger data-[drop-state=refused-over]:-outline-offset-2"
@@ -1570,7 +1649,7 @@ export function TaskBoard({
                     <div className="flex items-center justify-between gap-2">
                       <GroupTitle
                         heading={group.heading}
-                        count={group.rows.length}
+                        count={group.count ?? group.rows.length}
                       />
                       {start && onNewTaskIn ? (
                         <NewTaskIn
@@ -1600,6 +1679,7 @@ export function TaskBoard({
                       ))}
                     </RowActorLookup>
                   </ul>
+                  {group.footer}
                 </section>
               );
             })}

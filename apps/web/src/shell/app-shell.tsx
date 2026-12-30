@@ -14,6 +14,7 @@ import {
 } from "@tanstack/react-query";
 import {
   type AnyRouter,
+  createLink,
   Link,
   Outlet,
   type ParsedLocation,
@@ -23,6 +24,7 @@ import {
   useRouterState,
 } from "@tanstack/react-router";
 import {
+  type ComponentProps,
   createContext,
   type MouseEvent,
   type ReactNode,
@@ -30,6 +32,7 @@ import {
   useEffect,
   useEffectEvent,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -58,6 +61,7 @@ import { LeaveTeam } from "../screens/leave-team.tsx";
 import { SessionEndBanner } from "../screens/sign-in-again.tsx";
 import { startOverInEveryTab } from "../session-tabs.ts";
 import type { Written } from "../task-undo.ts";
+import { teamSettingsSections } from "../team-settings-sections.ts";
 import { showsTwoFactorBanner } from "../two-factor.ts";
 import { Chevron } from "../ui/chevron.tsx";
 import { Dialog, DialogTrigger, DrawerContent } from "../ui/dialog.tsx";
@@ -339,6 +343,17 @@ function NavigationDrawer({
       <DrawerContent
         title={title}
         onClick={closeOnLinkChosen}
+        onOpenAutoFocus={(event) => {
+          const content = event.currentTarget;
+          if (!(content instanceof HTMLElement)) return;
+          const nav = content.querySelector('nav[aria-label="Settings"]');
+          const target =
+            nav?.querySelector<HTMLElement>('[aria-current="page"]') ??
+            nav?.querySelector<HTMLAnchorElement>("a");
+          if (!target) return;
+          event.preventDefault();
+          target.focus({ preventScroll: true });
+        }}
         onCloseAutoFocus={(event) => {
           if (drawer.state === "closed" && drawer.focus === "page") {
             event.preventDefault();
@@ -372,6 +387,10 @@ function WorkspaceSidebar({
           <InboxLink />
           <MyTasksLink />
           <h2 className={sidebarHeading}>Workspace</h2>
+          <Link to="/views" search={{}} className={sidebarItem}>
+            <ViewsIcon />
+            Views
+          </Link>
           <Link to="/projects" search={{}} className={sidebarItem}>
             <OutcomeIcon className="mx-px" />
             Projects
@@ -478,18 +497,7 @@ function ProjectNav() {
           Teams
           <Chevron className={expanded ? "" : "-rotate-90"} />
         </button>
-        {host.canCreateTeam ? (
-          <button
-            type="button"
-            aria-label="Create team"
-            title="Create team"
-            data-close-navigation
-            onClick={host.openTeamCreate}
-            className="ml-auto grid size-7 place-items-center rounded-md text-ink-muted hover:bg-hover hover:text-ink"
-          >
-            +
-          </button>
-        ) : null}
+        {host.canCreateTeam && <CreateTeamButton />}
       </div>
       <div id={groupId} hidden={!expanded}>
         {joined.length === 0 ? (
@@ -512,6 +520,22 @@ function ProjectNav() {
         </>
       )}
     </>
+  );
+}
+
+function CreateTeamButton() {
+  const { openTeamCreate } = useCommandHost();
+  return (
+    <button
+      type="button"
+      aria-label="Create team"
+      title="Create team"
+      data-close-navigation
+      onClick={openTeamCreate}
+      className="ml-auto grid size-7 place-items-center rounded-md text-ink-muted hover:bg-hover hover:text-ink"
+    >
+      +
+    </button>
   );
 }
 
@@ -647,11 +671,35 @@ function ProjectName({ project }: { project: Project }) {
   );
 }
 
+const TeamSettingsLink = createLink((props: ComponentProps<"a">) => (
+  <a {...props} aria-current="false" />
+));
+
+const teamPages = Object.entries(teamSettingsSections);
+
 function SettingsNav({ backToApp }: { backToApp: AppPage }) {
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const managed = projects.filter((project) => managesProject(project, me));
   const owner = me.workspaceRole === "owner";
+  const { canCreateTeam } = useCommandHost();
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const list = useRef<HTMLDivElement>(null);
+  const revealed = useRef("");
+  useLayoutEffect(() => {
+    if (revealed.current === pathname) return;
+    const scroll = list.current;
+    const current = scroll?.querySelector('[aria-current="page"]');
+    if (!scroll || !current) return;
+    revealed.current = pathname;
+    const bounds = scroll.getBoundingClientRect();
+    const link = current.getBoundingClientRect();
+    if (link.top < bounds.top) scroll.scrollTop += link.top - bounds.top;
+    else if (link.bottom > bounds.bottom)
+      scroll.scrollTop += link.bottom - bounds.bottom;
+  });
+  const [, openTeam, openSection = "general"] =
+    /^\/teams\/([^/]+)\/settings(?:\/([^/]+))?/i.exec(pathname) ?? [];
   return (
     <nav
       aria-label="Settings"
@@ -667,7 +715,7 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
         <Chevron className="rotate-90" />
         Back to app
       </Link>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div ref={list} className="min-h-0 flex-1 overflow-y-auto">
         <SettingsSection title="Account">
           <li>
             <Link to="/settings/account/preferences" className={sidebarItem}>
@@ -743,22 +791,46 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
             ) : null}
           </SettingsSection>
         ) : null}
-        {managed.length === 0 ? null : (
-          <SettingsSection title="Your teams">
+        {managed.length > 0 || canCreateTeam ? (
+          <SettingsSection
+            title="Your teams"
+            action={canCreateTeam && <CreateTeamButton />}
+          >
             {managed.map((project) => (
               <li key={project.id}>
-                <Link
-                  to="/teams/$key/settings"
-                  params={{ key: project.key }}
+                <TeamSettingsLink
+                  to="/teams/$key/settings/{-$section}"
+                  params={{ key: project.key, section: "general" }}
                   title={privateTeamTitle(project)}
                   className={sidebarItem}
                 >
                   <ProjectName project={project} />
-                </Link>
+                </TeamSettingsLink>
+                {openTeam === project.key && (
+                  <ul
+                    aria-label={project.name}
+                    className="ml-4 grid grid-cols-1 gap-px"
+                  >
+                    {teamPages.map(([section, title]) => (
+                      <li key={section}>
+                        <Link
+                          to="/teams/$key/settings/{-$section}"
+                          params={{ key: project.key, section }}
+                          aria-current={
+                            section === openSection ? "page" : undefined
+                          }
+                          className={sidebarItem}
+                        >
+                          {title}
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </li>
             ))}
           </SettingsSection>
-        )}
+        ) : null}
       </div>
     </nav>
   );
@@ -766,15 +838,25 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
 
 function SettingsSection({
   title,
+  action,
   children,
 }: {
   title: string;
+  action?: ReactNode;
   children: ReactNode;
 }) {
+  const heading = useId();
   return (
     <>
-      <h2 className={sidebarHeading}>{title}</h2>
-      <ul className="grid grid-cols-1 gap-px">{children}</ul>
+      <div className="flex items-end">
+        <h2 id={heading} className={sidebarHeading}>
+          {title}
+        </h2>
+        {action}
+      </div>
+      <ul aria-labelledby={heading} className="grid grid-cols-1 gap-px">
+        {children}
+      </ul>
     </>
   );
 }

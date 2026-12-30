@@ -56,7 +56,7 @@ test("dismissing an edited template asks before discarding and an untouched temp
   page,
 }) => {
   const { api, project } = await team();
-  await openSignedIn(page, api, `/teams/${project.key}/settings#templates`);
+  await openSignedIn(page, api, `/teams/${project.key}/settings/templates`);
   const add = page
     .getByRole("region", { name: "Templates" })
     .getByRole("button", { name: "New" });

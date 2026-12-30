@@ -1562,7 +1562,7 @@ export function HandoffForm(
   const { data: me } = useSuspenseQuery(meQuery);
   const [draftSaved, setDraftSaved] = useState(true);
   const manage = team && slot && draftSaved && managesProject(team, me);
-  const members = team && `/teams/${team.key}/settings#members`;
+  const members = team && `/teams/${team.key}/settings/members`;
   const how = "Add an agent under Members in team settings.";
   const agentHelp = manage ? <a href={members}>{how}</a> : how;
   const candidates = "candidates" in props ? props.candidates : null;

@@ -63,7 +63,7 @@ async function removeReaderFromTeam(
   project: Project,
   reader: Reader,
 ) {
-  await openSignedIn(page, api, `/teams/${project.key}/settings#members`);
+  await openSignedIn(page, api, `/teams/${project.key}/settings/members`);
   const remove = page.getByRole("button", {
     name: `Remove ${reader.user.displayName}`,
     exact: true,
@@ -180,7 +180,7 @@ test("an open command menu removes entries for a team no longer in the list", as
   try {
     await page.clock.install();
     await openSignedIn(page, reader.api);
-    await openSignedIn(other, api, `/teams/${first.key}/settings#members`);
+    await openSignedIn(other, api, `/teams/${first.key}/settings/members`);
 
     await page.keyboard.press("Control+k");
     const menu = commandMenu(page);
@@ -256,7 +256,7 @@ test("a vanished default or arrow-selected team command leaves Enter inactive un
   try {
     await page.clock.install();
     await openSignedIn(page, reader.api);
-    await openSignedIn(other, api, `/teams/${first.key}/settings#members`);
+    await openSignedIn(other, api, `/teams/${first.key}/settings/members`);
 
     await page.keyboard.press("Control+k");
     const menu = commandMenu(page);

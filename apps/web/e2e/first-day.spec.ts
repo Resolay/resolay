@@ -398,7 +398,7 @@ test("Delegate explains how to add an agent and links team managers to Members",
   await api.request(createTaskRoute, {
     body: { projectId: team.id, title: "Plant the border" },
   });
-  const membersPath = `/teams/${team.key}/settings#members`;
+  const membersPath = `/teams/${team.key}/settings/members`;
   const hint = "Add an agent under Members in team settings.";
   await signIn(page, admin);
   await page.goto(`/tasks/${task.identifier}`);
@@ -412,9 +412,14 @@ test("Delegate explains how to add an agent and links team managers to Members",
   const note = dialog.getByRole("textbox", { name: "Hand-off note" });
   await note.fill("Plant the taller seedlings first.");
   await dialog.getByRole("link", { name: hint }).click();
-  const heading = page.getByRole("heading", { name: "Members", exact: true });
-  await expect(heading).toBeFocused();
-  await expect(heading).toBeInViewport();
+  await expect(page).toHaveURL(membersPath);
+  await expect(
+    page.getByRole("heading", { name: "Members", exact: true, level: 1 }),
+  ).toBeInViewport();
+  await expect(page.locator(`nav a[href="${membersPath}"]`)).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
   await page.goto(`/tasks/${task.identifier}`);
   await page.getByRole("button", { name: "Delegate to…" }).click();
   await expect(note).toHaveText("Plant the taller seedlings first.");
@@ -501,7 +506,7 @@ test("agent settings names its teams and opens Members for a team manager", asyn
   const choices = teams.getByText("Add to:", { exact: false });
   await expect(
     choices.getByRole("link", { name: another.name }),
-  ).toHaveAttribute("href", `/teams/${another.key}/settings#members`);
+  ).toHaveAttribute("href", `/teams/${another.key}/settings/members`);
   await expect(teams.getByRole("link", { name: unavailable.name })).toHaveCount(
     0,
   );
@@ -511,8 +516,14 @@ test("agent settings names its teams and opens Members for a team manager", asyn
   ).toBeVisible();
   await expect(teams.getByText("Could not load every team.")).toHaveCount(0);
   await choices.getByRole("link", { name: team.name }).click();
-  await expect(page).toHaveURL(`/teams/${team.key}/settings#members`);
-  const members = page.getByRole("heading", { name: "Members", exact: true });
-  await expect(members).toBeFocused();
+  await expect(page).toHaveURL(`/teams/${team.key}/settings/members`);
+  const members = page.getByRole("heading", {
+    name: "Members",
+    exact: true,
+    level: 1,
+  });
   await expect(members).toBeInViewport();
+  await expect(
+    page.locator(`nav a[href="/teams/${team.key}/settings/members"]`),
+  ).toHaveAttribute("aria-current", "page");
 });

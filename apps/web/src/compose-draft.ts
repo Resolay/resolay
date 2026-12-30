@@ -54,6 +54,7 @@ export type ComposeStart = Partial<Omit<ComposeDraft, "handoffNote">> & {
   holderId?: ActorId;
 };
 export type ComposeContext = {
+  chooseTeam?: boolean;
   projectId?: ProjectId;
   outcome?: Pick<Outcome, "id" | "name" | "teams">;
   column?: ComposeStart;

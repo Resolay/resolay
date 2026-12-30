@@ -148,7 +148,8 @@ function MoveWarnings({
 }
 
 export function TaskKeyMenu({ groups, write, selection }: Props) {
-  const { announce } = useCommandHost();
+  const { workspace } = write;
+  const { announce, reportRefusal } = useCommandHost();
   const bar = useRef<HTMLDivElement>(null);
   const spacer = useRef<HTMLDivElement>(null);
   const more = useRef<HTMLButtonElement>(null);
@@ -185,7 +186,8 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     return () => resized.disconnect();
   }, []);
   const { data: me } = useSuspenseQuery(meQuery);
-  const { data: projects } = useSuspenseQuery(projectsQuery);
+  const { data: knownProjects } = useSuspenseQuery(projectsQuery);
+  const projects = workspace?.teams ?? knownProjects;
   const ownerFor: Parameters<TaskWrite["change"]>[2] = (task, to) =>
     becomesOwner(task, projectById(projects, task.projectId), me.id, to)
       ? { assigneeId: me.id }
@@ -207,6 +209,8 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     selection.rows.some(({ task }) => task.projectId !== team.id),
   );
   const openForSelected = (key: Choice, from = document.activeElement) => {
+    if (workspace && !oneTeam && key !== "priority" && key !== "due")
+      return reportRefusal("Select tasks from one team.");
     const ids = key === "delegate" ? selection.ids : null;
     const draft = ids ? retry.current.get(ids) : undefined;
     if (ids) retry.current.delete(ids);
@@ -245,7 +249,7 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
     id,
     label,
     command: label.endsWith("…") ? label : `Change ${label.toLowerCase()}…`,
-    on: write.available && fit,
+    on: write.available && (fit || (!!workspace && !oneTeam)),
     onPhoneBar: id === "status" || id === "due",
     run: (from?: Element | null) => openForSelected(id, from),
   }));
@@ -489,7 +493,9 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
             </Button>
             <p className="px-2 text-ink-muted">
               {write.available
-                ? !oneTeam && "Status and Labels need tasks of one team."
+                ? !oneTeam &&
+                  !workspace &&
+                  "Status and Labels need tasks of one team."
                 : "You're offline"}
             </p>
           </>

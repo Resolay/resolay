@@ -223,11 +223,11 @@ function AgentDetail({ agent }: { agent: Agent }) {
     const member = roster.data.some(({ actor }) => actor.id === agent.id);
     if (!member && (agent.deactivatedAt || !managesProject(team, me))) continue;
     const items = member ? joined : add;
-    const to = member ? "/teams/$key" : "/teams/$key/settings";
-    const link = { to, params: team, hash: member ? "" : "members" } as const;
+    const to = member ? "/teams/$key" : "/teams/$key/settings/{-$section}";
+    const section = member ? undefined : "members";
     if (items.length) items.push(", ");
     items.push(
-      <Link key={team.id} {...link}>
+      <Link key={team.id} to={to} params={{ key: team.key, section }}>
         {team.name}
       </Link>,
     );

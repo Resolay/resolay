@@ -132,11 +132,13 @@ export function DrawerContent({
   title,
   children,
   onClick,
+  onOpenAutoFocus,
   onCloseAutoFocus,
 }: {
   title: string;
   children: ReactNode;
   onClick: (event: MouseEvent<HTMLDivElement>) => void;
+  onOpenAutoFocus: (event: Event) => void;
   onCloseAutoFocus: (event: Event) => void;
 }) {
   return (
@@ -147,6 +149,7 @@ export function DrawerContent({
         aria-describedby={undefined}
         className="fixed inset-y-0 left-0 z-50 flex w-[min(var(--spacing-rail),85vw)] flex-col border-line border-r bg-canvas shadow-xl"
         onClick={onClick}
+        onOpenAutoFocus={onOpenAutoFocus}
         onCloseAutoFocus={(event) => {
           preserveOverlayFocus(event);
           onCloseAutoFocus(event);

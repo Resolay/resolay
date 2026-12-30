@@ -47,6 +47,10 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
   await expect(ada).toHaveURL(`/teams/${project.key}`);
   await ada.getByRole("link", { name: "Team settings", exact: true }).click();
 
+  const settings = ada
+    .getByRole("navigation", { name: "Settings" })
+    .getByRole("list", { name: project.name, exact: true });
+  await settings.getByRole("link", { name: "Members", exact: true }).click();
   const members = ada.getByRole("region", { name: "Members" });
   await members
     .getByLabel("Add member")
@@ -54,12 +58,14 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
   await members.getByRole("button", { name: "Add", exact: true }).click();
   await expect(members.getByLabel("Role of Bob Builder")).toHaveValue("member");
 
+  await settings.getByRole("link", { name: "Statuses", exact: true }).click();
   const statuses = ada.getByRole("region", { name: "Statuses" });
   await statuses.getByLabel("New status").fill("In Review");
   await statuses.getByLabel("Type").selectOption("started");
   await statuses.getByRole("button", { name: "Add", exact: true }).click();
   await expect(statuses.getByText("In Review")).toBeVisible();
 
+  await settings.getByRole("link", { name: "Labels", exact: true }).click();
   const labels = ada.getByRole("region", { name: "Labels" });
   await labels.getByLabel("New label group").fill("Area");
   await labels.getByRole("button", { name: "Add group" }).click();
@@ -93,12 +99,12 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
     ada.getByRole("heading", { name: "Write the launch notes" }),
   ).toBeVisible();
 
-  await ada.getByRole("button", { name: "Labels" }).click();
+  await ada.getByRole("button", { name: /^Labels(?::|$)/ }).click();
   await ada.getByRole("menuitemcheckbox", { name: "Web" }).click();
   await ada.keyboard.press("Escape");
-  await expect(ada.getByRole("button", { name: "Labels" })).toContainText(
-    "Web",
-  );
+  await expect(
+    ada.getByRole("button", { name: /^Labels(?::|$)/ }),
+  ).toContainText("Web");
 
   await ada.getByRole("button", { name: "Delegate to…" }).click();
   await resizeApp(ada, { width: 390, height: 844 });
@@ -181,7 +187,7 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
   await expect(
     bob.getByRole("link", { name: "Team settings", exact: true }),
   ).toHaveCount(0);
-  await bob.goto(`/teams/${project.key}/settings`);
+  await bob.goto(`/teams/${project.key}/settings/members`);
   await expect(bob.getByRole("alert")).toContainText(
     "Only team owners and workspace admins",
   );
@@ -192,9 +198,9 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
   await expect(ada.getByRole("region", { name: "Activity" })).toContainText(
     "The copy reads well.",
   );
-  await ada.getByRole("button", { name: "Status" }).click();
+  await ada.getByRole("button", { name: /^Status:/ }).click();
   await ada.getByRole("menuitem", { name: "Done" }).click();
-  await expect(ada.getByRole("button", { name: "Status" })).toContainText(
+  await expect(ada.getByRole("button", { name: /^Status:/ })).toContainText(
     "Done",
   );
   await expect(ada.getByRole("region", { name: "Activity" })).toContainText(

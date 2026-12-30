@@ -53,7 +53,7 @@ export function LeaveTeam({ team, showPages, sidebar }: Props) {
       : "You will no longer see this team or its tasks, and you cannot come back unless someone adds you.";
   const base = `/teams/${team.key}`;
   const settings = managesProject(team, me) && {
-    "Team settings": `${base}/settings`,
+    "Team settings": `${base}/settings/general`,
   };
   const pages = sidebar
     ? { ...settings, Members: `${base}/members`, Views: `${base}/views` }

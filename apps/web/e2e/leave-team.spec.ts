@@ -188,7 +188,8 @@ test("removing a member and deleting a label ask first and keep the focus on the
   await owner.api.request(createLabelRoute, {
     body: { name: "Fragile", color: "#5e6ad2", projectId: team.id },
   });
-  await openSignedIn(page, owner.api, `/teams/${team.key}/settings`);
+  const settings = `/teams/${team.key}/settings`;
+  await openSignedIn(page, owner.api, `${settings}/members`);
   for (const { region, button, confirm, says } of [
     {
       region: "Members",
@@ -203,6 +204,7 @@ test("removing a member and deleting a label ask first and keep the focus on the
       says: "archived tasks too",
     },
   ]) {
+    if (region === "Labels") await page.goto(`${settings}/labels`);
     const section = page.getByRole("region", { name: region });
     const opens = section.getByRole("button", { name: button });
     const dialog = page.getByRole("dialog");
@@ -258,7 +260,7 @@ for (const input of ["keyboard", "mouse"] as const) {
       await remove.focus();
       await page.keyboard.press("Enter");
     };
-    await page.goto(`/teams/${team.key}/settings#members`);
+    await page.goto(`/teams/${team.key}/settings/members`);
     await open();
     await expect(dialog.getByRole("status")).toHaveText(
       `1 open task here is assigned to ${displayName}.`,
@@ -298,7 +300,7 @@ test("the dialog that removes a member says when no open task is assigned to the
       delegateId: member.user.id,
     },
   });
-  await openSignedIn(page, owner.api, `/teams/${team.key}/settings#members`);
+  await openSignedIn(page, owner.api, `/teams/${team.key}/settings/members`);
   const { displayName } = member.user;
   const remove = page.getByRole("button", { name: `Remove ${displayName}` });
   const dialog = page.getByRole("dialog");
@@ -323,7 +325,7 @@ test("after a failed count, the dialog that removes a member opens again with th
   page,
 }) => {
   const { owner, member, team } = await joinedTeam("private");
-  await openSignedIn(page, owner.api, `/teams/${team.key}/settings#members`);
+  await openSignedIn(page, owner.api, `/teams/${team.key}/settings/members`);
   const { displayName } = member.user;
   const remove = page.getByRole("button", { name: `Remove ${displayName}` });
   const dialog = page.getByRole("dialog");
@@ -369,12 +371,18 @@ test("at 390 pixels the New label and New status fields use the width of the for
   await openSignedIn(page, owner.api, `/teams/${team.key}/settings`);
   const main = page.getByRole("main");
   const reference = main.getByRole("textbox", { name: "Name", exact: true });
-  for (const name of ["New status", "New label"]) {
+  await expect(reference).toBeVisible();
+  const width = (await boxesOf(reference))[0].width;
+  for (const [section, name] of [
+    ["statuses", "New status"],
+    ["labels", "New label"],
+  ] as const) {
+    await page.goto(`/teams/${team.key}/settings/${section}`);
     const field = main.getByRole("textbox", { name, exact: true });
     await expect
       .poll(async () => {
-        const [input, full] = await boxesOf(field, reference);
-        return input.width - full.width;
+        const [input] = await boxesOf(field);
+        return input.width - width;
       })
       .toBe(0);
   }

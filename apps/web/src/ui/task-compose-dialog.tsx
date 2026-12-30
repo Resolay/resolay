@@ -117,6 +117,7 @@ function openingDraft(
   context: ComposeContext | null,
 ): ComposeDraft {
   const kept = keptComposeDraft(userId);
+  if (context?.chooseTeam) return inProject(kept, null);
   const isKept = kept !== emptyDraft;
   const last = isKept ? kept.projectId : lastTeam(userId);
   const wanted = isKept ? last : (context?.projectId ?? last);

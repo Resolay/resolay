@@ -385,7 +385,7 @@ test("at 390 pixels the first team task starts higher and Team settings is reach
       expect(item?.width).toBeGreaterThanOrEqual(24);
       expect(item?.height).toBeGreaterThanOrEqual(24);
       await page.keyboard.press("Enter");
-      await expect(page).toHaveURL(/\/teams\/[^/]+\/settings$/);
+      await expect(page).toHaveURL(/\/teams\/[^/]+\/settings\/general$/);
     },
   );
 });
@@ -1105,7 +1105,7 @@ test("board lane and status reorder buttons have 24 pixel targets", async ({
   } as const;
   for (const [id, name] of [
     ["project-board", /New task in/],
-    ["settings-project", /Move .* (up|down)/],
+    ["settings-project-statuses", /Move .* (up|down)/],
   ] as const) {
     await showScreen(browser, look, screen(id), world, async (page) => {
       const buttons = page.getByRole("button", { name });
@@ -1136,19 +1136,22 @@ test("project name and member fields take the full row at narrow widths", async 
     world,
     async (page) => {
       const name = page
-        .getByRole("region", { name: "Name and key" })
+        .getByRole("region", { name: "General" })
         .getByLabel("Name");
       const key = page
-        .getByRole("region", { name: "Name and key" })
+        .getByRole("region", { name: "General" })
         .getByLabel("Key");
-      const person = page.getByLabel("Add member");
-      const role = page.getByLabel("Role", { exact: true });
       await expect(async () => {
         const [nameBox, keyBox] = await boxesOf(name, key);
         if (nameBox === null || keyBox === null)
           throw new Error("Missing field box");
         expect(nameBox.width).toBeCloseTo(keyBox.width, 0);
         expect(nameBox.y + nameBox.height).toBeLessThanOrEqual(keyBox.y);
+      }).toPass();
+      await page.goto(`/teams/${world.project.key}/settings/members`);
+      const person = page.getByLabel("Add member");
+      const role = page.getByLabel("Role", { exact: true });
+      await expect(async () => {
         const [personBox, roleBox] = await boxesOf(person, role);
         if (personBox === null || roleBox === null)
           throw new Error("Missing member fields");
@@ -1364,7 +1367,7 @@ test("a click on a disabled button does nothing, not even to a control below it"
       deviceScaleFactor: 1,
       colorScheme: "light",
     },
-    screen("settings-project"),
+    screen("settings-project-statuses"),
     world,
     async (page) => {
       const disabled = page

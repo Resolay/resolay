@@ -41,9 +41,7 @@ test("old team links keep their search, resolve earlier keys, and leave Back at 
     link.click();
   }, oldKey);
   await expect(page).toHaveURL(`/teams/${newKey}/settings?source=old#settings`);
-  await expect(
-    page.getByRole("region", { name: "Name and key" }),
-  ).toBeVisible();
+  await expect(page.getByRole("region", { name: "General" })).toBeVisible();
   await page.goBack();
   await expect(page).toHaveURL("/my-tasks/assigned");
 });

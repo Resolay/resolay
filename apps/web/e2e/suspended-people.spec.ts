@@ -228,7 +228,7 @@ test("a project shows its suspended lead by name, and the lead and member choice
   );
   await expect(people.filter({ hasText: `Tom ${tag}` })).toHaveCount(0);
 
-  await page.goto(`/teams/${team.key}/settings`);
+  await page.goto(`/teams/${team.key}/settings/members`);
   await viewer.api.request(removeProjectMemberRoute, {
     params: { key: team.key, actorId: tom.user.id },
   });

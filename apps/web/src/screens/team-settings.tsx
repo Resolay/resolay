@@ -31,8 +31,8 @@ import {
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
-import { Link, useLocation, useNavigate } from "@tanstack/react-router";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { type ReactNode, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import {
   actorsQuery,
@@ -54,12 +54,16 @@ import {
 import { fieldErrors, textOf } from "../forms.ts";
 import { focusPageHeading, useComposeProject } from "../shell/command-host.tsx";
 import { composing } from "../shell-keys.ts";
+import {
+  type TeamSettingsSection,
+  teamSettingsSections,
+} from "../team-settings-sections.ts";
 import { Button } from "../ui/button.tsx";
 import { ConfirmRevoke } from "../ui/confirm-revoke.tsx";
 import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
 import { SelectField } from "../ui/fields.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
-import { row, rows, Section } from "../ui/section.tsx";
+import { row, rows } from "../ui/section.tsx";
 import { StatusDot } from "../ui/status-dot.tsx";
 import { TextField } from "../ui/text-field.tsx";
 import { ChatChannels } from "./chat-channels.tsx";
@@ -71,41 +75,62 @@ import { TeamWebhooks } from "./webhooks.tsx";
 export async function loadProjectSettings(
   queryClient: QueryClient,
   project: Project,
-): Promise<void> {
+  section: TeamSettingsSection,
+) {
   const me = await queryClient.ensureQueryData(meQuery);
-  await Promise.all([
-    queryClient.ensureQueryData(membersQuery(project.key)),
-    queryClient.ensureQueryData(statusesQuery(project.key)),
-    queryClient.ensureQueryData(labelGroupsQuery(project.key)),
-    queryClient.ensureQueryData(labelsQuery(project.key)),
-    queryClient.ensureQueryData(templatesQuery(project.key)),
-    queryClient.ensureQueryData(actorsQuery),
-    managesProject(project, me)
-      ? queryClient.ensureQueryData(projectChatIntegrationsQuery(project.key))
-      : null,
-    managesProject(project, me)
-      ? queryClient.ensureQueryData(webhooksQuery)
-      : null,
-  ]);
+  if (!managesProject(project, me)) return;
+  const { key } = project;
+  const read = queryClient.ensureQueryData.bind(queryClient);
+  const statuses = () => read(statusesQuery(key));
+  const load: Partial<Record<TeamSettingsSection, () => Promise<unknown>>> = {
+    members: () => Promise.all([read(membersQuery(key)), read(actorsQuery)]),
+    statuses,
+    labels: () =>
+      Promise.all([read(labelGroupsQuery(key)), read(labelsQuery(key))]),
+    templates: () => read(templatesQuery(key)),
+    "pull-requests": statuses,
+    "chat-channels": () => read(projectChatIntegrationsQuery(key)),
+    webhooks: () => read(webhooksQuery),
+  };
+  await load[section]?.();
 }
+
+const contents = {
+  general: NameAndKey,
+  members: Members,
+  access: TeamAccess,
+  statuses: Statuses,
+  labels: Labels,
+  templates: Templates,
+  "pull-requests": PullRequestStatusFields,
+  "chat-channels": TeamChatChannels,
+  webhooks: TeamWebhooks,
+  "delete-team": DeleteTeam,
+};
 
 export function ProjectSettingsScreen({
   projectId,
+  section,
 }: {
   projectId: ProjectId | null;
+  section: TeamSettingsSection | undefined;
 }) {
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const { data: me } = useSuspenseQuery(meQuery);
   const project =
     projectId === null ? undefined : projectById(projects, projectId);
   useComposeProject(project?.id);
-  if (!project) return <NotFound />;
+  if (!project || !section) return <NotFound />;
+  const Content = contents[section];
+  const title = teamSettingsSections[section];
+  const manages = managesProject(project, me);
   return (
-    <div
+    <section
       key={project.id}
-      className="mx-auto grid max-w-3xl grid-cols-1 gap-10 px-6 py-8"
+      aria-label={manages ? title : undefined}
+      className="mx-auto grid max-w-3xl gap-3 px-6 py-8"
     >
-      <header>
+      <header className="mb-3">
         <Link
           to="/teams/$key"
           params={{ key: project.key }}
@@ -113,89 +138,23 @@ export function ProjectSettingsScreen({
         >
           {project.key} · {project.name}
         </Link>
-        <h1 className="mt-1 text-xl font-semibold tracking-tight">Settings</h1>
+        <h1 className="mt-1 text-xl font-semibold tracking-tight">{title}</h1>
       </header>
-      {managesProject(project, me) ? (
-        <>
-          <SectionLinks projectKey={project.key} />
-          {sections.map(({ id, Content }) => (
-            <div key={id} id={id} className="scroll-mt-16">
-              <Content project={project} />
-            </div>
-          ))}
-        </>
+      {manages ? (
+        <Content project={project} />
       ) : (
         <p role="alert" className="text-ink-muted">
           Only team owners and workspace admins manage this team's settings.
         </p>
       )}
-    </div>
-  );
-}
-
-const sections = [
-  { id: "name-and-key", title: "Name and key", Content: NameAndKey },
-  { id: "members", title: "Members", Content: Members },
-  { id: "access", title: "Access", Content: TeamAccess },
-  { id: "statuses", title: "Statuses", Content: Statuses },
-  {
-    id: "pull-requests",
-    title: "Pull requests",
-    Content: PullRequestStatusFields,
-  },
-  { id: "templates", title: "Templates", Content: Templates },
-  { id: "labels", title: "Labels", Content: Labels },
-  { id: "chat-channels", title: "Chat channels", Content: TeamChatChannels },
-  { id: "webhooks", title: "Webhooks", Content: TeamWebhooksSection },
-  { id: "delete-team", title: "Delete team", Content: DeleteTeam },
-];
-
-function focusHeading(sectionId: string) {
-  const heading = document.getElementById(sectionId)?.querySelector("h2");
-  if (!heading) return;
-  heading.tabIndex = -1;
-  heading.focus({ preventScroll: true });
-}
-
-function SectionLinks({ projectKey }: { projectKey: string }) {
-  const { hash, href, state } = useLocation();
-  const entry = state.__TSR_key ?? href;
-  const followed = useRef(new Map<string, HTMLAnchorElement>());
-  useEffect(() => {
-    const link = followed.current.get(entry);
-    if (link) link.focus({ preventScroll: true });
-    else focusHeading(hash);
-  }, [entry, hash]);
-  return (
-    <nav aria-label="Sections on this page" className="-mt-6">
-      <ul className="flex flex-wrap gap-x-4">
-        {sections.map(({ id, title }) => (
-          <li key={id}>
-            <Link
-              to="/teams/$key/settings"
-              params={{ key: projectKey }}
-              hash={id}
-              activeOptions={{ includeHash: true }}
-              onClick={(event) => {
-                followed.current.set(entry, event.currentTarget);
-                if (id !== hash) return;
-                document.getElementById(id)?.scrollIntoView();
-                focusHeading(id);
-              }}
-              className="block py-1 text-[13px] text-ink-muted underline hover:text-ink"
-            >
-              {title}
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </nav>
+    </section>
   );
 }
 
 function TeamChatChannels({ project }: { project: Project }) {
   return (
     <ChatChannels
+      showHeading={false}
       description="Resolay posts this team's new tasks, hand-offs, unblocked tasks, tasks whose sub-tasks are all resolved, and completed or canceled tasks to each channel."
       query={projectChatIntegrationsQuery(project.key)}
       create={(channel) =>
@@ -206,10 +165,6 @@ function TeamChatChannels({ project }: { project: Project }) {
       }
     />
   );
-}
-
-function TeamWebhooksSection({ project }: { project: Project }) {
-  return <TeamWebhooks key={project.id} project={project} />;
 }
 
 function useSettingsWrite<Input>(
@@ -231,7 +186,7 @@ function useSettingsWrite<Input>(
 
 function NameAndKey({ project }: { project: Project }) {
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
+  const navigate = useNavigate({ from: "/teams/$key/settings/{-$section}" });
   const update = useMutation({
     mutationFn: (form: FormData) =>
       api.request(updateProjectRoute, {
@@ -245,8 +200,8 @@ function NameAndKey({ project }: { project: Project }) {
     onSuccess: async (updated) => {
       if (updated.key !== project.key) {
         await navigate({
-          to: "/teams/$key/settings",
-          params: { key: updated.key },
+          to: "/teams/$key/settings/{-$section}",
+          params: ({ section }) => ({ key: updated.key, section }),
           replace: true,
         });
         queryClient.removeQueries({ queryKey: ["tasks"] });
@@ -260,8 +215,8 @@ function NameAndKey({ project }: { project: Project }) {
   const errors = fieldErrors(update.error);
   const keyTaken = isProblem(update.error, "project-key-taken");
   return (
-    <Section title="Name and key">
-      <p className="-mt-2 text-[13px] text-ink-muted">
+    <>
+      <p className="text-[13px] text-ink-muted">
         Changing the key changes the identifier of every task in this team, such
         as {project.key}-12 to NEW-12. Old identifiers and links keep working.
       </p>
@@ -316,7 +271,7 @@ function NameAndKey({ project }: { project: Project }) {
           <ErrorAlert error={keyTaken ? null : update.error} />
         </div>
       </form>
-    </Section>
+    </>
   );
 }
 
@@ -345,7 +300,7 @@ function Members({ project }: { project: Project }) {
   const memberIds = new Set(members.map(({ actor }) => actor.id));
   const candidates = actors.filter((actor) => !memberIds.has(actor.id));
   return (
-    <Section title="Members">
+    <>
       <ul className={rows}>
         {members.map(({ actor, role, workspaceRole }) => (
           <li key={actor.id} className={row}>
@@ -379,7 +334,6 @@ function Members({ project }: { project: Project }) {
             </select>
             <ConfirmRemoval
               project={project}
-              sectionId="members"
               action="Remove"
               actionLabel={`Remove ${actor.displayName}`}
               title={`Remove ${actor.displayName} from ${project.name}?`}
@@ -400,7 +354,7 @@ function Members({ project }: { project: Project }) {
       ) : null}
       <ErrorAlert error={setRole.error} />
       <AddMember project={project} candidates={candidates} />
-    </Section>
+    </>
   );
 }
 
@@ -574,7 +528,7 @@ function Statuses({ project }: { project: Project }) {
   const [newType, setNewType] = useState<StatusType>("started");
   const [pickedColor, setPickedColor] = useState<string | null>(null);
   return (
-    <Section title="Statuses">
+    <>
       <ul className={rows}>
         {statuses.map((status, index) => (
           <li key={status.id} className={`${row} max-md:flex-wrap`}>
@@ -662,7 +616,7 @@ function Statuses({ project }: { project: Project }) {
           <ErrorAlert error={create.error} />
         </div>
       </form>
-    </Section>
+    </>
   );
 }
 
@@ -701,8 +655,8 @@ function PullRequestStatusFields({ project }: { project: Project }) {
     }),
   );
   return (
-    <Section title="Pull requests">
-      <p className="-mt-2 text-[13px] text-ink-muted">
+    <>
+      <p className="text-[13px] text-ink-muted">
         When the server is connected to GitHub, a task moves forward to these
         statuses as its linked pull requests progress. It never moves back.
       </p>
@@ -749,18 +703,16 @@ function PullRequestStatusFields({ project }: { project: Project }) {
         )}
       </div>
       <ErrorAlert error={save.error} />
-    </Section>
+    </>
   );
 }
 
 function ConfirmRemoval({
   project,
-  sectionId,
   write,
   ...dialog
 }: {
   project: Project;
-  sectionId: string;
   write: () => Promise<unknown>;
   action: string;
   actionLabel: string;
@@ -780,10 +732,7 @@ function ConfirmRemoval({
         void remove.mutateAsync(undefined).then(
           () => {
             setConfirming(false);
-            setTimeout(() => {
-              if (document.getElementById(sectionId)) focusHeading(sectionId);
-              else focusPageHeading();
-            });
+            setTimeout(focusPageHeading);
           },
           () => {},
         )
@@ -875,8 +824,8 @@ function Labels({ project }: { project: Project }) {
     });
   });
   return (
-    <Section title="Labels">
-      <p className="-mt-2 text-[13px] text-ink-muted">
+    <>
+      <p className="text-[13px] text-ink-muted">
         A task carries at most one label from each group.
       </p>
       {labels.length === 0 ? null : (
@@ -912,7 +861,6 @@ function Labels({ project }: { project: Project }) {
               ) : (
                 <ConfirmRemoval
                   project={project}
-                  sectionId="labels"
                   action="Delete"
                   actionLabel={`Delete label ${label.name}`}
                   title={`Delete label ${label.name}?`}
@@ -993,7 +941,7 @@ function Labels({ project }: { project: Project }) {
           <ErrorAlert error={createGroup.error} />
         </div>
       </form>
-    </Section>
+    </>
   );
 }
 
@@ -1061,7 +1009,7 @@ function Templates({ project }: { project: Project }) {
   });
   const disabled = save.isPending;
   return (
-    <Section title="Templates">
+    <>
       <ul className={rows}>
         {data.map((t) => (
           <li key={t.id} className={row}>
@@ -1093,7 +1041,7 @@ function Templates({ project }: { project: Project }) {
             event.preventDefault();
             const button = opener.current;
             if (button?.isConnected && !button.disabled) button.focus();
-            else focusHeading("templates");
+            else focusPageHeading();
           }}
         >
           <form
@@ -1148,6 +1096,6 @@ function Templates({ project }: { project: Project }) {
           </form>
         </DialogContent>
       </Dialog>
-    </Section>
+    </>
   );
 }
