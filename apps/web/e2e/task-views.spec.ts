@@ -1841,6 +1841,81 @@ test("a changed status moves its task and the focus before the list is read agai
   await expect(moved).toBeFocused();
 });
 
+test("a mouse status change and its undo focus the task link, and a change elsewhere keeps the same control", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Foundry");
+  const reader = await newReader(api, project);
+  const statusId = await statusesOf(api, project);
+  const task = await newTask(api, project, `Cast the hinge ${suffix()}`);
+  const reads = watchReads(page, (request) => {
+    const url = new URL(request.url());
+    return (
+      url.pathname === listTasksRoute.path &&
+      url.searchParams.get("project") === project.key
+    );
+  });
+  await openWithoutChanges(page, reader.api, `/teams/${project.key}?view=list`);
+  const picker = (name: string) =>
+    taskItem(page, task).getByRole("button", { name, exact: true });
+  await picker("Status: Backlog").click();
+  await reads.settled();
+  const saved = reads.next();
+  await page.getByRole("menuitem", { name: "Todo", exact: true }).click();
+  const inTodo = page.getByRole("region", { name: "Todo", exact: true });
+  await expect(
+    inTodo.getByRole("link", { name: task.identifier }),
+  ).toBeFocused();
+  await reads.settled(saved);
+  await page.keyboard.press("Shift+Tab");
+  await expect(picker("Status: Todo")).toBeFocused();
+  await reads.settled();
+  const undone = reads.next();
+  await page.keyboard.press("ControlOrMeta+z");
+  const inBacklog = page.getByRole("region", { name: "Backlog", exact: true });
+  await expect(
+    inBacklog.getByRole("link", { name: task.identifier }),
+  ).toBeFocused();
+  await reads.settled(undone);
+  await page.keyboard.press("Shift+Tab");
+  await expect(picker("Status: Backlog")).toBeFocused();
+
+  for (const [status, control, menu] of [
+    ["In Progress", "Status: In Progress", "Status"],
+    ["Todo", "Priority: No priority", "Priority"],
+  ] as const) {
+    if (menu === "Priority") await picker(control).focus();
+    await reads.settled();
+    const before = await page.evaluate(() => ({ now: Date.now(), y: scrollY }));
+    await api.request(updateTaskRoute, {
+      params: { ref: task.identifier },
+      body: { statusId: statusId(status) },
+    });
+    await page.clock.setFixedTime(before.now + 31_000);
+    const updated = reads.next();
+    await returnToWindow(page);
+    const moved = page.getByRole("region", { name: status });
+    await expect(
+      moved.getByRole("link", { name: task.identifier }),
+    ).toBeVisible();
+    await reads.settled(updated);
+    await expect(picker(control)).toBeFocused();
+    expect(await page.evaluate(() => scrollY)).toBe(before.y);
+    await page.keyboard.press("Enter");
+    const opened = page.getByRole("menu", { name: menu });
+    await expect(opened).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(picker(control)).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(
+      menu === "Status"
+        ? moved.getByRole("link", { name: task.identifier })
+        : picker("Status: Todo"),
+    ).toBeFocused();
+  }
+});
+
 for (const layout of ["list", "board"] as const) {
   test(`when a change elsewhere moves a task in the ${layout} while its status or priority menu is open, the focus goes to the moved task`, async ({
     page,

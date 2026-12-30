@@ -2,15 +2,24 @@ import {
   createCommentRoute,
   createProjectRoute,
   createTaskRoute,
+  deleteCommentRoute,
+  getTaskRoute,
   getTaskTimelineRoute,
   removeProjectMemberRoute,
   updateCommentRoute,
+  updateTaskRoute,
 } from "@resolay/schema";
-import { nextChangeCheck, stopFollowingChanges } from "./api.ts";
+import {
+  nextChangeCheck,
+  returnToWindow,
+  signedInApi,
+  stopFollowingChanges,
+  watchReads,
+} from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { openSignedIn } from "./sign-in.ts";
+import { openSignedIn, openWithoutChanges } from "./sign-in.ts";
 import {
   expect,
   fromItsOwnAddress,
@@ -25,7 +34,7 @@ const two = "Ship two boxes on Monday.";
 const three = "Ship three boxes on Monday.";
 const changed = "The comment changed while you were editing.";
 
-async function ownComment(page: Page, inThread = false) {
+async function createOwnComment(inThread = false) {
   const { api } = await workspace();
   const key = `Q${uniqueSuffix().toUpperCase()}`;
   const team = await api.request(createProjectRoute, {
@@ -55,9 +64,33 @@ async function ownComment(page: Page, inThread = false) {
         : [],
     )[0];
   };
+  return { api, team, reader, id, path, save, stored, task };
+}
+
+async function ownComment(page: Page, inThread = false) {
+  const setup = await createOwnComment(inThread);
   await page.clock.install();
-  await openSignedIn(page, reader.api, path);
-  return { api, team, reader, id, path, save, stored };
+  await openSignedIn(page, setup.reader.api, setup.path);
+  return setup;
+}
+
+async function openForRemoteChanges(
+  page: Page,
+  { reader, path }: Awaited<ReturnType<typeof createOwnComment>>,
+) {
+  const reads = [`/api/v1${path}`, `/api/v1${path}/timeline`].map((pathname) =>
+    watchReads(page, (request) => new URL(request.url()).pathname === pathname),
+  );
+  await openWithoutChanges(page, reader.api, path);
+  const settled = () => Promise.all(reads.map((read) => read.settled()));
+  const refresh = async () => {
+    const now = await page.evaluate(() => Date.now());
+    await page.clock.setFixedTime(now + 31_000);
+    const answers = Promise.all(reads.map((read) => read.settled(read.next())));
+    await returnToWindow(page);
+    await answers;
+  };
+  return { settled, refresh };
 }
 
 const editor = (page: Page) =>
@@ -80,6 +113,129 @@ async function startEdit(page: Page) {
   await page.getByRole("menuitem", { name: "Edit…" }).click();
   await expect(editor(page)).toBeFocused();
 }
+
+test("a comment deleted elsewhere keeps the author's draft and keyboard place", async ({
+  page,
+  browser,
+}) => {
+  const setup = await createOwnComment();
+  const { reader, id, api, path } = setup;
+  const other = await signedInApi(reader.credentials);
+  const { settled, refresh } = await openForRemoteChanges(page, setup);
+  const draft = `**${two}**`;
+  await startEdit(page);
+  await editor(page).fill(two);
+  await editor(page).press("ControlOrMeta+A");
+  await editor(page).press("ControlOrMeta+B");
+  await expect(editor(page).locator("strong")).toHaveText(two);
+  await settled();
+  await other.request(deleteCommentRoute, { params: { id } });
+  await refresh();
+
+  const entry = activity(page)
+    .getByRole("article")
+    .filter({ hasText: "The comment was deleted." });
+  const discard = entry.getByRole("button", { name: "Discard", exact: true });
+  await expect(entry).toContainText("Your unsaved text");
+  await expect(entry.getByText(draft, { exact: true })).toBeVisible();
+  await expect(entry).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(discard).toBeFocused();
+
+  await page.reload();
+  await expect(entry.getByText(draft, { exact: true })).toBeVisible();
+  const observer = await browser.newPage();
+  try {
+    await openSignedIn(observer, api, path);
+    await expect(activity(observer)).toContainText("The comment was deleted.");
+    await expect(activity(observer)).not.toContainText("Your unsaved text");
+  } finally {
+    await observer.close();
+  }
+  await entry.focus();
+  await page.keyboard.press("Tab");
+  await expect(discard).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(discard).toHaveCount(0);
+  await page.reload();
+  await expect(entry).toBeVisible();
+  await expect(entry).not.toContainText(draft);
+});
+
+test("a newer text alert takes focus after another edit elsewhere only when it had focus", async ({
+  page,
+}) => {
+  const setup = await createOwnComment();
+  const { reader, id, task } = setup;
+  const other = await signedInApi(reader.credentials);
+  const { settled, refresh } = await openForRemoteChanges(page, setup);
+  const description = page.getByRole("region", { name: "Description" });
+  const details = { params: { ref: task.identifier } };
+  const saveDescription = (text: string) =>
+    other.request(updateTaskRoute, { ...details, body: { description: text } });
+  const saveComment = (body: string) =>
+    other.request(updateCommentRoute, { params: { id }, body: { body } });
+  const startDescription = async () => {
+    await saveDescription(friday);
+    await description.getByRole("textbox").fill(two);
+    await description.getByRole("textbox").press("Tab");
+  };
+  await startEdit(page);
+  await editor(page).fill(two);
+  await settled();
+  await saveComment(friday);
+  await refresh();
+
+  for (const [field, alert, save] of [
+    [editor(page), own(page).getByRole("alert"), saveComment],
+    [
+      description.getByRole("textbox"),
+      description.getByRole("alert"),
+      saveDescription,
+    ],
+  ] as const) {
+    if (save === saveDescription) {
+      await settled();
+      await startDescription();
+    }
+    await expect(alert).toContainText(friday);
+    const use = alert.getByRole("button", { name: "Use the newer version" });
+    await use.focus();
+    if (save === saveDescription) {
+      await settled();
+      await other.request(updateTaskRoute, {
+        ...details,
+        body: { priority: 2 },
+      });
+      await refresh();
+      await expect(use).toBeFocused();
+    }
+    await settled();
+    await save(three);
+    await refresh();
+    await expect(alert).toContainText(three);
+    await expect(alert).toBeFocused();
+    await expect(alert).toContainText("changed again");
+    await page.keyboard.press("Enter");
+    await expect(field).toHaveText(two);
+    await expect(alert).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(use).toBeFocused();
+
+    await field.focus();
+    await settled();
+    await save(monday);
+    await refresh();
+    await expect(alert).toContainText(monday);
+    await expect(field).toBeFocused();
+    await expect(field).toHaveText(two);
+    await use.press("Enter");
+    await expect(field).toHaveText(monday);
+  }
+  expect(
+    (await other.request(getTaskRoute, { ...details, query: {} })).description,
+  ).toBe(monday);
+});
 
 const isSave = (response: Response) => response.request().method() === "PATCH";
 

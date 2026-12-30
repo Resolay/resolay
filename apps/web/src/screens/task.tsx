@@ -2145,6 +2145,10 @@ function Subscription({ identifier }: { identifier: string }) {
 
 type ExtraActions = Record<string, (opener: HTMLElement) => void>;
 
+const deletedComment = (
+  <p className="mt-1 text-ink-muted">The comment was deleted.</p>
+);
+
 export function CommentCard({
   comment,
   names,
@@ -2179,7 +2183,6 @@ export function CommentCard({
     </p>
   );
   const own =
-    live &&
     mentions &&
     identifier &&
     comment.type !== "agent_progress" &&
@@ -2214,11 +2217,7 @@ export function CommentCard({
           ) : (
             head
           )}
-          {live ? (
-            <Markdown source={comment.body} />
-          ) : (
-            <p className="mt-1 text-ink-muted">The comment was deleted.</p>
-          )}
+          {live ? <Markdown source={comment.body} /> : deletedComment}
         </>
       )}
       {reactions.bar}
@@ -2321,6 +2320,38 @@ function OwnComment({
   useEffect(() => {
     if (outdated && !conflict) follow();
   }, [outdated, conflict]);
+  const live = comment.deletedAt === null;
+  const editingEntry = form.current?.contains(document.activeElement)
+    ? form.current.closest("article")
+    : null;
+  useLayoutEffect(() => {
+    if (!live && editingEntry && document.activeElement === document.body)
+      editingEntry.focus({ preventScroll: true });
+  }, [live, editingEntry]);
+  if (!live)
+    return (
+      <>
+        {children}
+        {deletedComment}
+        {open === "edit" && edit.text?.trim() && (
+          <div className="mt-2 grid gap-2">
+            <p className="font-medium">Your unsaved text</p>
+            <p className="whitespace-pre-wrap wrap-anywhere">{edit.text}</p>
+            <Button
+              className="justify-self-start"
+              onClick={(event) => {
+                event.currentTarget
+                  .closest("article")
+                  ?.focus({ preventScroll: true });
+                close();
+              }}
+            >
+              Discard
+            </Button>
+          </div>
+        )}
+      </>
+    );
   const start = (action: "edit" | "delete") => (trigger: HTMLElement) => {
     opener.current = trigger;
     card.current = trigger.closest("article");
@@ -2370,7 +2401,7 @@ function OwnComment({
           <DraftWarning saved={draftSaved} />
           {conflict ? (
             <NewerVersion
-              key={newest}
+              followChanges
               of="comment"
               blank={!edit.text?.trim()}
               source={comment.body}

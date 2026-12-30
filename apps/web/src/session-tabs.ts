@@ -1,9 +1,10 @@
-type Session = { ended: boolean; replaced: AbortController };
-
-const startSession = (): Session => ({
+const startSession = () => ({
   ended: false,
   replaced: new AbortController(),
+  writtenTaskVersions: new Map<string, number>(),
 });
+
+type Session = ReturnType<typeof startSession>;
 
 const channel = new BroadcastChannel("resolay-session");
 const changed = "changed";
