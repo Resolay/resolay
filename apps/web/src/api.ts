@@ -893,6 +893,8 @@ export function showSavedTask(
   before = saved,
 ) {
   if (!session?.isCurrent()) return;
+  const written = currentSession().writtenTaskVersions;
+  written.set(saved.id, Math.max(written.get(saved.id) ?? 0, saved.version));
   for (const id of new Set([saved.outcomeId, before.outcomeId]))
     invalidateOutcomeProgress(queryClient, session, id);
   queryClient.setQueryData(taskQuery(saved.identifier).queryKey, (shown) =>

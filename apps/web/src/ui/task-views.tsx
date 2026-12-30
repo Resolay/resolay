@@ -136,6 +136,7 @@ export type TaskWrite = {
   ) => Promise<Set<string>>;
   problem: string | null;
   followFocus: (task: ListedTask, moved?: boolean) => void;
+  writtenHere: (task: ListedTask) => boolean;
   revealMoved: (task: ListedTask) => boolean;
   pick?: (k: "status" | "priority", r: TaskRowData, el: HTMLElement) => void;
 };
@@ -170,7 +171,8 @@ function focusTheTask(
     ?.querySelector<HTMLElement>('[aria-current="page"]');
   const target = (path && links.get(path)) || tab || pageHeading();
   if (!target) return;
-  if (control && path === order[0] && !target.dataset.revealMoved) {
+  const local = target.matches("[data-written-here], [data-reveal-moved]");
+  if (control && path === order[0] && !local) {
     const button = target.closest("li")?.querySelector<HTMLElement>(control);
     button?.focus({ preventScroll: true });
     if (button === document.activeElement) return;
@@ -456,6 +458,8 @@ function useTaskWrite(
     change,
     problem,
     followFocus,
+    writtenHere: (task) =>
+      currentSession().writtenTaskVersions.get(task.id) === task.version,
     revealMoved,
   };
 }
@@ -985,6 +989,7 @@ function TaskRow(item: ItemProps & { freeze: () => () => void }) {
       <TaskRowLink
         identifier={task.identifier}
         data-row={item.departed ? undefined : task.id}
+        data-written-here={write.writtenHere(task) || undefined}
         data-reveal-moved={write.revealMoved(task) || undefined}
         aria-labelledby={`${ids.identifier} ${ids.title}${task.duplicateOf ? ` ${ids.title}-duplicate` : ""}`}
         aria-describedby={
@@ -1155,6 +1160,7 @@ function TaskCard(
       <TaskRowLink
         identifier={task.identifier}
         data-row={props.departed ? undefined : task.id}
+        data-written-here={write.writtenHere(task) || undefined}
         data-reveal-moved={write.revealMoved(task) || undefined}
         aria-labelledby={`${ids.identifier} ${ids.title}${task.duplicateOf ? ` ${ids.title}-duplicate` : ""}`}
         aria-describedby={describedBy(ids, row, presentation)}
@@ -1551,7 +1557,7 @@ export function TaskBoard({
   const dragging = from?.rows.find((r) => r.task.id === drag?.id);
   const stale = drag !== null && !dragging;
   const edgeSpeed = useRef(0);
-  const lockedWrite = { ...write, available: false };
+  const lockedWrite = { ...write, available: false, writtenHere: () => true };
   const left = (e: DragEvent) =>
     !e.currentTarget.contains(e.relatedTarget as Node | null);
   const onCardDrag = (id: string, fromKey: string) => (on: boolean) =>

@@ -1841,7 +1841,7 @@ test("a changed status moves its task and the focus before the list is read agai
   await expect(moved).toBeFocused();
 });
 
-test("a status changed elsewhere keeps focus on the same control of the moved task", async ({
+test("a mouse status change and its undo focus the task link, and a change elsewhere keeps the same control", async ({
   page,
 }) => {
   const { api } = await workspace();
@@ -1859,7 +1859,27 @@ test("a status changed elsewhere keeps focus on the same control of the moved ta
   await openWithoutChanges(page, reader.api, `/teams/${project.key}?view=list`);
   const picker = (name: string) =>
     taskItem(page, task).getByRole("button", { name, exact: true });
-  await picker("Status: Backlog").focus();
+  await picker("Status: Backlog").click();
+  await reads.settled();
+  const saved = reads.next();
+  await page.getByRole("menuitem", { name: "Todo", exact: true }).click();
+  const inTodo = page.getByRole("region", { name: "Todo", exact: true });
+  await expect(
+    inTodo.getByRole("link", { name: task.identifier }),
+  ).toBeFocused();
+  await reads.settled(saved);
+  await page.keyboard.press("Shift+Tab");
+  await expect(picker("Status: Todo")).toBeFocused();
+  await reads.settled();
+  const undone = reads.next();
+  await page.keyboard.press("ControlOrMeta+z");
+  const inBacklog = page.getByRole("region", { name: "Backlog", exact: true });
+  await expect(
+    inBacklog.getByRole("link", { name: task.identifier }),
+  ).toBeFocused();
+  await reads.settled(undone);
+  await page.keyboard.press("Shift+Tab");
+  await expect(picker("Status: Backlog")).toBeFocused();
 
   for (const [status, control, menu] of [
     ["In Progress", "Status: In Progress", "Status"],
