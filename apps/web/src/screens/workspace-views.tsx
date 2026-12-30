@@ -87,6 +87,7 @@ import { SaveView, ViewForm } from "../ui/save-view.tsx";
 import { TaskFilterChips, TaskFilterMenu } from "../ui/task-filters.tsx";
 import { TaskBoard, TaskList } from "../ui/task-views.tsx";
 import { onConnectivityChange } from "../ui/use-online.ts";
+import { useDeferredReturnFocus } from "../ui/use-return-focus.ts";
 import { UndoNotice } from "./inbox.tsx";
 
 export type WorkspaceSearch = {
@@ -127,6 +128,7 @@ export function WorkspaceViews({ search, id }: WorkspaceLocation) {
     () => navigator.onLine,
   );
   useComposeProject(undefined, { chooseTeam: true });
+  useDeferredReturnFocus();
   return (
     <div className="min-w-0 px-2 py-6 md:px-4">
       {online ? (

@@ -1564,3 +1564,194 @@ for (const width of [1280, 390]) {
     await setWorkerOffline(context, false);
   });
 }
+
+test("workspace history returns to the opened task and its scroll position", async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(100_000);
+  const { api } = await workspace();
+  const team = await api.request(createProjectRoute, {
+    body: {
+      name: "Harbor",
+      key: `V${uniqueSuffix().toUpperCase()}`,
+      visibility: "private",
+    },
+  });
+  const reader = await newReader(api, team);
+  const { data } = await api.request(listStatusesRoute, {
+    params: { key: team.key },
+  });
+  const done = data.find(({ type }) => type === "completed");
+  if (!done) throw new Error("The team needs a Done status");
+  const makeTask = (title: string) =>
+    api.request(createTaskRoute, {
+      body: { projectId: team.id, statusId: done.id, title },
+    });
+  const { task } = await makeTask("Pack the lantern");
+  for (let group = 0; group < 4; group++) {
+    await Promise.all(
+      Array.from({ length: 4 }, (_, index) =>
+        makeTask(`Collect supplies ${group * 4 + index + 1}`),
+      ),
+    );
+  }
+  await stopFollowingChanges(page);
+  const taskPath = `/tasks/${task.identifier}`;
+  const link = page.getByRole("link", {
+    name: `${task.identifier} ${task.title}`,
+    exact: true,
+  });
+  const taskTitle = page.getByRole("textbox", { name: "Task title" });
+  const layout = page.getByRole("group", { name: "Layout" });
+  const position = () =>
+    page.evaluate(() => ({
+      top: scrollY,
+      left: document.querySelector('[aria-label="Board"]')?.scrollLeft ?? 0,
+    }));
+  const openTask = async (board: boolean) => {
+    await link.evaluate((row) =>
+      row.scrollIntoView({ block: "center", inline: "center" }),
+    );
+    await expect(link).toBeInViewport();
+    const before = await position();
+    expect(before.top).toBeGreaterThan(0);
+    if (board) expect(before.left).toBeGreaterThan(0);
+    await link.click();
+    await expect(page).toHaveURL(taskPath);
+    await expect(taskTitle).toBeVisible();
+    return before;
+  };
+  const atPosition = async (before: Awaited<ReturnType<typeof position>>) => {
+    await expect
+      .poll(async () => {
+        const after = await position();
+        return Math.max(
+          Math.abs(after.top - before.top),
+          Math.abs(after.left - before.left),
+        );
+      })
+      .toBeLessThanOrEqual(2);
+  };
+  const holdDone = async () => {
+    const waiting = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route(
+      (url) =>
+        url.pathname === listTasksRoute.path &&
+        url.searchParams.get("statusType") === "completed",
+      async (route) => {
+        const response = await fetchFromItsOwnAddress(route, context);
+        waiting.resolve();
+        await release.promise;
+        await route.fulfill({ response });
+      },
+      { times: 1 },
+    );
+    return { waiting: waiting.promise, release: release.resolve };
+  };
+  const backToTask = async (
+    before: Awaited<ReturnType<typeof position>>,
+    read = false,
+  ) => {
+    const held = read ? await holdDone() : undefined;
+    try {
+      await page.goBack();
+      if (held) {
+        await held.waiting;
+        await expect(link).toHaveCount(0);
+      }
+    } finally {
+      held?.release();
+    }
+    await expect(link).toBeFocused();
+    await atPosition(before);
+    await expect(link).toBeInViewport();
+  };
+
+  for (const width of [1280, 390]) {
+    await test.step(`${width}px`, async () => {
+      await page.setViewportSize({ width, height: 650 });
+      await openSignedIn(page, reader.api, "/views");
+      const onBoard = await openTask(true);
+      await backToTask(onBoard, true);
+      await page.goForward();
+      await expect(page).toHaveURL(taskPath);
+      await expect(taskTitle).toBeVisible();
+      await backToTask(onBoard);
+
+      await layout.getByRole("link", { name: "List", exact: true }).click();
+      await expect(page).toHaveURL("/views?layout=list");
+      await backToTask(await openTask(false));
+
+      await layout.getByRole("link", { name: "Board", exact: true }).click();
+      await openTask(true);
+      await page.setViewportSize({ width, height: 220 });
+      const held = await holdDone();
+      let duringRead: Awaited<ReturnType<typeof position>>;
+      try {
+        await page.goBack();
+        await held.waiting;
+        await expect(
+          page.getByRole("status").filter({ hasText: "Loading…" }),
+        ).toBeVisible();
+        const initial = (await position()).top;
+        await page.mouse.move(width - 30, 140);
+        await page.mouse.wheel(0, initial > 0 ? -40 : 40);
+        await expect.poll(async () => (await position()).top).not.toBe(initial);
+        duringRead = await position();
+      } finally {
+        held.release();
+      }
+      await expect(link).toBeVisible();
+      await atPosition(duringRead);
+      await expect(link).not.toBeFocused();
+
+      await page.setViewportSize({ width, height: 650 });
+      await openTask(true);
+      if (width === 390)
+        await page.getByRole("button", { name: "Open navigation" }).click();
+      await page.getByRole("link", { name: "Views", exact: true }).click();
+      await expect(page).toHaveURL("/views");
+      await expect(link).toBeVisible();
+      await atPosition({ top: 0, left: 0 });
+    });
+  }
+
+  const saved = await reader.api.request(createWorkspaceViewRoute, {
+    body: {
+      name: "Harbor deliveries",
+      filter: [{ field: "team", operator: "is", values: [team.id] }],
+    },
+  });
+  await page.route(
+    (url) =>
+      url.pathname === listTasksRoute.path &&
+      url.searchParams.get("view") === saved.id &&
+      url.searchParams.get("statusType") === "completed",
+    (route) => {
+      const url = new URL(route.request().url());
+      url.searchParams.set("limit", "10");
+      return route.fallback({ url: url.href });
+    },
+  );
+  const board = page.getByRole("region", { name: "Board", exact: true });
+  const load = board.getByRole("button", { name: "Load more in Done" });
+  await page.goto(`/views/${saved.id}`);
+  await expect(load).toBeVisible();
+  await expect(link).toHaveCount(0);
+  await load.click();
+  const later = await openTask(true);
+  await page.goBack();
+  await expect(load).toBeVisible();
+  await expect(link).toHaveCount(0);
+  const limit = await board.evaluate((element) => ({
+    top: document.documentElement.scrollHeight - innerHeight,
+    left: element.scrollWidth - element.clientWidth,
+  }));
+  expect(later.top).toBeGreaterThan(limit.top);
+  await atPosition({
+    top: Math.min(later.top, limit.top),
+    left: Math.min(later.left, limit.left),
+  });
+});
