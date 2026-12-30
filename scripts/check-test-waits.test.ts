@@ -64,3 +64,26 @@ test("page assertions use at least the usual time to observe the result", () => 
   `).map((error) => Number.parseInt(error, 10)),
   ).toEqual([2, 3, 4, 5]);
 });
+
+test("request completion removes a request by identity", () => {
+  expect(
+    checkTestWaits(`const done = (request) => {
+    if (isRead(request)) pending -= 1;
+    else pending--;
+  };`),
+  ).toEqual([
+    "2 Track in-flight requests with a Set or watchReads.",
+    "3 Track in-flight requests with a Set or watchReads.",
+  ]);
+  expect(
+    checkTestWaits(`const done = (request) => pending.delete(request);`),
+  ).toEqual([]);
+});
+
+test("page readiness comes from a specific response or UI state", () => {
+  expect(
+    checkTestWaits(`await page.waitForLoadState("networkidle");
+    await page.waitForLoadState("domcontentloaded");
+    await expect(page.getByRole("heading")).toBeVisible();`),
+  ).toEqual(["1 Wait for a specific response or UI state."]);
+});
