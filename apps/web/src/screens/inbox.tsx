@@ -93,7 +93,12 @@ import { Dialog, DialogContent } from "../ui/dialog.tsx";
 import { CheckChoice, DisplayTrigger } from "../ui/display-menu.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
-import { NotificationIcon, OutcomeIcon, WaitingIcon } from "../ui/icons.tsx";
+import {
+  DueIcon,
+  NotificationIcon,
+  OutcomeIcon,
+  WaitingIcon,
+} from "../ui/icons.tsx";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu.tsx";
 import { rows } from "../ui/section.tsx";
 import { TextField } from "../ui/text-field.tsx";
@@ -1423,47 +1428,59 @@ export function useOpenedNotification(
       <Chevron className={index === 0 ? "rotate-90" : "-rotate-90"} />
     </Button>
   ));
-  const bar =
-    narrow && item && id ? (
-      <fieldset
-        aria-label="Inbox navigation"
-        className="flex items-center gap-1 any-pointer-coarse:[&_a]:h-11 any-pointer-coarse:[&_button]:h-11"
-        disabled={inbox.pending}
-      >
-        {backLink}
-        <span className="ml-auto flex items-center gap-1">{pager}</span>
-      </fieldset>
-    ) : null;
   const actions = item && id && (
     <>
       <fieldset
-        aria-label="Notification actions"
-        className="flex flex-wrap gap-1 any-pointer-coarse:[&_a]:h-11 any-pointer-coarse:[&_button]:h-11"
+        aria-label={narrow ? "Inbox navigation" : "Notification actions"}
+        className={`flex gap-1 any-pointer-coarse:[&_a]:h-11 any-pointer-coarse:[&_button]:h-11 ${narrow ? "items-center any-pointer-coarse:[&_button]:min-w-11" : "flex-wrap"}`}
         disabled={inbox.pending}
       >
-        {!narrow && backLink}
+        {backLink}
         <Button
           title={
             shortcuts ? "Archive notification (Backspace or Delete)" : undefined
           }
+          aria-label={narrow ? "Archive notification" : undefined}
           aria-keyshortcuts={shortcuts ? "Backspace Delete" : undefined}
+          className={narrow ? "w-8 px-0" : undefined}
           onClick={() => inbox.archive({ ...item, id })}
         >
-          Archive notification
+          {narrow ? (
+            <svg
+              aria-hidden
+              viewBox="0 0 16 16"
+              className="size-4 shrink-0"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M2 2.5h12v3H2zM3 5.5v8h10v-8M6.5 8.5h3" />
+            </svg>
+          ) : (
+            "Archive notification"
+          )}
         </Button>
         <Button
           title={shortcuts ? "Snooze notification (H)" : undefined}
+          aria-label={narrow ? "Snooze…" : undefined}
           aria-keyshortcuts={shortcuts ? "H" : undefined}
+          className={narrow ? "w-8 px-0" : undefined}
           onClick={(event) => {
             from.current = event.currentTarget;
             setSnoozing(true);
           }}
         >
-          Snooze…
+          {narrow ? <DueIcon due="soon" /> : "Snooze…"}
         </Button>
-        {!narrow && pager}
+        {narrow ? (
+          <span className="ml-auto flex items-center gap-1">{pager}</span>
+        ) : (
+          pager
+        )}
       </fieldset>
-      <ErrorAlert error={inbox.error} />
+      {!narrow && <ErrorAlert error={inbox.error} />}
       <Dialog open={snoozing} onOpenChange={setSnoozing}>
         <SnoozeForm
           item={item}
@@ -1480,5 +1497,11 @@ export function useOpenedNotification(
     if (id && session === currentSession())
       inbox.archive({ id, task: { identifier } }, true);
   };
-  return { actions, bar, onGiveBack };
+  const bar = narrow && (actions || inbox.error) && (
+    <>
+      {actions}
+      <ErrorAlert error={inbox.error} />
+    </>
+  );
+  return { actions: narrow ? null : actions, bar, onGiveBack };
 }

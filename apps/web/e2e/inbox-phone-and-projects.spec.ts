@@ -1,3 +1,4 @@
+import AxeBuilder from "@axe-core/playwright";
 import type { Browser } from "@playwright/test";
 import {
   createAgentRoute,
@@ -392,6 +393,155 @@ test("Snooze on 390 px touch offers Later today with times, matches keyboard and
   }
 });
 
+test("a phone keeps notification actions in sight when Inbox opens a mention", async ({
+  browser,
+}) => {
+  const { api, project } = await workspace();
+  const reader = await newReader(api, project, "Jules Reed");
+  const { task: oldest } = await api.request(createTaskRoute, {
+    body: {
+      projectId: project.id,
+      title: "Update the visitor map",
+      assigneeId: reader.user.id,
+    },
+  });
+  await untilInboxCount(reader, 1);
+  const { task: next } = await api.request(createTaskRoute, {
+    body: {
+      projectId: project.id,
+      title: "Order new trail signs",
+      assigneeId: reader.user.id,
+    },
+  });
+  await untilInboxCount(reader, 2);
+  const { task } = await api.request(createTaskRoute, {
+    body: {
+      projectId: project.id,
+      title: "Review the garden trail",
+      description: Array.from(
+        { length: 16 },
+        (_, i) => `Section ${i + 1} needs a review before the trail opens.`,
+      ).join("\n\n"),
+    },
+  });
+  const mention = await api.request(createCommentRoute, {
+    params: { ref: task.identifier },
+    body: { body: `@${reader.user.handle} the east gate is ready to open.` },
+  });
+  await untilInboxCount(reader, 3);
+
+  const { context, page } = await openPhoneContext(browser);
+  try {
+    await openSignedIn(page, reader.api, "/inbox");
+    await page.getByRole("link", { name: /Review the garden trail/ }).tap();
+    await expect(page).toHaveURL(
+      `/tasks/${task.identifier}#comment-${mention.id}`,
+    );
+    const comment = page.locator(`#comment-${mention.id}`);
+    await expect(comment).toBeFocused();
+    await expect(comment).toBeInViewport();
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+
+    const bar = page.getByRole("group", { name: "Inbox navigation" });
+    const archive = bar.getByRole("button", { name: "Archive notification" });
+    const snooze = bar.getByRole("button", { name: "Snooze…" });
+    const previous = bar.getByRole("button", { name: "Previous notification" });
+    const forward = bar.getByRole("button", { name: "Next notification" });
+    const back = bar.getByRole("link", { name: "Back to Inbox" });
+    for (const control of [archive, snooze]) {
+      await expect(control).toBeInViewport({ ratio: 1 });
+    }
+    for (const name of ["Archive notification", "Snooze…"]) {
+      await expect(page.getByRole("button", { name, exact: true })).toHaveCount(
+        1,
+      );
+    }
+    await expect(archive).toHaveAttribute(
+      "aria-keyshortcuts",
+      "Backspace Delete",
+    );
+    await expect(snooze).toHaveAttribute("aria-keyshortcuts", "H");
+    await expect(archive).toHaveAttribute(
+      "title",
+      "Archive notification (Backspace or Delete)",
+    );
+    await expect(snooze).toHaveAttribute("title", "Snooze notification (H)");
+
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expectNoHorizontalScroll(page);
+      const row = [back, archive, snooze, previous, forward] as const;
+      for (const control of row) {
+        await expect(control).toBeInViewport({ ratio: 1 });
+      }
+      const controls = await boxesOf(...row);
+      let right = 0;
+      for (const box of controls) {
+        expect(box.y).toBe(controls[0].y);
+        expect(box.width).toBeGreaterThanOrEqual(44);
+        expect(box.height).toBeGreaterThanOrEqual(44);
+        expect(box.x).toBeGreaterThanOrEqual(right);
+        right = box.x + box.width;
+      }
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    const { violations } = await new AxeBuilder({ page })
+      .include('[aria-label="Inbox navigation"]')
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+      .setLegacyMode()
+      .options({ resultTypes: ["violations"] })
+      .analyze();
+    expect(violations).toEqual([]);
+
+    const refusal = "This notification could not be archived.";
+    await page.route(
+      "**/api/v1/notifications/*/archive",
+      (route) =>
+        route.fulfill({
+          status: 403,
+          contentType: "application/problem+json",
+          json: { type: "about:blank", status: 403, title: refusal },
+        }),
+      { times: 1 },
+    );
+    const before = await boxesOf(archive, snooze);
+    await archive.tap();
+    await expect(
+      page.getByRole("alert").filter({ hasText: refusal }),
+    ).toBeInViewport({ ratio: 1 });
+    await expect(comment).toBeInViewport();
+    expect(await boxesOf(archive, snooze)).toEqual(before);
+
+    await snooze.tap();
+    await page
+      .getByRole("dialog", { name: "Snooze until" })
+      .getByRole("button", { name: /^Tomorrow/ })
+      .tap();
+    await expect(page).toHaveURL(`/tasks/${next.identifier}`);
+    await expect(
+      page.getByRole("heading", { name: next.title, level: 1 }),
+    ).toBeFocused();
+    const undo = page.getByRole("button", { name: "Undo", exact: true });
+    await expect(page.getByRole("status").filter({ has: undo })).toContainText(
+      `Snoozed ${task.identifier}`,
+    );
+    await forward.tap();
+    await expect(page).toHaveURL(`/tasks/${oldest.identifier}`);
+    await previous.tap();
+    await expect(page).toHaveURL(`/tasks/${next.identifier}`);
+
+    await archive.tap();
+    await expect(page).toHaveURL(`/tasks/${oldest.identifier}`);
+    await expect(page.getByRole("status").filter({ has: undo })).toContainText(
+      `Notification archived · ${next.identifier}`,
+    );
+    await undo.tap();
+    await untilInboxCount(reader, 3);
+  } finally {
+    await context.close();
+  }
+});
+
 test("answering from phone Inbox opens the next notification at the top while direct #comment links still scroll", async ({
   browser,
 }) => {
@@ -481,8 +631,8 @@ test("answering from phone Inbox opens the next notification at the top while di
     await expect(nextButton).toBeInViewport();
     await expect(
       bar.getByRole("button", { name: "Archive notification" }),
-    ).toHaveCount(0);
-    await expect(bar.getByRole("button", { name: "Snooze…" })).toHaveCount(0);
+    ).toBeInViewport();
+    await expect(bar.getByRole("button", { name: "Snooze…" })).toBeInViewport();
     expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
 
     const [topBox, barBox, backBox, prevBox, nextBox, commentBox] =
