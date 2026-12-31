@@ -589,6 +589,7 @@ test("local and CI browser commands select the intended projects and CI shards",
 
 test.for([
   ["check", "check-parts", "part"],
+  ["formal", "formal-parts", "part"],
   ["e2e", "e2e-parts", `\${{ matrix.tests }}`],
 ] as const)(
   "%s needs an output of every part of %s, set after its checks passed",
@@ -624,6 +625,21 @@ test.for([
     });
   },
 );
+
+test("formal runs all three parts independently", () => {
+  const jobs = Object.assign({}, ...workflows.map(({ jobs }) => jobs));
+  const { strategy, steps } = jobs["formal-parts"];
+  expect(strategy).toMatchObject({
+    "fail-fast": false,
+    matrix: { part: [1, 2, 3] },
+  });
+  expect(steps).toContainEqual(
+    expect.objectContaining({
+      run: "pnpm formal",
+      env: expect.objectContaining({ FORMAL_PART: `\${{ matrix.part }}` }),
+    }),
+  );
+});
 
 test("the parts of check run every share of the unit tests", () => {
   const { strategy, steps } = Object.assign({}, workflows[0]?.jobs)[
