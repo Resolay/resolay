@@ -575,6 +575,13 @@
       "when": 1798589501534,
       "tag": "0081_workspace_views",
       "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1798629353401,
+      "tag": "0082_initiative_storage",
+      "breakpoints": true
     }
   ]
 }
