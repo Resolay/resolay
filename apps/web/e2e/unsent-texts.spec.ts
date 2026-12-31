@@ -193,7 +193,10 @@ for (const lostAnswer of [false, true]) {
       lostAnswer ? `/api/v1/tasks/${task.identifier}/comments` : undefined,
     );
     const text = "Written before the move.";
-    if (!lostAnswer) await setWorkerOffline(context, true);
+    if (!lostAnswer) {
+      await expect(commentBox(page)).toBeEditable();
+      await setWorkerOffline(context, true);
+    }
     await comment(page, text);
     await expect(
       line(page, "1 change is waiting for the connection."),
@@ -420,6 +423,7 @@ test("offline edits keep one description and warn if storage fills up", async ({
 }) => {
   const { stored, task } = await openedTask(page);
   const description = page.getByRole("textbox", { name: "Description" });
+  await expect(description).toBeEditable();
   await setWorkerOffline(context, true);
   const edit = async (text: string) => {
     await description.fill(text);

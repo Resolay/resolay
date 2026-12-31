@@ -4,6 +4,7 @@ import {
   createAgentRoute,
   createProjectRoute,
   createWebhookRoute,
+  type ProjectRole,
   registerAdminOAuthClientRoute,
   setProjectMemberRoute,
   updateProjectRoute,
@@ -631,92 +632,143 @@ test("the narrow settings drawer opens on the current page", async ({
   await expect(current).toBeInViewport({ ratio: 1 });
 });
 
+async function settingsTeam(page: Page, width: number, role: ProjectRole) {
+  const { api, project } = await workspace();
+  const tag = suffix();
+  const team = await api.request(createProjectRoute, {
+    body: { key: `OLD${tag}`, name: `Orchard ${tag}`, visibility: "public" },
+  });
+  const reader = await newReader(api, team);
+  if (role === "admin") {
+    await api.request(setProjectMemberRoute, {
+      params: { key: team.key, actorId: reader.user.id },
+      body: { role },
+    });
+  }
+  await page.setViewportSize({ width, height: 844 });
+  await installApiSession(page, reader.api);
+  return {
+    api,
+    project,
+    tag,
+    team,
+    reader,
+    base: `/teams/${team.key}/settings`,
+  };
+}
+
+const settingsNavigation = (page: Page) =>
+  page.getByRole("navigation", { name: "Settings" });
+
+async function tabToSetting(page: Page, target: Locator) {
+  const backwards = await target.evaluate((element) => {
+    const focused = document.activeElement;
+    return (
+      focused &&
+      element.compareDocumentPosition(focused) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    );
+  });
+  const key = backwards ? "Shift+Tab" : "Tab";
+  const limit = (await tabbableControls(page, "body")).length + 2;
+  for (let step = 0; step < limit; step++) {
+    if (await target.evaluate((element) => element === document.activeElement))
+      break;
+    await page.keyboard.press(key);
+  }
+  await expectFocusShown(page, target);
+}
+
+async function openSettingsWithKeyboard(page: Page, width: number) {
+  if (width === 1280) return;
+  await tabToSetting(
+    page,
+    page.getByRole("button", { name: "Settings", exact: true }),
+  );
+  await page.keyboard.press("Enter");
+  await expect(settingsNavigation(page)).toBeVisible();
+}
+
+async function showsTeamSettingsPage(
+  page: Page,
+  width: number,
+  url: string,
+  heading: string,
+) {
+  await expect(page).toHaveURL(url);
+  const title = sectionHeading(page, heading);
+  await expect(title).toBeInViewport();
+  await expect(
+    page.getByRole("region", { name: heading, exact: true }),
+  ).toBeVisible();
+  if (width === 390) {
+    const [bar, shown] = await boxesOf(page.getByRole("banner").first(), title);
+    expect(shown.y).toBeGreaterThanOrEqual(bar.y + bar.height);
+  }
+  await expect(
+    page.getByRole("main").getByRole("heading", { level: 1 }),
+  ).toHaveText(heading);
+}
+
 for (const width of [1280, 390]) {
-  test(`team settings pages open by keyboard and keep their addresses at ${width} pixels`, async ({
-    browser,
+  test(`team settings pages open by keyboard at ${width} pixels`, async ({
     page,
   }) => {
-    test.setTimeout(90_000);
-    const { api, project } = await workspace();
-    const tag = suffix();
-    const team = await api.request(createProjectRoute, {
-      body: { key: `OLD${tag}`, name: `Orchard ${tag}`, visibility: "public" },
+    const { api, project, team, reader, base } = await settingsTeam(
+      page,
+      width,
+      "admin",
+    );
+    await api.request(setProjectMemberRoute, {
+      params: { key: project.key, actorId: reader.user.id },
+      body: { role: "admin" },
     });
-    const reader = await newReader(api, team);
-    const base = `/teams/${team.key}/settings`;
-    const viewport = { width, height: 844 };
-    await page.setViewportSize(viewport);
-    await openSignedIn(page, api, "/settings/account/preferences");
-
-    const nav = page.getByRole("navigation", { name: "Settings" });
-    const drawer = page.getByRole("button", { name: "Settings", exact: true });
-    const tabTo = async (target: Locator) => {
-      const backwards = await target.evaluate((element) => {
-        const focused = document.activeElement;
-        return (
-          focused &&
-          element.compareDocumentPosition(focused) &
-            Node.DOCUMENT_POSITION_FOLLOWING
-        );
-      });
-      const key = backwards ? "Shift+Tab" : "Tab";
-      const limit = (await tabbableControls(page, "body")).length + 2;
-      for (let step = 0; step < limit; step++) {
-        if (
-          await target.evaluate((element) => element === document.activeElement)
-        )
-          break;
-        await page.keyboard.press(key);
-      }
-      await expectFocusShown(page, target);
-    };
-    const openNavigation = async () => {
-      if (width === 1280) return;
-      await tabTo(drawer);
-      await page.keyboard.press("Enter");
-      await expect(nav).toBeVisible();
-    };
+    await page.goto("/settings/account/preferences");
+    const nav = settingsNavigation(page);
     const teamLinks = nav.locator(`a[href^="${base}/"]`);
     const linkTo = (name: string) =>
       teamLinks.and(nav.getByRole("link", { name, exact: true }));
     const followLink = async (name: string) => {
-      await openNavigation();
-      await tabTo(linkTo(name));
+      await openSettingsWithKeyboard(page, width);
+      await tabToSetting(page, linkTo(name));
       await page.keyboard.press("Enter");
       if (width === 390) await expect(nav).toBeHidden();
     };
-    const showsPage = async (url: string, heading: string) => {
-      await expect(page).toHaveURL(url);
-      const title = sectionHeading(page, heading);
-      await expect(title).toBeInViewport();
-      await expect(
-        page.getByRole("region", { name: heading, exact: true }),
-      ).toBeVisible();
-      if (width === 390) {
-        const [bar, shown] = await boxesOf(
-          page.getByRole("banner").first(),
-          title,
-        );
-        expect(shown.y).toBeGreaterThanOrEqual(bar.y + bar.height);
-      }
-      await expect(
-        page.getByRole("main").getByRole("heading", { level: 1 }),
-      ).toHaveText(heading);
-    };
 
     await followLink(team.name);
-    await showsPage(`${base}/general`, "General");
-    await openNavigation();
+    await showsTeamSettingsPage(page, width, `${base}/general`, "General");
+    await openSettingsWithKeyboard(page, width);
     const links = teamLinks.filter({ hasNotText: team.name });
     await expect(links).toHaveText(teamSections.map(([, title]) => title));
     const folded = nav.locator(`a[href^="/teams/${project.key}/settings/"]`);
     await expect(folded).toHaveAccessibleName(project.name);
-    await tabTo(nav.getByRole("button", { name: "Create team" }));
+    await tabToSetting(page, nav.getByRole("button", { name: "Create team" }));
     await page.keyboard.press("Enter");
     const createTeam = page.getByRole("dialog", { name: "Create team" });
     await expect(createTeam).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(createTeam).toBeHidden();
+
+    for (const [section, title] of [
+      ...teamSections.slice(1),
+      teamSections[0],
+    ]) {
+      await followLink(title);
+      await showsTeamSettingsPage(page, width, `${base}/${section}`, title);
+      if (width === 1280) await expect(linkTo(title)).toBeFocused();
+    }
+  });
+
+  test(`team settings pages retain their addresses through reload and history at ${width} pixels`, async ({
+    page,
+  }) => {
+    test.setTimeout(width === 1280 ? 45_000 : 55_000);
+    const { team, base } = await settingsTeam(page, width, "admin");
+    const nav = settingsNavigation(page);
+    const links = nav
+      .locator(`a[href^="${base}/"]`)
+      .filter({ hasNotText: team.name });
+    await page.goto(`${base}/general`);
 
     let previous: [string, string] = [`${base}/general`, "General"];
     for (const [section, title] of [
@@ -724,22 +776,25 @@ for (const width of [1280, 390]) {
       teamSections[0],
     ]) {
       const path = `${base}/${section}`;
-      await followLink(title);
-      await showsPage(path, title);
-      if (width === 1280) {
-        await expect(linkTo(title)).toBeFocused();
-      }
+      if (width === 390)
+        await page
+          .getByRole("button", { name: "Settings", exact: true })
+          .click();
+      await links
+        .and(nav.getByRole("link", { name: title, exact: true }))
+        .click();
+      await page.waitForURL(path);
       await page.reload();
-      await showsPage(path, title);
-      await openNavigation();
+      await showsTeamSettingsPage(page, width, path, title);
+      await openSettingsWithKeyboard(page, width);
       await expect(links.and(page.locator('[aria-current="page"]'))).toHaveText(
         title,
       );
       if (width === 390) await page.keyboard.press("Escape");
       await page.goBack();
-      await showsPage(...previous);
+      await showsTeamSettingsPage(page, width, ...previous);
       await page.goForward();
-      await showsPage(path, title);
+      await showsTeamSettingsPage(page, width, path, title);
       previous = [path, title];
       await expectNoHorizontalScroll(page);
       if (section === "members" || section === "general") {
@@ -749,17 +804,34 @@ for (const width of [1280, 390]) {
         expect(violations).toEqual([]);
       }
     }
+  });
+
+  test(`old and renamed team settings addresses open at ${width} pixels`, async ({
+    page,
+  }) => {
+    const { api, tag, team, base } = await settingsTeam(page, width, "admin");
+    const nav = settingsNavigation(page);
 
     await page.goto(base);
-    await showsPage(base, "General");
+    await showsTeamSettingsPage(page, width, base, "General");
     await page.goto(`${base}?source=old#statuses`);
-    await showsPage(`${base}/statuses?source=old`, "Statuses");
+    await showsTeamSettingsPage(
+      page,
+      width,
+      `${base}/statuses?source=old`,
+      "Statuses",
+    );
     await page.goBack();
-    await showsPage(base, "General");
+    await showsTeamSettingsPage(page, width, base, "General");
     await page.goForward();
-    await showsPage(`${base}/statuses?source=old`, "Statuses");
+    await showsTeamSettingsPage(
+      page,
+      width,
+      `${base}/statuses?source=old`,
+      "Statuses",
+    );
     await page.goto(`${base}#name-and-key`);
-    await showsPage(`${base}/general`, "General");
+    await showsTeamSettingsPage(page, width, `${base}/general`, "General");
     await page.goto(`${base}/unknown`);
     await expect(sectionHeading(page, "Not found")).toBeVisible();
 
@@ -770,38 +842,32 @@ for (const width of [1280, 390]) {
     });
     const renamed = `/teams/${key}/settings`;
     await page.goto(`${base}/statuses`);
-    await showsPage(`${renamed}/statuses`, "Statuses");
-    await openNavigation();
+    await showsTeamSettingsPage(page, width, `${renamed}/statuses`, "Statuses");
+    await openSettingsWithKeyboard(page, width);
     await expect(nav.locator(`a[href="${renamed}/statuses"]`)).toHaveAttribute(
       "aria-current",
       "page",
     );
+  });
 
-    const member = await browser.newPage({
-      baseURL: serverUrl.origin,
-      viewport,
-    });
-    try {
-      await installApiSession(member, reader.api);
-      const memberNav = member.getByRole("navigation", { name: "Settings" });
-      for (const [section, title] of teamSections) {
-        await member.goto(`${renamed}/${section}`);
-        await expect(sectionHeading(member, title)).toBeVisible();
-        await expect(member.getByRole("alert")).toHaveText(
-          "Only team owners and workspace admins manage this team's settings.",
-        );
-        await expect(member.getByRole("main").getByRole("region")).toHaveCount(
-          0,
-        );
-        if (width === 390)
-          await member
-            .getByRole("button", { name: "Settings", exact: true })
-            .click();
-        await expect(memberNav).toBeVisible();
-        await expect(memberNav.locator(`a[href^="${renamed}"]`)).toHaveCount(0);
-      }
-    } finally {
-      await member.close();
+  test(`a team member sees a settings notice and no team navigation at ${width} pixels`, async ({
+    page,
+  }) => {
+    const { base } = await settingsTeam(page, width, "member");
+    const nav = settingsNavigation(page);
+    for (const [section, title] of teamSections) {
+      await page.goto(`${base}/${section}`);
+      await expect(sectionHeading(page, title)).toBeVisible();
+      await expect(page.getByRole("alert")).toHaveText(
+        "Only team owners and workspace admins manage this team's settings.",
+      );
+      await expect(page.getByRole("main").getByRole("region")).toHaveCount(0);
+      if (width === 390)
+        await page
+          .getByRole("button", { name: "Settings", exact: true })
+          .click();
+      await expect(nav).toBeVisible();
+      await expect(nav.locator(`a[href^="${base}"]`)).toHaveCount(0);
     }
   });
 }
