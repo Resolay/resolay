@@ -24,7 +24,10 @@ The root `package.json` holds the version. Every workspace package carries the s
 
    Title the pull request and its first commit `Release X.Y.Z`, because GitHub titles the merge commit after a pull request's only commit. A newer push to `main` replaces a **CI** run on `main` that has not started, unless the title of its commit starts with `Release `.
 
-3. Merge it once CI is green. Until the tag exists, merge no pull request that changes a file under `.github/workflows`, because GitHub can then [refuse the tag](#when-a-release-run-fails).
+3. Once the pull request's checks are green and the merge queue is empty, add it to the queue alone. Keep the queue otherwise empty until its queue checks pass and GitHub merges it. Queue checks do not create the tag or publish anything.
+
+   Keep every pull request that changes a file under `.github/workflows` out of the queue, because a queued change merges without further action and GitHub can then [refuse the tag](#when-a-release-run-fails). Lift this hold only when `git ls-remote origin refs/tags/vX.Y.Z` prints the release's exact commit on `main`.
+
 4. Watch the **CI**, **Release tag**, and **Release** workflow runs in the Actions tab, or with `gh run watch`. CI runs the [Authentik checklist](TESTING.md#the-tests-of-the-script) beside its other jobs, and **Release tag** creates `vX.Y.Z` on the merge commit after CI and the checklist pass. **Release** checks that the tag is the highest release tag and names the commit on `main` that sets `package.json` to that `0.x` version. It uses the Actions API to confirm that the latest CI attempt for the push of that exact commit to `main` completed successfully with a passing checklist, including when **Release** is started by hand. It then pushes the image for both platforms without a tag and saves the digest in a workflow-run artifact. It checks the SBOMs and that both platforms' provenance names the tagged commit, then signs the image and verifies the signature. Only then does it point `X.Y.Z`, `X.Y`, and `latest` at the image, after checking again that the tag is the highest release tag.
 5. Check the result:
    - The GitHub release `vX.Y.Z` lists the merged pull requests and ends with the image reference `ghcr.io/resolay/resolay:X.Y.Z@sha256:…` and the command that verifies its signature.
