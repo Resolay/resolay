@@ -72,12 +72,15 @@ DECLARE
   prior_timeout text := current_setting('lock_timeout');
 BEGIN
   SET LOCAL lock_timeout = '250ms';
-  FOR attempt IN 1..10 LOOP
+  FOR attempt IN 1..6 LOOP
+    IF attempt = 6 THEN
+      SET LOCAL lock_timeout = '1250ms';
+    END IF;
     BEGIN
       LOCK TABLE actor, outcome, task IN SHARE ROW EXCLUSIVE MODE;
       EXIT;
     EXCEPTION WHEN lock_not_available THEN
-      IF attempt = 10 THEN RAISE; END IF;
+      IF attempt = 6 THEN RAISE; END IF;
     END;
   END LOOP;
   PERFORM set_config('lock_timeout', prior_timeout, true);
