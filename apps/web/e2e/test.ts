@@ -63,7 +63,17 @@ export const test = base.extend<{ resetDelays: undefined }>({
       const write = `${method} ${pathname}`;
       if (origin !== serverUrl.origin || !displayWrite.test(write)) return;
       if (method === "POST" && request.postDataJSON()?.type !== "user") return;
-      const cookie = await request.headerValue("cookie");
+      const cookie = await request
+        .headerValue("cookie")
+        .catch((error: unknown) => {
+          if (
+            error instanceof Error &&
+            error.message ===
+              "request.headerValue: Target page, context or browser has been closed"
+          )
+            return null;
+          throw error;
+        });
       if (!cookie) return;
       const person = await fetch(new URL(meRoute.path, serverUrl), {
         headers: { cookie, [forwardedFor]: ownAddress() },

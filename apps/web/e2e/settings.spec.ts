@@ -4,6 +4,8 @@ import {
   createAgentRoute,
   createProjectRoute,
   createWebhookRoute,
+  type ProjectKey,
+  type ProjectRole,
   registerAdminOAuthClientRoute,
   setProjectMemberRoute,
   updateProjectRoute,
@@ -643,10 +645,17 @@ for (const width of [1280, 390]) {
       body: { key: `OLD${tag}`, name: `Orchard ${tag}`, visibility: "public" },
     });
     const reader = await newReader(api, team);
+    const setRole = (key: ProjectKey, role: ProjectRole) =>
+      api.request(setProjectMemberRoute, {
+        params: { key, actorId: reader.user.id },
+        body: { role },
+      });
+    await setRole(team.key, "admin");
+    await setRole(project.key, "admin");
     const base = `/teams/${team.key}/settings`;
     const viewport = { width, height: 844 };
     await page.setViewportSize(viewport);
-    await openSignedIn(page, api, "/settings/account/preferences");
+    await openSignedIn(page, reader.api, "/settings/account/preferences");
 
     const nav = page.getByRole("navigation", { name: "Settings" });
     const drawer = page.getByRole("button", { name: "Settings", exact: true });
@@ -764,7 +773,7 @@ for (const width of [1280, 390]) {
     await expect(sectionHeading(page, "Not found")).toBeVisible();
 
     const key = `NEW${tag}`;
-    await api.request(updateProjectRoute, {
+    const renamedTeam = await api.request(updateProjectRoute, {
       params: { key: team.key },
       body: { key },
     });
@@ -777,6 +786,7 @@ for (const width of [1280, 390]) {
       "page",
     );
 
+    await setRole(renamedTeam.key, "member");
     const member = await browser.newPage({
       baseURL: serverUrl.origin,
       viewport,
