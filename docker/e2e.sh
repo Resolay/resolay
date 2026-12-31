@@ -29,17 +29,7 @@ run_shard() {
     --output="$output/shard-$shard" "$@" 2>&1 | sed -u "s|^|[shard $shard] |" | tee "$output/shard-$shard.log"
 }
 
-pids=()
-for ((shard = first; shard <= last; shard++)); do
-  run_shard "$shard" "$@" &
-  pids+=("$!")
-done
-status=0
-for pid in "${pids[@]}"; do
-  wait "$pid" || { code=$?; [ "$status" -ne 0 ] || status=$code; }
-done
-
-if [[ $status == 0 && -n ${E2E_DELAY_LINES:-} && -z ${E2E_DELAY_SEED:-} ]]; then
+run_delayed() {
   export E2E_DELAY_SEED=${E2E_PART%/*}
   unset E2E_PART
   total=1
@@ -48,8 +38,23 @@ if [[ $status == 0 && -n ${E2E_DELAY_LINES:-} && -z ${E2E_DELAY_SEED:-} ]]; then
   printf 'E2E_DELAY_SEED=%s E2E_DELAY_LINES=%q scripts/e2e.sh' "$E2E_DELAY_SEED" "$E2E_DELAY_LINES"
   printf ' %q' "${args[@]}"
   echo
-  run_shard 1 "${args[@]}" || { status=$?; echo "Browser tests failed with E2E_DELAY_SEED=$E2E_DELAY_SEED"; }
+  run_shard 1 "${args[@]}" || { code=$?; echo "Browser tests failed with E2E_DELAY_SEED=$E2E_DELAY_SEED"; return "$code"; }
+}
+
+pids=()
+for ((shard = first; shard <= last; shard++)); do
+  run_shard "$shard" "$@" &
+  pids+=("$!")
+done
+status=0
+wait "${pids[0]}" || status=$?
+if [[ $status == 0 && -n ${E2E_DELAY_LINES:-} && -z ${E2E_DELAY_SEED:-} ]]; then
+  run_delayed &
+  pids+=("$!")
 fi
+for pid in "${pids[@]:1}"; do
+  wait "$pid" || { code=$?; [ "$status" -ne 0 ] || status=$code; }
+done
 
 if [ "$status" -eq 0 ]; then
   rm -rf "$output"/shard-*

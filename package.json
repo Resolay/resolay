@@ -16,6 +16,7 @@
     }
   },
   "scripts": {
+    "check": "vp run --no-cache --no-bail checks",
     "lint": "biome ci . && node scripts/check-comments.ts && node scripts/check-test-waits.ts",
     "format": "biome check --write .",
     "typecheck": "node scripts/clean-run.ts tsc -b",
@@ -37,6 +38,7 @@
     "@typescript/typescript6": "6.0.2",
     "tla": "0.0.22",
     "typescript": "7.0.2",
+    "vite-plus": "1.12.0",
     "vitepress": "1.6.4",
     "vitest": "5.1.2",
     "wrangler": "4.176.0",

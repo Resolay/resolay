@@ -18,6 +18,12 @@ const workspaceSetup = /workspace\.setup\.ts$/;
 
 export default defineConfig({
   testDir: "e2e",
+  build: {
+    external:
+      process.env.CI && process.env.E2E_VOLUME === "1"
+        ? ["**/e2e/**/*.spec.ts"]
+        : [],
+  },
   globalSetup: "./e2e/global-setup.ts",
   workers: 1,
   forbidOnly: Boolean(process.env.CI),

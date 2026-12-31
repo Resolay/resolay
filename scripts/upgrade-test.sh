@@ -49,6 +49,7 @@ fi
 
 remove_stack() {
   local status=$?
+  if [ -n "$pull_pid" ]; then wait "$pull_pid" || status=1; fi
   if [ "$status" -ne 0 ]; then
     "${compose[@]}" logs --no-color db resolay || true
   fi
@@ -168,6 +169,10 @@ wait_until_postgres_accepts_tcp() {
   return 1
 }
 
+pull_release() {
+  scripts/ci-download.sh docker pull --quiet "$release_repository:$1"
+}
+
 upgrade_from() {
   local start_point=$1 started=$SECONDS
   RESOLAY_SECRET_KEY=$(head -c 32 /dev/urandom | base64)
@@ -175,7 +180,16 @@ upgrade_from() {
 
   echo "Upgrade from $start_point: start $release_repository:$start_point on an empty database and seed it."
   "${compose[@]}" down --volumes
-  scripts/ci-download.sh docker pull --quiet "$release_repository:$start_point"
+  if [ -n "$pull_pid" ]; then
+    wait "$pull_pid"
+    pull_pid=
+  else
+    pull_release "$start_point"
+  fi
+  if [ -n "${2:-}" ]; then
+    pull_release "$2" &
+    pull_pid=$!
+  fi
   UPGRADE_IMAGE=$release_repository:$start_point \
     "${compose[@]}" up --detach --no-build --pull never --wait --wait-timeout 120
   require_server_version "$start_point"
@@ -253,9 +267,12 @@ for ((i = 0; i < workers && i < ${#start_points[@]}; i++)); do
     project=$run-$attempt-$(random_hex 4)
     compose=(docker compose --project-name "$project" "${compose_files[@]}")
     work=$(mktemp -d)
+    pull_pid=
     trap remove_stack EXIT
     for ((j = i; j < ${#start_points[@]}; j += workers)); do
-      upgrade_from "${start_points[j]}"
+      next=
+      if [ "${GITHUB_ACTIONS:-}" = true ]; then next=${start_points[j + workers]:-}; fi
+      upgrade_from "${start_points[j]}" "$next"
     done
   ) &
   pids+=("$!")

@@ -80,7 +80,16 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  formal:
+  formal-parts:
+    name: formal (${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    outputs:
+      part-1: ${{ steps.passed.outputs.part-1 }}
+      part-2: ${{ steps.passed.outputs.part-2 }}
+      part-3: ${{ steps.passed.outputs.part-3 }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -91,3 +100,18 @@ jobs:
       - run: npm install --global --loglevel=http --fetch-retry-mintimeout=1000 --fetch-timeout=15000 pnpm@12.26.0
       - run: pnpm install --frozen-lockfile
       - run: pnpm formal
+        env:
+          FORMAL_PART: ${{ matrix.part }}
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/formal-compile-cache
+      - id: passed
+        run: echo "part-${{ matrix.part }}=1" >> "$GITHUB_OUTPUT"
+
+  formal:
+    if: always()
+    needs: formal-parts
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULT: ${{ needs.formal-parts.result }}
+          PASSED: ${{ toJSON(needs.formal-parts.outputs) }}
+        run: test "$RESULT $(jq '[.[] | select(. == "1")] | length' <<< "$PASSED")" = "success 3"
