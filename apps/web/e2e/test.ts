@@ -2,11 +2,14 @@ import {
   type APIResponse,
   type BrowserContext,
   test as base,
-  expect,
   type Route,
 } from "@playwright/test";
-import { meRoute } from "@resolay/schema";
-import { admin, forwardedFor, ownAddress, serverUrl } from "./instance.ts";
+import {
+  assertNoSharedPersonalDisplays,
+  type TestDatabase,
+  withTestDatabase,
+} from "./database.ts";
+import { forwardedFor, ownAddress, serverUrl } from "./instance.ts";
 
 export * from "@playwright/test";
 
@@ -43,10 +46,21 @@ export function fetchFromItsOwnAddress(
 
 export const withoutPushManager = "delete window.PushManager";
 
-const displayWrite =
-  /^(POST|PATCH|DELETE) \/api\/v1\/view-preferences(?:\/[^/]+)?$/;
-
-export const test = base.extend<{ resetDelays: undefined }>({
+export const test = base.extend<
+  { resetDelays: undefined; sharedPersonalDisplays: undefined },
+  { displayDatabase: TestDatabase }
+>({
+  displayDatabase: [
+    async ({ browserName: _browserName }, use) => withTestDatabase(use),
+    { scope: "worker" },
+  ],
+  sharedPersonalDisplays: [
+    async ({ displayDatabase }, use) => {
+      await use(undefined);
+      await assertNoSharedPersonalDisplays(displayDatabase);
+    },
+    { auto: true },
+  ],
   resetDelays: [
     async ({ browserName: _browserName }, use) => {
       if (process.env.E2E_DELAY_SEED)
@@ -57,36 +71,6 @@ export const test = base.extend<{ resetDelays: undefined }>({
   ],
   context: async ({ context, browserName, serviceWorkers }, use) => {
     await fromItsOwnAddress(context);
-    context.on("request", async (request) => {
-      const method = request.method();
-      const { origin, pathname } = new URL(request.url());
-      const write = `${method} ${pathname}`;
-      if (origin !== serverUrl.origin || !displayWrite.test(write)) return;
-      if (method === "POST" && request.postDataJSON()?.type !== "user") return;
-      const cookie = await request
-        .headerValue("cookie")
-        .catch((error: unknown) => {
-          if (
-            error instanceof Error &&
-            error.message ===
-              "request.headerValue: Target page, context or browser has been closed"
-          )
-            return null;
-          throw error;
-        });
-      if (!cookie) return;
-      const person = await fetch(new URL(meRoute.path, serverUrl), {
-        headers: { cookie, [forwardedFor]: ownAddress() },
-      });
-      if (!person.ok || (await person.json()).handle !== admin.handle) return;
-      if (method === "PATCH") {
-        const response = await request.response();
-        if ((await response?.json())?.type !== "user") return;
-      }
-      expect
-        .soft(write, "Shared account wrote a personal display")
-        .toBeUndefined();
-    });
     const pushLookupsNeverAnswer =
       browserName === "webkit" && serviceWorkers === "allow";
     if (pushLookupsNeverAnswer) {
@@ -96,7 +80,6 @@ export const test = base.extend<{ resetDelays: undefined }>({
       await use(context);
     } finally {
       await Promise.all([
-        context.removeAllListeners("request", { behavior: "wait" }),
         context.unrouteAll({ behavior: "ignoreErrors" }),
         ...context
           .pages()
