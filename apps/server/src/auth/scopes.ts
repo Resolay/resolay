@@ -22,10 +22,6 @@ export function actsAsWorkspaceAdmin({ actor, authority }: Reader): boolean {
   return authority === "full" && isWorkspaceAdmin(actor);
 }
 
-export function actsAsWorkspaceOwner({ owner, authority }: Reader): boolean {
-  return authority === "full" && owner;
-}
-
 export function narrowed<Caller extends Reader>(
   caller: Caller,
   account: { role: string; owner: boolean } | null | undefined,

@@ -10,6 +10,7 @@ import { beforeAll, describe, expect, test } from "vitest";
 import { editComment, postComment } from "../src/domain/comments.ts";
 import { type Credentials, type Sent, send } from "./client.ts";
 import {
+  joinAsOwner,
   personalToken,
   setMember,
   setUpWorkspace,
@@ -46,7 +47,7 @@ async function taskWithTeam(): Promise<{ project: TestProject; task: Task }> {
     alice.credentials,
     `K${projects}`,
   );
-  await setMember(workspace, project.key, bob.id);
+  await setMember(workspace, project.key, bob.id, "member", alice.credentials);
   const task = await newTask(workspace, alice.credentials, {
     projectId: project.id,
     title: "Ship CSV export",
@@ -142,7 +143,7 @@ describe("comments", () => {
     ]);
 
     const created = eventsOfType(
-      await eventsAfter(workspace, from, "comment.*"),
+      await eventsAfter(workspace, from, "comment.*", alice.credentials),
       "comment.created",
     );
     expect(created.map((event) => event.data.mentions)).toEqual([[bob.id], []]);
@@ -237,10 +238,12 @@ describe("comments", () => {
     const original = await posted(task.id, { body: "Run `@bob`." });
     expect((await edit(original.id, { body: "Run @bob." })).status).toBe(200);
     expect(
-      (await eventsAfter(workspace, from, "comment.*")).map((event) => [
-        event.type,
-        "mentions" in event.data ? event.data.mentions : "absent",
-      ]),
+      (await eventsAfter(workspace, from, "comment.*", alice.credentials)).map(
+        (event) => [
+          event.type,
+          "mentions" in event.data ? event.data.mentions : "absent",
+        ],
+      ),
     ).toEqual([
       ["comment.created", []],
       ["comment.updated", [bob.id]],
@@ -265,7 +268,12 @@ describe("comments", () => {
 
     const repeat = await edit(original.id, { body: "Second draft, @bob." });
     expect(Comment.parse(repeat.body)).toEqual(edited);
-    const [updated, ...more] = await eventsAfter(workspace, from, "comment.*");
+    const [updated, ...more] = await eventsAfter(
+      workspace,
+      from,
+      "comment.*",
+      alice.credentials,
+    );
     expect(more).toEqual([]);
     const { reactions: _, ...eventComment } = edited;
     expect(updated).toMatchObject({
@@ -315,7 +323,9 @@ describe("comments", () => {
     const repeated = await save("One box on Friday.", tagOf(original));
     expect(repeated.status).toBe(200);
     expect(repeated.body).toEqual(friday);
-    expect(await eventsAfter(workspace, from, "comment.*")).toEqual([]);
+    expect(
+      await eventsAfter(workspace, from, "comment.*", alice.credentials),
+    ).toEqual([]);
 
     const again = await save("Two boxes on Friday.", tagOf(friday));
     expect(again.status).toBe(200);
@@ -407,7 +417,8 @@ describe("comments", () => {
   });
 
   test("only the author edits or deletes a comment, and a comment on an unreadable task is a 404", async () => {
-    const { task } = await taskWithTeam();
+    const { project, task } = await taskWithTeam();
+    await joinAsOwner(workspace, project.key);
     const mine = await posted(task.id, { body: "Mine." });
     refused(
       await edit(mine.id, { body: "Yours." }, bob.credentials),
@@ -436,7 +447,12 @@ describe("comments", () => {
     expect(shown?.deletedAt).not.toBeNull();
     refused(await edit(doomed.id, { body: "Back." }), "comment-deleted");
 
-    const events = await eventsAfter(workspace, from, "comment.*");
+    const events = await eventsAfter(
+      workspace,
+      from,
+      "comment.*",
+      alice.credentials,
+    );
     expect(events.map((event) => event.type)).toEqual(["comment.deleted"]);
     expect(events[0]).toMatchObject({
       data: { object: { id: doomed.id, body: "" }, mentions: [bob.id] },

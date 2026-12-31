@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Agent, EventsPage } from "@resolay/schema";
 import { sql } from "drizzle-orm";
@@ -267,10 +267,14 @@ async function restorePreviousAuditColumns({ pool }: TestDatabase) {
   );
 }
 
-test("each migration in the journal is later than the one before it", () => {
+test("the journal lists every SQL migration in order with increasing timestamps", () => {
   const { entries } = JSON.parse(
     readFileSync(join(migrationsFolder, "meta", "_journal.json"), "utf8"),
   ) as { entries: { tag: string; when: number }[] };
+  const files = readdirSync(migrationsFolder)
+    .filter((name) => name.endsWith(".sql"))
+    .sort();
+  expect(entries.map(({ tag }) => `${tag}.sql`)).toEqual(files);
   const notLater = entries.filter(
     ({ when }, index) => when <= (entries[index - 1]?.when ?? 0),
   );

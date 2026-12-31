@@ -80,13 +80,18 @@ test("workspace access applies to the actor and the authority of this request", 
   const lead = await addUser(w, "lead");
   const privateTeam = await createProject(w, lead.credentials, "HID");
   const open = await createProject(w, lead.credentials, "OPEN");
-  await changeVisibility(w, w.admin, open.key, "public");
-  await setMember(w, "HID", removed.id);
-  await act(w, w.admin, "DELETE", `/api/v1/teams/HID/members/${removed.id}`);
+  await changeVisibility(w, lead.credentials, open.key, "public");
+  await setMember(w, "HID", removed.id, "member", lead.credentials);
+  await act(
+    w,
+    lead.credentials,
+    "DELETE",
+    `/api/v1/teams/HID/members/${removed.id}`,
+  );
   await act(w, w.admin, "PATCH", `/api/v1/users/${suspended.id}`, {
     deactivated: true,
   });
-  const owner = asReader(w, w.admin);
+  const creator = asReader(w, lead.credentials);
   const personal = view(await other.create(), 201);
   const cases: [
     name: string,
@@ -99,10 +104,10 @@ test("workspace access applies to the actor and the authority of this request", 
   ][] = [
     ["member", member.credentials, 200, 200, 403, 200, [open.id]],
     ["admin", admin.credentials, 200, 200, 204, 200, [open.id]],
-    ["owner", w.admin, 200, 200, 204, 200, [privateTeam.id, open.id]],
+    ["owner", w.admin, 200, 200, 204, 200, [open.id]],
     ["agent", await agentToken(w, agent, scopes), 200, 403, 403, 403, []],
     ["ordinary key", key, 200, 403, 403, 200, []],
-    ["admin key", privileged, 200, 200, 204, 200, [privateTeam.id, open.id]],
+    ["admin key", privileged, 200, 200, 204, 200, [open.id]],
     ["admin key over MCP", privileged, 200, 403, 403, 200, []],
     ["removed from team", removed.credentials, 200, 200, 403, 200, [open.id]],
     ["suspended", suspended.credentials, 401, 401, 401, 401, []],
@@ -110,7 +115,7 @@ test("workspace access applies to the actor and the authority of this request", 
   for (const [name, as, read, edit, del, display, teams] of cases) {
     const client = asReader(w, as, name.endsWith("MCP"));
     const shared = view(
-      await owner.create({
+      await creator.create({
         shared: true,
         filter: [is("team", privateTeam.id, open.id)],
       }),

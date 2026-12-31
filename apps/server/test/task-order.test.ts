@@ -7,6 +7,7 @@ import {
   agentToken,
   changeVisibility,
   createProject,
+  joinAsOwner,
   personalToken,
   setMember,
   setUpWorkspace,
@@ -74,6 +75,7 @@ test("only shared view writers can place two live tasks, with the same refusal f
     refused(await move(body), "validation");
   refused(await move({ taskId: b, before: a }, reader), "forbidden");
   const hidden = refused(await move(valid, guest.credentials), "not-found");
+  expect((await move(valid, w.admin)).body).toEqual(hidden);
   expect((await changeVisibility(w, lead, "ENG", "public")).status).toBe(200);
   const gate = await heldTransaction(w);
   await gate.query(
@@ -96,6 +98,8 @@ test("only shared view writers can place two live tasks, with the same refusal f
       expect((await move({ taskId: c, after: id }, as)).body).toEqual(hidden);
     }
   }
+  refused(await move(valid, w.admin), "forbidden");
+  await joinAsOwner(w, team.key);
   expect((await move(valid, w.admin)).body).toEqual({ changed: true });
 });
 
@@ -179,6 +183,7 @@ test("random placements match array splices across renumbering, creation and tra
       fc.array(step, { minLength: 10, maxLength: 18 }),
       async (steps) => {
         const { w, lead, team, a, b, c, create, move, order } = await setup();
+        await joinAsOwner(w, team.key);
         const agent = await addAgent(w, "worker");
         await setMember(w, "ENG", agent.id, "member", lead);
         const member = await agentToken(w, agent);

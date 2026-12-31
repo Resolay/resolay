@@ -7,7 +7,7 @@ import {
 } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { api, meQuery, statusesQuery, viewQuery } from "../api.ts";
+import { api, statusesQuery, viewQuery } from "../api.ts";
 import { type Display, viewDisplay } from "../display-options.ts";
 import { problemMessage } from "../problem-message.ts";
 import { viewFilterOf } from "../saved-view.ts";
@@ -135,7 +135,6 @@ function TeamSaveView(p: Shown & Pick<SaveDialogProps, "label" | "ref">) {
   const { project, viewType, filters, display } = p;
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const { data: me } = useSuspenseQuery(meQuery);
   const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
   const gone = useFilterWords(
     project.key,
@@ -151,7 +150,7 @@ function TeamSaveView(p: Shown & Pick<SaveDialogProps, "label" | "ref">) {
     <SaveDialog
       {...p}
       blocked={blocked}
-      canShare={project.myRole !== null || me.workspaceRole === "owner"}
+      canShare={project.myRole !== null}
       create={async (named, key) => {
         const saved = await api.request(createViewRoute, {
           headers: { "idempotency-key": key },

@@ -326,7 +326,7 @@ test("an owner who stops being one while a change or a reset of another owner wa
   expect((await olgaStored()).rows).toEqual(before);
 }, 30_000);
 
-test("an admin who is not an owner manages the older webhooks they created, and an owner manages every webhook", async () => {
+test("workspace owners and admins manage only the older webhooks they created", async () => {
   const workspace = await setUpWorkspace();
   const { app, admin: owner } = workspace;
   const ada = await adminWhoIsNotAnOwner(workspace, "ada");
@@ -338,9 +338,15 @@ test("an admin who is not an owner manages the older webhooks they created, and 
   expect(await listedWebhookIds(workspace, ada.credentials)).toEqual([
     ofAdmin.id,
   ]);
-  expect((await listedWebhookIds(workspace, owner)).toSorted()).toEqual(
-    [ofOwner.id, ofAdmin.id].toSorted(),
-  );
+  expect(await listedWebhookIds(workspace, owner)).toEqual([ofOwner.id]);
+  expect(
+    (
+      await send(app, "PATCH", `/api/v1/webhooks/${ofAdmin.id}`, {
+        as: owner,
+        body: moved,
+      })
+    ).status,
+  ).toBe(404);
   const onTheOwners = (method: string, suffix = "", body?: unknown) =>
     send(app, method, `/api/v1/webhooks/${ofOwner.id}${suffix}`, {
       as: ada.credentials,
@@ -371,7 +377,6 @@ test("an admin who is not an owner manages the older webhooks they created, and 
 
   for (const [as, id] of [
     [ada.credentials, ofAdmin.id],
-    [owner, ofAdmin.id],
     [owner, ofOwner.id],
   ] as const) {
     const changed = await send(app, "PATCH", `/api/v1/webhooks/${id}`, {

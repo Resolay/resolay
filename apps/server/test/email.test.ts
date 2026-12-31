@@ -53,6 +53,7 @@ import {
 } from "./client.ts";
 import {
   createProject,
+  joinAsOwner,
   setMember,
   setUpWorkspace,
   type Workspace,
@@ -489,6 +490,7 @@ async function emailTeam(): Promise<EmailTeam> {
   const ada = await person(workspace, "ada");
   const bob = await person(workspace, "bob");
   const project = await projectWithStatuses(workspace, ada.credentials, "ENG");
+  await joinAsOwner(workspace, "ENG");
   await setMember(workspace, "ENG", bob.id);
   const receiver = await smtpReceiver();
   return {
@@ -2954,7 +2956,7 @@ test.each([
   await assignToBob(team, "Hidden");
   const mixed = phase.startsWith("mixed");
   const other = await createProject(workspace, ada.credentials, "SHOW");
-  await setMember(workspace, other.key, bob.id);
+  await setMember(workspace, other.key, bob.id, "member", ada.credentials);
   if (mixed) {
     await newTask(workspace, ada.credentials, {
       projectId: other.id,

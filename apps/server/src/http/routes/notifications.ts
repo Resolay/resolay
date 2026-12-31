@@ -196,13 +196,12 @@ export function registerNotificationRoutes(
       const [target] = await tx
         .select({
           deactivatedAt: actor.deactivatedAt,
-          owner: appUser.owner,
         })
         .from(appUser)
         .innerJoin(actor, eq(actor.id, appUser.actorId))
         .where(eq(appUser.actorId, targetId));
       if (!target || target.deactivatedAt !== null) return "actor-not-eligible";
-      if (!held.teamIsOpen && !held.members.has(targetId) && !target.owner) {
+      if (!held.teamIsOpen && !held.members.has(targetId)) {
         return "actor-not-member";
       }
       await tx

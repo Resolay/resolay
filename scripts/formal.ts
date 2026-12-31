@@ -292,6 +292,53 @@ async function stageModels(
   return cases.payloads;
 }
 
+const parallelism = Math.min(4, availableParallelism());
+
+function isolatedWorkers(expected: Expected) {
+  if (
+    "minimumStates" in expected &&
+    (expected.isolated || !expected.singleWorker)
+  )
+    return expected.singleWorker ? 1 : parallelism;
+  return undefined;
+}
+
+function priority([file, expected]: RunEntry) {
+  if (isolatedWorkers(expected)) return 0;
+  return /inbox|event-log|graph|handoff|unsent-text/.test(file) ? 1 : 2;
+}
+
+export function formalEntries(part?: string, trace?: string) {
+  const entries = Object.entries<Expected>(checks).flatMap<RunEntry>(
+    ([file, expected]) => {
+      if (trace && file !== trace) return [];
+      const runs: RunEntry[] = [[file, expected]];
+      if ("recordingWitnesses" in expected && expected.recordingWitnesses) {
+        for (const recordingPath of ["http", "post-connect"] as const) {
+          runs.push([
+            file,
+            {
+              ...expected,
+              ...expected.recordingWitnesses[recordingPath],
+              search: { model: "event-log", branch: "first-replay" },
+            },
+            recordingPath,
+          ]);
+        }
+      }
+      return runs;
+    },
+  );
+  if (part === undefined) return entries;
+  if (trace || !/^[123]$/.test(part))
+    throw new Error(
+      "FORMAL_PART must be 1, 2 or 3 and cannot be used with --trace",
+    );
+  return entries
+    .sort((a, b) => priority(a) - priority(b))
+    .filter((_, index) => index % 3 === Number(part) - 1);
+}
+
 async function main(args: string[]): Promise<number> {
   const started = performance.now();
   const trace =
@@ -325,26 +372,7 @@ async function main(args: string[]): Promise<number> {
     return 1;
   }
 
-  const entries = Object.entries<Expected>(checks).flatMap<RunEntry>(
-    ([file, expected]) => {
-      if (trace && file !== trace) return [];
-      const runs: RunEntry[] = [[file, expected]];
-      if ("recordingWitnesses" in expected && expected.recordingWitnesses) {
-        for (const recordingPath of ["http", "post-connect"] as const) {
-          runs.push([
-            file,
-            {
-              ...expected,
-              ...expected.recordingWitnesses[recordingPath],
-              search: { model: "event-log", branch: "first-replay" },
-            },
-            recordingPath,
-          ]);
-        }
-      }
-      return runs;
-    },
-  );
+  const entries = formalEntries(process.env.FORMAL_PART, trace);
   const cwd = mkdtempSync(join(tmpdir(), "resolay-formal-"));
   let passed = 0;
   try {
@@ -428,15 +456,11 @@ async function main(args: string[]): Promise<number> {
       if (details) console.error(details);
       if (!failure) passed += 1;
     }
-    const parallelism = Math.min(4, availableParallelism());
     const singleWorker: RunEntry[] = [];
     for (const entry of entries) {
-      const expected = entry[1];
-      if (
-        "minimumStates" in expected &&
-        (expected.isolated || !expected.singleWorker)
-      ) {
-        await runFile(entry, expected.singleWorker ? 1 : parallelism);
+      const workers = isolatedWorkers(entry[1]);
+      if (workers) {
+        await runFile(entry, workers);
       } else {
         singleWorker.push(entry);
       }

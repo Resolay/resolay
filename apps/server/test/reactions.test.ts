@@ -70,7 +70,7 @@ async function setupTeam() {
   const bob = await person(w, "bob");
   const outsider = await person(w, "outsider");
   const team = await createProject(w, alice.credentials, "RCT");
-  await setMember(w, team.key, bob.id);
+  await setMember(w, team.key, bob.id, "member", alice.credentials);
   const task = await newTask(w, alice.credentials, {
     teamId: team.id,
     title: "Track reactions",
@@ -658,7 +658,7 @@ describe("reactions", () => {
   test("MCP save_comment and save_outcome_update toggle reactions without changing text, editedAt, or version", async () => {
     const { w, alice, team, task, outcome } = await setupTeam();
     const bot = await addAgent(w, "reactor");
-    await setMember(w, team.key, bot.id);
+    await setMember(w, team.key, bot.id, "member", alice.credentials);
     const token = await agentToken(w, bot, [
       "read",
       "tasks:write",

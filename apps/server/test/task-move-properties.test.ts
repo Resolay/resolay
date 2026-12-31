@@ -23,7 +23,12 @@ import {
   type TaskContext,
   type Writer,
 } from "../src/domain/tasks.ts";
-import { createProject, setUpWorkspace } from "./fixtures.ts";
+import {
+  changeVisibility,
+  createProject,
+  joinAsOwner,
+  setUpWorkspace,
+} from "./fixtures.ts";
 import { outcomes, result } from "./outcome-fixtures.ts";
 import {
   addStatus,
@@ -338,6 +343,19 @@ test("a move numbers its eligible sub-tasks breadth-first, keeps closed tasks cl
         target: await createProject(workspace, alice.credentials, keys.target),
         other: await createProject(workspace, alice.credentials, keys.other),
       };
+      if (drafted.mover === "outsider") {
+        await joinAsOwner(workspace, keys.source);
+        expect(
+          (
+            await changeVisibility(
+              workspace,
+              alice.credentials,
+              keys.target,
+              "public",
+            )
+          ).status,
+        ).toBe(200);
+      }
       const shared = result(
         await api.create({
           name: "Shared",
@@ -356,13 +374,39 @@ test("a move numbers its eligible sub-tasks breadth-first, keeps closed tasks cl
           : link === "source" && project === "source"
             ? local.id
             : null;
-      await addStatus(workspace, keys.source, "Review", drafted.sourceReview);
-      await addStatus(workspace, keys.target, "Review", drafted.targetReview);
+      await addStatus(
+        workspace,
+        keys.source,
+        "Review",
+        drafted.sourceReview,
+        alice.credentials,
+      );
+      await addStatus(
+        workspace,
+        keys.target,
+        "Review",
+        drafted.targetReview,
+        alice.credentials,
+      );
       if (drafted.targetTriage) {
-        await addStatus(workspace, keys.target, "Inbox", "triage");
+        await addStatus(
+          workspace,
+          keys.target,
+          "Inbox",
+          "triage",
+          alice.credentials,
+        );
       }
-      const sourceStatuses = await projectStatuses(workspace, keys.source);
-      const targetStatuses = await projectStatuses(workspace, keys.target);
+      const sourceStatuses = await projectStatuses(
+        workspace,
+        keys.source,
+        alice.credentials,
+      );
+      const targetStatuses = await projectStatuses(
+        workspace,
+        keys.target,
+        alice.credentials,
+      );
       const statusNamed = (name: string) =>
         sourceStatuses.find((status) => status.name === name)?.id;
 
@@ -400,7 +444,7 @@ test("a move numbers its eligible sub-tasks breadth-first, keeps closed tasks cl
       const before: { task: Task; changes: number }[] = [];
       for (const node of nodes) {
         before.push({
-          task: await readTask(workspace, workspace.admin, node.id),
+          task: await readTask(workspace, alice.credentials, node.id),
           changes: await storedRows(workspace, "task_change", node.id),
         });
       }
@@ -433,7 +477,7 @@ test("a move numbers its eligible sub-tasks breadth-first, keeps closed tasks cl
       for (const [index, node] of nodes.entries()) {
         const was = before[index];
         if (!was) throw new Error(`No snapshot of node ${index}`);
-        const after = await readTask(workspace, workspace.admin, node.id);
+        const after = await readTask(workspace, alice.credentials, node.id);
         const changes = await storedRows(workspace, "task_change", node.id);
         const place = moving.indexOf(index);
         if (place === -1) {

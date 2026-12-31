@@ -4,14 +4,19 @@ import { balanceShards } from "../../../scripts/balance-shards.ts";
 
 type Plan = Parameters<NonNullable<Reporter["preprocess"]>>[0];
 
-const firstRunSeconds = 8;
+const firstRunSeconds = 10;
 const secondsPerCase = new Map([
+  ["agent-work.spec.ts", 4.8],
   ["fast-lists.spec.ts", 19.9],
   ["github.spec.ts", 5.8],
   ["inbox.spec.ts", 1.7],
+  ["markdown.spec.ts", 3.4],
   ["project-updates.spec.ts", 6],
   ["quick-keys.spec.ts", 9.6],
+  ["settings.spec.ts", 7.5],
+  ["task-views.spec.ts", 3.3],
   ["team-recovery.spec.ts", 3.3],
+  ["workspace-views.spec.ts", 20.5],
 ]);
 
 export default class Shard implements Reporter {
@@ -58,7 +63,7 @@ export default class Shard implements Reporter {
         loads[0] = firstRunSeconds;
         const lanes = balanceShards(
           tests,
-          (test) => secondsPerCase.get(basename(test.location.file)) ?? 2.3,
+          (test) => secondsPerCase.get(basename(test.location.file)) ?? 2.2,
           loads,
         );
         const selected = new Set(lanes[shard.current - 1]);

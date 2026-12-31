@@ -35,7 +35,7 @@ import {
   expectStalledWorkerLeavesLaterDeliveryIntact,
 } from "./delivery-claims.ts";
 import { stubLookup } from "./dns.ts";
-import { createProject, setMember } from "./fixtures.ts";
+import { createProject, joinAsOwner, setMember } from "./fixtures.ts";
 import {
   heldTransaction,
   settledBeforeTeardown,
@@ -84,6 +84,7 @@ async function pushTeam(): Promise<PushTeam> {
   const ada = await pushPerson(workspace, "ada");
   const bob = await pushPerson(workspace, "bob");
   const project = await projectWithStatuses(workspace, ada.credentials, "ENG");
+  await joinAsOwner(workspace, "ENG");
   await setMember(workspace, "ENG", bob.id);
   const laptop = deviceOf(workspace.pushService, "laptop");
   await subscribe(workspace, bob.credentials, laptop);

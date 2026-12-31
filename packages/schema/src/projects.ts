@@ -69,7 +69,7 @@ export const TeamVisibility = z
   .enum(["public", "private"])
   .openapi("TeamVisibility", {
     description:
-      "Everyone in the workspace can open a `public` team and work in it. Only its members and workspace owners can open a `private` team.",
+      "Everyone in the workspace can open a `public` team and work in it. Only members can open a `private` team. Workspace owners and admins can see its name and join it.",
   });
 export type TeamVisibility = z.infer<typeof TeamVisibility>;
 
@@ -174,7 +174,7 @@ export const UpdateProject = z
     mergedDefaultOnly,
     visibility: TeamVisibility.openapi({
       description:
-        "Send it without any other field. `public` shows every task, comment and history entry of the project, older ones included, to everyone in the workspace. `private` ends the access of everyone who has not joined, except workspace owners, and returns the tasks delegated to people who have not joined to their assignees.",
+        "Send it without any other field. `public` shows every task, comment and history entry of the project, older ones included, to everyone in the workspace. `private` ends the access of everyone who has not joined and returns the tasks delegated to people who have not joined to their assignees.",
     }),
   })
   .partial()
@@ -239,7 +239,7 @@ export const listProjectsRoute = createRoute({
   responses: {
     200: {
       description:
-        "The projects the caller reads: the ones it has joined, and the public ones in a browser session or with a key that has the `admin` scope. A person who has not joined a public project works on its tasks but does not manage the project. Only a workspace owner sees every project, with a key only when it has the `admin` scope.",
+        "The projects the caller reads: the ones it has joined, and the public ones in a browser session or with a key that has the `admin` scope. A person who has not joined a public project works on its tasks but does not manage the project. Workspace owners and admins manage projects they have joined.",
       ...json(page(Project)),
     },
     400: validationResponse,
@@ -382,7 +382,7 @@ export const listJoinableTeamsRoute = createRoute({
   responses: {
     200: {
       description:
-        "The teams the caller has not joined and may join: a public team for everyone, a private team for a workspace admin.",
+        "The teams the caller has not joined and may join: a public team for everyone, a private team for a workspace owner or admin.",
       ...json(page(JoinableTeam)),
     },
     400: validationResponse,

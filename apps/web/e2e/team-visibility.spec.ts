@@ -36,7 +36,7 @@ import { unrecorded } from "./unrecorded.ts";
 test.use(unrecorded);
 
 const privateHint =
-  "Only its members and workspace owners can open this team. Workspace admins can see its name and join it.";
+  "Only its members can open this team. Workspace owners and admins can see its name and join it.";
 const publicHint =
   "Everyone in the workspace can open this team and work in it.";
 
@@ -49,7 +49,7 @@ async function newTeam(visibility: TeamVisibility) {
   const team = await owner.api.request(createTeamRoute, {
     body: { key: `V${suffix}`, name: `Orchard ${suffix}`, visibility },
   });
-  makePrivateAfterTest(api, team.key);
+  makePrivateAfterTest(owner.api, team.key);
   return { api, project, owner, team, suffix };
 }
 
@@ -103,7 +103,7 @@ test("Create team offers Public, already chosen, and Private, and creates the te
     await expect(page).toHaveURL(`/teams/${key}`);
     const created = await reader.api.request(getTeamRoute, { params: { key } });
     expect(created.visibility).toBe(visibility);
-    makePrivateAfterTest(api, created.key);
+    makePrivateAfterTest(reader.api, created.key);
   }
 });
 

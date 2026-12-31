@@ -19,6 +19,7 @@ import {
   addUser,
   agentToken,
   createProject,
+  joinAsOwner,
   personalToken,
   setMember,
   setUpWorkspace,
@@ -63,6 +64,7 @@ async function team(): Promise<Team> {
   const dan = await person(workspace, "dan");
   const project = await projectWithStatuses(workspace, ada.credentials, "ENG");
   projectIds.set(workspace, project.id);
+  await joinAsOwner(workspace, "ENG");
   await setMember(workspace, "ENG", bob.id);
   await setMember(workspace, "ENG", cal.id);
   return { workspace, project, ada, bob, cal, dan };
@@ -815,7 +817,7 @@ describe("subscriptions", () => {
     expect(after.rows).toEqual(before.rows);
   });
 
-  test("a workspace owner who has not joined a private team can be subscribed, and an admin who is not an owner cannot", async () => {
+  test("workspace owners and admins must join a private team before they can be subscribed", async () => {
     const { workspace, ada } = await team();
     const owner = await addUser(workspace, "olga", "admin");
     const admin = await addUser(
@@ -836,7 +838,7 @@ describe("subscriptions", () => {
       "PUT",
       `${path}/${owner.id}`,
     );
-    expect(subscribed.status, subscribed.text).toBe(204);
+    refused(subscribed, "actor-not-member");
     refused(
       await act(workspace, ada.credentials, "PUT", `${path}/${admin.id}`),
       "actor-not-member",
@@ -846,7 +848,7 @@ describe("subscriptions", () => {
       page(ActorSummary)
         .parse(listed.body)
         .data.map(({ id }) => id),
-    ).toEqual([ada.id, owner.id].toSorted());
+    ).toEqual([ada.id]);
   });
 
   test("an unsubscribed person is subscribed again by a later mention", async () => {
@@ -961,7 +963,7 @@ describe("the inbox", () => {
   test("paging and marking all read go on from a notification whose team the reader left", async () => {
     const { workspace, ada, bob } = await team();
     const ops = await createProject(workspace, ada.credentials, "OPS");
-    await setMember(workspace, "OPS", bob.id);
+    await setMember(workspace, "OPS", bob.id, "member", ada.credentials);
     for (const [projectId, title] of [
       [engId(workspace), "Older"],
       [ops.id, "Hidden"],

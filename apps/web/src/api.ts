@@ -1618,7 +1618,7 @@ export function agentOAuthGrantsQuery(id: ActorId) {
 export function agentWebhookQuery(id: ActorId) {
   return queryOptions({
     queryKey: ["agents", id, "webhook"],
-    queryFn: async ({ signal }) => {
+    queryFn: async ({ signal, client }) => {
       try {
         return await api.request(getAgentWebhookRoute, {
           params: { id },
@@ -1626,8 +1626,12 @@ export function agentWebhookQuery(id: ActorId) {
         });
       } catch (error) {
         if (isProblem(error, "not-found")) return null;
-        if (isProblem(error, "workspace-owner-required")) {
-          return "owner-only" as const;
+        if (
+          isProblem(error, "workspace-owner-required") ||
+          (isProblem(error, "forbidden") &&
+            client.getQueryData(meQuery.queryKey)?.workspaceRole === "owner")
+        ) {
+          return "join-required" as const;
         }
         throw error;
       }
@@ -1673,7 +1677,6 @@ export async function findProject(
 export function managesProject(project: Project, me: User): boolean {
   return (
     project.myRole === "admin" ||
-    me.workspaceRole === "owner" ||
     (project.myRole !== null && me.role === "admin")
   );
 }

@@ -29,11 +29,7 @@ import {
   type SQL,
   sql,
 } from "drizzle-orm";
-import {
-  actsAsWorkspaceAdmin,
-  actsAsWorkspaceOwner,
-  type Reader,
-} from "../auth/scopes.ts";
+import { actsAsWorkspaceAdmin, type Reader } from "../auth/scopes.ts";
 import { acceptedPreferences } from "../domain/view-preferences.ts";
 import type { Refusable } from "../events/log.ts";
 import type { Caller } from "../http/caller.ts";
@@ -375,8 +371,7 @@ export async function holdViewTeam(
   }
   const held = await holdEachTeam(tx, caller, [teamId]);
   if (!held) return null;
-  const joined = held.membersOf(teamId).has(caller.actor.id);
-  return { isMember: joined || actsAsWorkspaceOwner(caller) };
+  return { isMember: held.membersOf(teamId).has(caller.actor.id) };
 }
 
 async function holdView(

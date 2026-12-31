@@ -127,7 +127,26 @@ test("an admin who is not an owner reads and changes no secret and no webhook of
   };
   await refusedOnAll();
 
-  expect((await onAgent(olga, "GET", "/webhook")).status).toBe(200);
+  const ownerKey = await personalToken(workspace, olga, ["admin"]);
+  for (const as of [olga, ownerKey]) {
+    for (const method of ["GET", "PUT", "DELETE"]) {
+      expectProblem(
+        await onAgent(
+          as,
+          method,
+          "/webhook",
+          method === "PUT" ? moved : undefined,
+        ),
+        403,
+        "forbidden",
+      );
+    }
+  }
+  expectProblem(
+    await onAgent(olga, "POST", "/rotate-secret"),
+    403,
+    "forbidden",
+  );
   const [token] = page(AgentToken).parse(
     (await onAgent(ada.credentials, "GET", "/tokens")).body,
   ).data;
@@ -159,6 +178,10 @@ test("an admin who is not an owner reads and changes no secret and no webhook of
     expect(await suspended()).toBe(true);
   };
   await restoresNothing();
+  expectProblem(await setSuspended(olga, false), 403, "forbidden");
+  expect(
+    (await send(app, "POST", "/api/v1/teams/ENG/join", { as: olga })).status,
+  ).toBe(204);
   expect((await setSuspended(olga, false)).status).toBe(200);
   expect((await setSuspended(owner, true)).status).toBe(200);
   await restoresNothing();
@@ -189,10 +212,18 @@ test("an admin who is not an owner reads and changes no secret and no webhook of
   }
   expect((await setSuspended(ada.credentials, true)).status).toBe(200);
   await restoresNothing();
+  expectProblem(
+    await onAgent(olga, "POST", "/rotate-secret"),
+    403,
+    "forbidden",
+  );
+  expect(
+    (await send(app, "POST", "/api/v1/teams/OPS/join", { as: olga })).status,
+  ).toBe(204);
   expect((await onAgent(olga, "POST", "/rotate-secret")).status).toBe(200);
 }, 30_000);
 
-test("an admin who is not an owner is offered no agent that is in a private team they have not joined and connects no app as it, and an owner is offered it and connects one without joining", async () => {
+test("owners and admins can connect apps as agents only after joining their private teams", async () => {
   const { workspace, app, olga, ada, coder, grants, ...team } =
     await agentInAPrivateAndAPublicTeam();
   await addAgent(workspace, "writer");
@@ -223,7 +254,7 @@ test("an admin who is not an owner is offered no agent that is in a private team
   };
 
   expect(await offered(ada.credentials)).toEqual(["tester", "writer"]);
-  expect(await offered(olga)).toEqual(["coder", "tester", "writer"]);
+  expect(await offered(olga)).toEqual(["tester", "writer"]);
   const refused = await answer();
   expect(refused.status).toBe(403);
   expect(refused.headers.get("location")).toBeNull();
@@ -232,6 +263,10 @@ test("an admin who is not an owner is offered no agent that is in a private team
   expect(reason).not.toContain("ENG");
   expect(await grants()).toBe(0);
 
+  expect(
+    (await send(app, "POST", "/api/v1/teams/ENG/join", { as: olga })).status,
+  ).toBe(204);
+  expect(await offered(olga)).toEqual(["coder", "tester", "writer"]);
   await approvedCode(app, olga, client.client_id, {}, "full", coder.id);
   expect(await grants()).toBe(1);
 
@@ -418,7 +453,7 @@ test.each([
   30_000,
 );
 
-test("a change that waits while its caller becomes a workspace owner is decided for an owner", async () => {
+test("becoming a workspace owner while a change waits does not grant access to agent credentials", async () => {
   const { workspace, app, owner, ada, webhook, onAgent } =
     await agentInAPrivateAndAPublicTeam();
   const whileBecomingOwner = (
@@ -442,14 +477,14 @@ test("a change that waits while its caller becomes a workspace owner is decided 
   const byId = `webhooks/${webhook.id}`;
   const ofAgent = `agents/${webhook.ownerId}`;
   for (const [method, path, body, status] of [
-    ["PATCH", byId, moved, 200],
-    ["POST", `${byId}/rotate-secret`, undefined, 200],
-    ["POST", `${byId}/replay`, { fromSeq: 1 }, 202],
-    ["POST", `${byId}/ping`, undefined, 202],
-    ["DELETE", byId, undefined, 204],
-    ["PUT", `${ofAgent}/webhook`, moved, 201],
-    ["POST", `${ofAgent}/rotate-secret`, undefined, 200],
-    ["DELETE", `${ofAgent}/webhook`, undefined, 204],
+    ["PATCH", byId, moved, 404],
+    ["POST", `${byId}/rotate-secret`, undefined, 404],
+    ["POST", `${byId}/replay`, { fromSeq: 1 }, 404],
+    ["POST", `${byId}/ping`, undefined, 404],
+    ["DELETE", byId, undefined, 404],
+    ["PUT", `${ofAgent}/webhook`, moved, 403],
+    ["POST", `${ofAgent}/rotate-secret`, undefined, 403],
+    ["DELETE", `${ofAgent}/webhook`, undefined, 403],
   ] as const) {
     const refused = await send(app, method, `/api/v1/${path}`, {
       as: ada.credentials,
@@ -465,12 +500,12 @@ test("a change that waits while its caller becomes a workspace owner is decided 
   });
   expect([suspend.status, restore.status, restore.body]).toMatchObject([
     200,
-    200,
-    { deactivatedAt: null },
+    403,
+    { type: problemType("forbidden") },
   ]);
 }, 30_000);
 
-test("a member and a workspace owner get their answer on an agent's webhook without waiting for the agent's teams", async () => {
+test("a workspace owner's change to an agent's webhook waits for the agent's teams and a member is refused immediately", async () => {
   const { workspace, app, owner, webhook } =
     await agentInAPrivateAndAPublicTeam();
   const mia = await addUser(workspace, "mia", "member");
@@ -478,7 +513,7 @@ test("a member and a workspace owner get their answer on an agent's webhook with
   await gate.query("SELECT FROM project FOR UPDATE");
   for (const [as, status] of [
     [mia.credentials, 404],
-    [owner, 200],
+    [owner, "waits for the teams"],
   ] as const) {
     const pending = send(app, "PATCH", `/api/v1/webhooks/${webhook.id}`, {
       as,

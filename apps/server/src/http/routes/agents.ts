@@ -58,7 +58,11 @@ import {
   urlAllowed,
 } from "./webhooks.ts";
 
-type Refusal = "not-found" | "workspace-owner-required";
+function credentialRefusal({ owner }: { owner: boolean }) {
+  return owner ? ("forbidden" as const) : ("workspace-owner-required" as const);
+}
+
+type Refusal = "not-found" | ReturnType<typeof credentialRefusal>;
 
 export function registerAgentRoutes(
   app: OpenAPIHono<AppEnv>,
@@ -119,7 +123,7 @@ export function registerAgentRoutes(
           before.deactivatedAt !== null &&
           !(await managesCredentials(tx, caller, id, "lock"))
         ) {
-          return { result: "workspace-owner-required", events: [] };
+          return { result: credentialRefusal(caller), events: [] };
         }
         if (displayName !== undefined) {
           await tx.update(actor).set({ displayName }).where(eq(actor.id, id));
@@ -180,7 +184,7 @@ export function registerAgentRoutes(
       if (!found) return "not-found";
       return (await managesCredentials(tx, caller, found.id, "lock"))
         ? rotateAgentSecret(tx, found.id)
-        : "workspace-owner-required";
+        : credentialRefusal(caller);
     });
     if (typeof rotated === "string") return problem(c, rotated);
     return c.json(rotated, 200);
@@ -242,7 +246,7 @@ export function registerAgentRoutes(
     const found = await findAgent(db, c.req.valid("param").id);
     if (!found) return problem(c, "not-found");
     if (!(await managesCredentials(db, auth.caller, found.id, "read"))) {
-      return problem(c, "workspace-owner-required");
+      return problem(c, credentialRefusal(auth.caller));
     }
     const [row] = await db
       .select()
@@ -264,7 +268,7 @@ export function registerAgentRoutes(
       const found = await lockAgentForChange(tx, c.req.valid("param").id);
       if (!found) return "not-found";
       if (!(await managesCredentials(tx, caller, found.id, "lock"))) {
-        return "workspace-owner-required";
+        return credentialRefusal(caller);
       }
       const [changed] = await tx
         .update(webhookSubscription)
@@ -299,7 +303,7 @@ export function registerAgentRoutes(
       const found = await findAgent(tx, c.req.valid("param").id);
       if (!found) return "not-found";
       if (!(await managesCredentials(tx, caller, found.id, "lock"))) {
-        return "workspace-owner-required";
+        return credentialRefusal(caller);
       }
       const deleted = await tx
         .delete(webhookSubscription)

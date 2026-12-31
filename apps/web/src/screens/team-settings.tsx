@@ -337,7 +337,7 @@ function Members({ project }: { project: Project }) {
               action="Remove"
               actionLabel={`Remove ${actor.displayName}`}
               title={`Remove ${actor.displayName} from ${project.name}?`}
-              description={`Tasks delegated to them in this team return to their assignees, and tasks assigned to them stay assigned.${project.visibility === "private" && workspaceRole !== "owner" ? " They can no longer see its tasks." : ""}`}
+              description={`Tasks delegated to them in this team return to their assignees, and tasks assigned to them stay assigned.${project.visibility === "private" ? " They can no longer see its tasks." : ""}`}
               write={() => removeMember(key, actor.id)}
             >
               {project.visibility === "private" ? (
@@ -347,11 +347,6 @@ function Members({ project }: { project: Project }) {
           </li>
         ))}
       </ul>
-      {project.visibility === "private" ? (
-        <p className="text-[13px] text-ink-muted">
-          Workspace owners can view this team.
-        </p>
-      ) : null}
       <ErrorAlert error={setRole.error} />
       <AddMember project={project} candidates={candidates} />
     </>

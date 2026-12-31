@@ -175,7 +175,7 @@ const manageWebhooks = { ...read, scope: "webhooks:manage" } as const;
 
 export const webhookKeyReach: readonly {
   scopes: readonly Scope[];
-  reach: "refused" | "own teams" | "every webhook";
+  reach: "refused" | "own teams" | "managed webhooks";
 }[] = [
   { scopes: ["tasks:write"], reach: "refused" },
   { scopes: ["read"], reach: "refused" },
@@ -184,7 +184,7 @@ export const webhookKeyReach: readonly {
   { scopes: ["read", "admin"], reach: "refused" },
   { scopes: ["webhooks:manage", "admin"], reach: "refused" },
   { scopes: ["read", "webhooks:manage"], reach: "own teams" },
-  { scopes: ["read", "webhooks:manage", "admin"], reach: "every webhook" },
+  { scopes: ["read", "webhooks:manage", "admin"], reach: "managed webhooks" },
 ];
 
 export const accessContract = defineAccessContract({

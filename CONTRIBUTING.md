@@ -8,14 +8,15 @@ You need Node.js at the version in [`.nvmrc`](.nvmrc) and pnpm at the version in
 
 ```sh
 pnpm install
-pnpm lint
-pnpm typecheck
+pnpm check
 pnpm test
 pnpm --filter @resolay/schema openapi   # regenerate packages/schema/openapi.json
 pnpm --filter @resolay/server db:generate   # generate a migration after changing apps/server/src/db/schema.ts
 pnpm build   # build the packages, the server, and the web app
 pnpm docs:build   # build the documentation site from docs/
 ```
+
+Run `pnpm check` after a change. Vite+ runs the `lint` and `typecheck` scripts in parallel.
 
 The browser tests need Docker with CPU and memory limits. Rootless Docker requires cgroup v2 and systemd for these limits. This runs those of CI, in Chromium, Firefox and WebKit:
 

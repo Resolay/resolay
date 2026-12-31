@@ -695,11 +695,15 @@ describe("labels on tasks", () => {
 describe("converting project labels into a workspace-wide label", () => {
   const sorted = (ids: readonly string[]) => [...ids].sort();
 
-  async function twoProjects() {
+  async function twoProjects(joined = true) {
     const workspace = await setUpWorkspace();
     const ada = await addUser(workspace, "ada", "admin", "ada@example.test");
     const eng = await createProject(workspace, workspace.admin, "ENG");
     const ops = await createProject(workspace, workspace.admin, "OPS");
+    if (joined) {
+      await setMember(workspace, eng.key, ada.id);
+      await setMember(workspace, ops.key, ada.id);
+    }
     const projectLabel = (projectId: string, name: string) =>
       createLabel(workspace, workspace.admin, { name, projectId });
     const task = (projectId: string, title: string, labelIds: string[]) =>
@@ -908,7 +912,7 @@ describe("converting project labels into a workspace-wide label", () => {
   });
 
   test("labels-would-share-group names the tasks the caller can read and counts the others", async () => {
-    const { workspace, ada, eng, ops, task } = await twoProjects();
+    const { workspace, ada, eng, ops, task } = await twoProjects(false);
     await storeAsAdminNotOwner(workspace, ada.id);
     await setMember(workspace, "ENG", ada.id);
     const size = await createGroup(workspace, workspace.admin, {
@@ -943,7 +947,7 @@ describe("converting project labels into a workspace-wide label", () => {
 
   test("replaceProjectLabels is refused until the caller can manage each team whose label it converts", async () => {
     const { workspace, ada, eng, ops, projectLabel, createWide, labelIdsOf } =
-      await twoProjects();
+      await twoProjects(false);
     await storeAsAdminNotOwner(workspace, ada.id);
     await setMember(workspace, "ENG", ada.id);
     const engBug = await projectLabel(eng.id, "bug");

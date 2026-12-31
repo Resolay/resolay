@@ -302,7 +302,7 @@ function ClientId({ agent }: { agent: Agent }) {
           {agent.clientId}
         </code>
         <Dialog open={confirming} onOpenChange={setConfirming}>
-          {webhook === "owner-only" ? null : (
+          {webhook === "join-required" ? null : (
             <DialogTrigger asChild>
               <Button>Rotate secret</Button>
             </DialogTrigger>
@@ -330,10 +330,10 @@ function ClientId({ agent }: { agent: Agent }) {
           ) : null}
         </Dialog>
       </div>
-      {webhook === "owner-only" ? (
+      {webhook === "join-required" ? (
         <p className="text-[13px] text-ink-muted">
-          Only a workspace owner, or an admin who has joined every private team
-          of this agent, can rotate its secret.
+          Join every private team this agent belongs to before you rotate its
+          secret.
         </p>
       ) : null}
       {rotate.data === undefined ? null : (
@@ -549,12 +549,12 @@ function Webhook({ agent }: { agent: Agent }) {
   const remove = useInvalidatingWrite([webhookKey], () =>
     api.request(deleteAgentWebhookRoute, { params: { id: agent.id } }),
   );
-  if (webhook === "owner-only") {
+  if (webhook === "join-required") {
     return (
       <Section title="Webhook">
         <p className="text-[13px] text-ink-muted">
-          Only a workspace owner, or an admin who has joined every private team
-          of this agent, can see or change its webhook.
+          Join every private team this agent belongs to before you see or change
+          its webhook.
         </p>
       </Section>
     );

@@ -16,6 +16,7 @@ import {
   agentToken,
   changeVisibility,
   createProject,
+  joinAsOwner,
   oauthToken,
   personalToken,
   setMember,
@@ -189,9 +190,9 @@ const callers: [name: string, inPrivate: Level, inPublic: Level][] = [
   ["admin not joined, key with admin", "none", "visitor"],
   ["admin joined as Member, session", "manager", "manager"],
   ["admin joined as Member, key", "member", "member"],
-  ["owner not joined, session", "manager", "manager"],
+  ["owner not joined, session", "none", "visitor"],
   ["owner not joined, key", "none", "none"],
-  ["owner not joined, key with admin", "manager", "manager"],
+  ["owner not joined, key with admin", "none", "visitor"],
   ["owner not joined, MCP client", "none", "none"],
   ["agent, Member", "member", "member"],
   ["agent, Manager", "manager", "manager"],
@@ -251,7 +252,11 @@ test.each(["private", "public"] as const)(
       [eng.id, "Chore", 4],
       [ops.id, "Elsewhere", 1],
     ])
-      await newTask(workspace, root, { projectId, title, priority });
+      await newTask(workspace, lead.credentials, {
+        projectId,
+        title,
+        priority,
+      });
     const filter = [{ field: "priority", operator: "is", values: ["1"] }];
     const personal = result(await others.create({ teamId }), 201).id;
     const observed: Record<string, unknown> = {};
@@ -559,10 +564,16 @@ test("a status, label or person from elsewhere is refused like one that does not
   const { rows } = await workspace.pool.query<{ id: string }>(
     "SELECT id FROM actor WHERE kind = 'system'",
   );
-  const review = await addStatus(workspace, "ENG", "Review", "started");
+  const review = await addStatus(
+    workspace,
+    "ENG",
+    "Review",
+    "started",
+    lead.credentials,
+  );
   const doomed = await label("bug", eng.id);
   const elsewhere = {
-    status: await statusIdOf(workspace, "OPS", "started"),
+    status: await statusIdOf(workspace, "OPS", "started", lead.credentials),
     label: await label("bug", ops.id),
     assignee: rows[0]?.id as string,
   };
@@ -601,7 +612,7 @@ test("a status, label or person from elsewhere is refused like one that does not
   const send = (method: string, path: string) =>
     act(workspace, lead.credentials, method, `/api/v1/${path}`);
   await send("DELETE", `labels/${doomed}`);
-  const todo = await statusIdOf(workspace, "ENG", "unstarted");
+  const todo = await statusIdOf(workspace, "ENG", "unstarted", mia.credentials);
   await send("DELETE", `statuses/${review.id}?moveTo=${todo}`);
   await workspace.pool.query(
     "UPDATE actor SET deactivated_at = now() WHERE id = $1",
@@ -727,7 +738,7 @@ test("views follow the visibility of their team and the membership of their owne
 test("a save waits for a label before it holds a status", async () => {
   const { workspace, mia, eng, label } = await world();
   const bug = await label("bug", eng.id);
-  const todo = await statusIdOf(workspace, "ENG", "unstarted");
+  const todo = await statusIdOf(workspace, "ENG", "unstarted", mia.credentials);
   const filter = [
     { field: "status", operator: "is", values: [todo] },
     { field: "label", operator: "is", values: [bug] },
@@ -750,6 +761,8 @@ const merges = ["creating", "renaming"] as const;
 async function mergeable(merge: (typeof merges)[number]) {
   const at = await world();
   const { workspace, eng, ops, label } = at;
+  await joinAsOwner(workspace, eng.key);
+  await joinAsOwner(workspace, ops.key);
   const old = await label("bug", eng.id);
   const wide =
     merge === "renaming"

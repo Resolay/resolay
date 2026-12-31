@@ -10,6 +10,7 @@ import { type Credentials, send } from "./client.ts";
 import {
   addAgent,
   createProject,
+  joinAsOwner,
   setMember,
   setUpWorkspace,
   type Workspace,
@@ -435,6 +436,7 @@ async function play(
     });
   }
   const project = await createProject(workspace, alice, key);
+  await joinAsOwner(workspace, key);
   for (const actor of leavers) await setMember(workspace, key, ids[actor]);
   const tasks: Task[] = [];
   for (const title of ["First", "Second", "Third", "Fourth"]) {

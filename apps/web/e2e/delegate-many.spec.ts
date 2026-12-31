@@ -52,7 +52,7 @@ async function setup() {
   const stored = (tasks: Task[]) =>
     Promise.all(
       tasks.map(({ id }) =>
-        api.request(getTaskRoute, { params: { ref: id }, query: {} }),
+        me.api.request(getTaskRoute, { params: { ref: id }, query: {} }),
       ),
     );
   const notesOf = async (task: Task) => {

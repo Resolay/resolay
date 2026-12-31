@@ -14,8 +14,6 @@ import { isProblem } from "@resolay/sdk";
 import {
   type QueryClient,
   type QueryKey,
-  queryOptions,
-  type UseQueryResult,
   useQuery,
   useQueryClient,
   useSuspenseQuery,
@@ -32,12 +30,9 @@ import {
   actorsQuery,
   api,
   invitesQuery,
-  membersQuery,
   meQuery,
-  projectChatIntegrationsQuery,
   projectsQuery,
   usersQuery,
-  webhooksQuery,
   workspaceQuery,
 } from "../api.ts";
 import { fieldErrors, textOf } from "../forms.ts";
@@ -72,7 +67,6 @@ import { ShownOnce } from "../ui/shown-once.tsx";
 import { TextField } from "../ui/text-field.tsx";
 import { useInvalidatingWrite } from "../ui/use-invalidating-write.ts";
 import { When } from "../ui/when.tsx";
-import { webhookStatusOf } from "../webhooks.ts";
 import { NotFound } from "./not-found.tsx";
 
 export async function loadMembers(queryClient: QueryClient): Promise<void> {
@@ -451,7 +445,7 @@ function dialogOf(
     case "change-role":
       return {
         title: "Change role",
-        description: `Choose the workspace role of ${action.user.displayName}. Owners manage sign-in, OAuth clients and the audit log, and open every team. Admins manage members, agents and the teams they have joined. When an owner becomes an admin, or an admin a member, the app connections they approved for agents end.`,
+        description: `Choose the workspace role of ${action.user.displayName}. Owners and admins manage members, agents and the teams they have joined. Only owners manage sign-in, OAuth clients and the audit log. When an owner becomes an admin, or an admin a member, the app connections they approved for agents end.`,
         body: <ChangeRole user={action.user} onDone={onDone} />,
       };
     case "suspend":
@@ -524,87 +518,10 @@ function dialogOf(
   }
 }
 
-function leftRunningQuery(user: User) {
-  return queryOptions({
-    queryKey: ["admin", "users", user.id, "left-running"],
-    queryFn: async ({ client }) => {
-      const [teams, webhooks] = await Promise.all([
-        client.fetchQuery(projectsQuery),
-        client.fetchQuery(webhooksQuery),
-      ]);
-      const perTeam = await Promise.all(
-        teams.map(async ({ id, key, name, visibility }) => {
-          if (visibility !== "private") return [];
-          const members = await client.fetchQuery(membersQuery(key));
-          if (members.some(({ actor }) => actor.id === user.id)) return [];
-          const channels = await client.fetchQuery(
-            projectChatIntegrationsQuery(key),
-          );
-          return [
-            ...webhooks
-              .filter((row) => row.teamId === id && row.ownerId === user.id)
-              .map((row) => ({ ...row, kind: "webhook" })),
-            ...channels
-              .filter(({ createdById }) => createdById === user.id)
-              .map((row) => ({ ...row, kind: "chat channel" })),
-          ].map((row) => ({
-            id: row.id,
-            text: `${name}: ${row.kind} ${row.url}, ${webhookStatusOf(row.disabledReason).label}`,
-          }));
-        }),
-      );
-      return perTeam.flat();
-    },
-  });
-}
-
-function LeftRunning({
-  user,
-  read,
-}: {
-  user: User;
-  read: UseQueryResult<{ id: string; text: string }[]>;
-}) {
-  if (read.isFetching)
-    return (
-      <p role="status" className="text-[13px] text-ink-muted">
-        Checking what {user.displayName} set up in private teams…
-      </p>
-    );
-  if (read.error)
-    return (
-      <div className="grid justify-items-start gap-2">
-        <ErrorAlert error={read.error} />
-        <Button onClick={() => void read.refetch()}>Try again</Button>
-      </div>
-    );
-  if (!read.data?.length) return null;
-  return (
-    <div className="grid gap-1 text-[13px]">
-      <p>
-        {user.displayName} set these up in private teams they have not joined.
-        They stay as they are, and another owner can delete them or change their
-        URL.
-      </p>
-      <ul className="list-disc pl-5">
-        {read.data.map(({ id, text }) => (
-          <li key={id} className="wrap-anywhere">
-            {text}
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
 function ChangeRole({ user, onDone }: { user: User; onDone: () => void }) {
   const { data: me } = useSuspenseQuery(meQuery);
   const [role, setRole] = useState(user.workspaceRole);
   const demotesOwner = user.workspaceRole === "owner" && role !== "owner";
-  const leftRunning = useQuery({
-    ...leftRunningQuery(user),
-    enabled: demotesOwner,
-  });
   const update = useInvalidatingWrite(
     shownPeople,
     (workspaceRole: WorkspaceRoleWithOwner) =>
@@ -630,20 +547,18 @@ function ChangeRole({ user, onDone }: { user: User; onDone: () => void }) {
         onChange={setRole}
         error={errors.get("/workspaceRole")}
       />
-      {demotesOwner ? <LeftRunning user={user} read={leftRunning} /> : null}
+      {demotesOwner && (
+        <p className="text-[13px] text-ink-muted">
+          {user.displayName} will lose access to owner settings and the audit
+          log. Their team memberships will stay the same.
+        </p>
+      )}
       {errors.size === 0 ? <ErrorAlert error={update.error} /> : null}
       <div className="flex justify-end gap-2">
         <DialogClose asChild>
           <Button variant="ghost">Cancel</Button>
         </DialogClose>
-        <Button
-          type="submit"
-          variant="primary"
-          disabled={
-            update.isPending ||
-            (demotesOwner && (!leftRunning.isSuccess || leftRunning.isFetching))
-          }
-        >
+        <Button type="submit" variant="primary" disabled={update.isPending}>
           Save
         </Button>
       </div>

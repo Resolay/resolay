@@ -61,7 +61,8 @@ async function setup() {
 }
 
 test.each([
-  ["workspace-owner", "admin", true, null, 200, 200],
+  ["workspace-owner", "admin", true, null, 404, 403],
+  ["joined-owner", "admin", true, "member", 200, 200],
   ["team-owner", "member", false, "admin", 200, 200],
   ["joined-admin", "admin", false, "member", 200, 200],
   ["outside-admin", "admin", false, null, 404, 403],

@@ -19,6 +19,7 @@ import {
   addUser,
   agentToken,
   changeVisibility,
+  joinAsOwner,
   personalToken,
   setMember,
   setUpWorkspace,
@@ -218,6 +219,7 @@ describe("resolving comment threads", () => {
       workspace,
       from,
       "comment.resolution_changed",
+      alice.credentials,
     );
     expect(resolutionEvents).toHaveLength(2);
     const { reactions: _, ...eventRoot } = root;
@@ -435,7 +437,7 @@ describe("resolving comment threads", () => {
     });
     expect(
       (await resolveCall(privateRoot.id, "resolve", workspace.admin)).status,
-    ).toBe(200);
+    ).toBe(404);
   });
 
   test("save_comment over MCP resolves and reopens a root thread with resolution fields only and refuses mixed arguments", async () => {
@@ -497,6 +499,7 @@ describe("resolving comment threads", () => {
 
   test("webhook delivery reaches a mentioned agent, skips an unmentioned agent holding the task, and matches the unknown-event envelope", async () => {
     const { project, task } = await setupTeam("private");
+    await joinAsOwner(workspace, project.key);
     const mentionedAgent = await addAgent(workspace, `ment${teams}`);
     const otherAgent = await addAgent(workspace, `idle${teams}`);
     for (const agent of [mentionedAgent, otherAgent]) {
@@ -679,6 +682,7 @@ describe("resolving comment threads", () => {
       workspace,
       from,
       "comment.resolution_changed",
+      alice.credentials,
     );
     expect(events).toHaveLength(1);
     expect(events[0]?.actor.id).toBe(alice.id);

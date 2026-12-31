@@ -19,7 +19,7 @@ import { ProjectId } from "./projects.ts";
 const eventTypesDescription =
   "Event types or globs to send. Empty sends every type.";
 const projectIdsDescription =
-  "Projects whose events to send. Empty sends events of every project the owner can see, and events outside projects.";
+  "Teams whose events to send. An empty list applies no team filter.";
 
 const webhookFilter = (
   types: z.ZodArray<typeof EventTypePattern>,
@@ -149,7 +149,7 @@ export const WebhookResource = z
   .enum(["team", "workspace", "agent", "legacy"])
   .openapi("WebhookResource", {
     description:
-      "`team` sends every event of the Team in `teamId`. `workspace` sends the events of Teams that were public when they happened, and events outside Teams. `agent` is set with `PUT /api/v1/agents/{id}/webhook`. `legacy` is an older webhook, which no request creates, and sends what its owner may read.",
+      "`team` sends every event of the Team in `teamId`. `workspace` sends the events of Teams that were public when they happened, and events outside Teams. `agent` is set with `PUT /api/v1/agents/{id}/webhook`. `legacy` is an older webhook, which only its creator can manage as a workspace owner or admin. It sends events for joined teams and events outside teams that its creator may read.",
   });
 export type WebhookResource = z.infer<typeof WebhookResource>;
 

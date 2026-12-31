@@ -286,7 +286,7 @@
             },
             "maxItems": 100,
             "default": [],
-            "description": "Projects whose events to send. Empty sends events of every project the owner can see, and events outside projects."
+            "description": "Teams whose events to send. An empty list applies no team filter."
           },
           "teamIds": {
             "type": "array",
@@ -3247,7 +3247,7 @@
           "agent",
           "legacy"
         ],
-        "description": "`team` sends every event of the Team in `teamId`. `workspace` sends the events of Teams that were public when they happened, and events outside Teams. `agent` is set with `PUT /api/v1/agents/{id}/webhook`. `legacy` is an older webhook, which no request creates, and sends what its owner may read."
+        "description": "`team` sends every event of the Team in `teamId`. `workspace` sends the events of Teams that were public when they happened, and events outside Teams. `agent` is set with `PUT /api/v1/agents/{id}/webhook`. `legacy` is an older webhook, which only its creator can manage as a workspace owner or admin. It sends events for joined teams and events outside teams that its creator may read."
       },
       "SubscriptionFilter": {
         "allOf": [
@@ -3291,7 +3291,7 @@
               "$ref": "#/components/schemas/ProjectId"
             },
             "default": [],
-            "description": "Projects whose events to send. Empty sends events of every project the owner can see, and events outside projects."
+            "description": "Teams whose events to send. An empty list applies no team filter."
           }
         },
         "additionalProperties": false
@@ -3431,7 +3431,7 @@
           "public",
           "private"
         ],
-        "description": "Everyone in the workspace can open a `public` team and work in it. Only its members and workspace owners can open a `private` team."
+        "description": "Everyone in the workspace can open a `public` team and work in it. Only members can open a `private` team. Workspace owners and admins can see its name and join it."
       },
       "PullRequestStatuses": {
         "type": "object",
@@ -3620,7 +3620,7 @@
                 "$ref": "#/components/schemas/TeamVisibility"
               },
               {
-                "description": "Send it without any other field. `public` shows every task, comment and history entry of the project, older ones included, to everyone in the workspace. `private` ends the access of everyone who has not joined, except workspace owners, and returns the tasks delegated to people who have not joined to their assignees."
+                "description": "Send it without any other field. `public` shows every task, comment and history entry of the project, older ones included, to everyone in the workspace. `private` ends the access of everyone who has not joined and returns the tasks delegated to people who have not joined to their assignees."
               }
             ]
           }
@@ -17413,7 +17413,7 @@
               },
               "requiresWorkspaceOwnerReview": {
                 "type": "boolean",
-                "description": "A workspace owner must review links hidden from the caller."
+                "description": "Some links are hidden from the caller. A member of both teams can review them."
               },
               "ledProjects": {
                 "type": "array",
@@ -23923,7 +23923,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match. When the request restores a suspended agent: `workspace-owner-required`: the agent is in a private team that the caller has not joined, and the caller is not a workspace owner.",
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match. The following restriction applies when restoring a suspended agent. If the agent belongs to a private team the caller has not joined, a workspace owner gets `forbidden` and an admin gets `workspace-owner-required`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24008,7 +24008,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, used a token instead of a session, or the origin does not match. `workspace-owner-required`: the agent is in a private team that the caller has not joined, and the caller is not a workspace owner.",
+            "description": "The caller is not a workspace admin, used a token instead of a session, or the origin does not match. If the agent belongs to a private team the caller has not joined, a workspace owner gets `forbidden` and an admin gets `workspace-owner-required`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24467,7 +24467,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match. `workspace-owner-required`: the agent is in a private team that the caller has not joined, and the caller is not a workspace owner.",
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match. If the agent belongs to a private team the caller has not joined, a workspace owner gets `forbidden` and an admin gets `workspace-owner-required`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24563,7 +24563,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match. `workspace-owner-required`: the agent is in a private team that the caller has not joined, and the caller is not a workspace owner.",
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match. If the agent belongs to a private team the caller has not joined, a workspace owner gets `forbidden` and an admin gets `workspace-owner-required`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24652,7 +24652,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match. `workspace-owner-required`: the agent is in a private team that the caller has not joined, and the caller is not a workspace owner.",
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match. If the agent belongs to a private team the caller has not joined, a workspace owner gets `forbidden` and an admin gets `workspace-owner-required`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24930,7 +24930,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The projects the caller reads: the ones it has joined, and the public ones in a browser session or with a key that has the `admin` scope. A person who has not joined a public project works on its tasks but does not manage the project. Only a workspace owner sees every project, with a key only when it has the `admin` scope.",
+            "description": "The projects the caller reads: the ones it has joined, and the public ones in a browser session or with a key that has the `admin` scope. A person who has not joined a public project works on its tasks but does not manage the project. Workspace owners and admins manage projects they have joined.",
             "content": {
               "application/json": {
                 "schema": {
@@ -25740,7 +25740,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The teams the caller has not joined and may join: a public team for everyone, a private team for a workspace admin.",
+            "description": "The teams the caller has not joined and may join: a public team for everyone, a private team for a workspace owner or admin.",
             "content": {
               "application/json": {
                 "schema": {
@@ -32492,7 +32492,7 @@
             }
           },
           "422": {
-            "description": "`actor-not-eligible`: the actor does not exist, is deactivated, or is not a person. `actor-not-member`: the task's project is private, and the person is neither a member of it nor a workspace owner.",
+            "description": "`actor-not-eligible`: the actor does not exist, is deactivated, or is not a person. `actor-not-member`: the task's project is private, and the person has not joined it.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -36019,7 +36019,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The events written through app connections in the last `auditRetentionDays` days, a workspace setting, newest first. Older events are left out. A workspace admin who is not an owner gets only the events about tasks they can read.",
+            "description": "The events written through app connections in the last `auditRetentionDays` days, a workspace setting, newest first. Older events are left out. Workspace owners and admins see only events about tasks they can read.",
             "content": {
               "application/json": {
                 "schema": {
@@ -38846,7 +38846,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The projects the caller reads: the ones it has joined, and the public ones in a browser session or with a key that has the `admin` scope. A person who has not joined a public project works on its tasks but does not manage the project. Only a workspace owner sees every project, with a key only when it has the `admin` scope.",
+            "description": "The projects the caller reads: the ones it has joined, and the public ones in a browser session or with a key that has the `admin` scope. A person who has not joined a public project works on its tasks but does not manage the project. Workspace owners and admins manage projects they have joined.",
             "content": {
               "application/json": {
                 "schema": {

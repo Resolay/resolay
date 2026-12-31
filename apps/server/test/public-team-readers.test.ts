@@ -41,6 +41,7 @@ import {
   adminId,
   agentToken,
   createProject,
+  joinAsOwner,
   oauthToken,
   personalToken,
   setMember,
@@ -190,7 +191,7 @@ async function smtpSink() {
   };
 }
 
-test("GET /events follows public periods and current visibility, preserves own removal, and keeps tokens, MCP, agents and legacy webhooks unchanged", async () => {
+test("GET /events follows public periods and current visibility, preserves own removal, and keeps public visits out of tokens without admin, MCP, agents and older webhooks", async () => {
   const workspace = await setUpWorkspace();
   const lead = await addUser(workspace, "lead");
   const noah = await addUser(workspace, "noah");
@@ -308,7 +309,7 @@ test("GET /events follows public periods and current visibility, preserves own r
       .filter((row) => subscriptionMatches(hook, row))
       .map((row) => row.seq);
   };
-  expect(await legacyOf(noah.id)).toEqual([noahRemoval]);
+  expect(await legacyOf(noah.id)).toEqual([]);
   expect(await legacyOf(ada.id)).toEqual([]);
 
   const close1 = await setVisibility(workspace, ops.id, lead.id, "private");
@@ -353,7 +354,7 @@ test("GET /events follows public periods and current visibility, preserves own r
     noahRemoval,
   ]);
   expect(await teamEventSeqs(workspace, botAccess, ops.id)).toEqual([]);
-  expect(await legacyOf(noah.id)).toEqual([noahRemoval]);
+  expect(await legacyOf(noah.id)).toEqual([]);
   expect(await legacyOf(ada.id)).toEqual([]);
 
   await assertVisibleParity(
@@ -370,6 +371,7 @@ test("GET /events keeps related tasks of unjoined public teams hidden, also afte
   await setMember(workspace, "OWN", noah.id);
   const ops = await createProject(workspace, lead.credentials, "OPS");
   const secret = await createProject(workspace, workspace.admin, "SEC");
+  await joinAsOwner(workspace, ops.key);
   const blocker = await newTask(workspace, lead.credentials, {
     projectId: ops.id,
     title: "Stays in OPS",
@@ -1029,7 +1031,7 @@ test("readingSubscribersAfter returns no rows when the reader cannot read the ta
   expect(open.map(({ handle }) => handle)).toEqual(["lead"]);
 }, 60_000);
 
-test("an admin who is not an owner sees unjoined public team events and inbox items and none from an unjoined private team", async () => {
+test("an admin sees unjoined public team events and inbox items and none from an unjoined private team", async () => {
   const workspace = await setUpWorkspace();
   const lead = await addUser(workspace, "lead");
   const ada = await adminWhoIsNotAnOwner(workspace, "ada");
@@ -1101,7 +1103,7 @@ test("an admin who is not an owner sees unjoined public team events and inbox it
 
   expect(
     (await teamEventSeqs(workspace, { as: workspace.admin }, priv.id)).length,
-  ).toBeGreaterThan(0);
+  ).toBe(0);
   expect(
     (await teamEventSeqs(workspace, { as: workspace.admin }, pub.id)).length,
   ).toBeGreaterThan(0);

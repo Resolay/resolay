@@ -8,6 +8,7 @@ import {
   agentToken,
   changeVisibility,
   createProject,
+  joinAsOwner,
   personalToken,
   setMember,
   setUpWorkspace,
@@ -61,6 +62,8 @@ test("each condition includes or excludes matches across teams with the same sta
   const lead = await addUser(w, "lead");
   const eng = await createProject(w, lead.credentials, "ENG");
   const ops = await createProject(w, lead.credentials, "OPS");
+  await joinAsOwner(w, eng.key);
+  await joinAsOwner(w, ops.key);
   const project = result(
     await outcomes(w, w.admin).create({
       name: "Release",
@@ -157,6 +160,8 @@ test("a preview matches the reader's active teams and treats unavailable IDs ali
   const agent = await addAgent(w, "bot");
   const eng = await createProject(w, both.credentials, "ENG");
   const ops = await createProject(w, both.credentials, "OPS");
+  await joinAsOwner(w, eng.key);
+  await joinAsOwner(w, ops.key);
   await setMember(w, "ENG", one.id);
   await setMember(w, "ENG", agent.id);
   const key = await personalToken(w, one.credentials, ["read"]);
