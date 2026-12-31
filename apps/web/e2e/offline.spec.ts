@@ -611,6 +611,7 @@ test("a comment written offline waits through a reload and is sent once back onl
   await expect
     .poll(() => savedOutsideTheAppShell(page))
     .toContain(`/api/v1/tasks/${task.identifier}`);
+  await expect(page.getByLabel("Comment", { exact: true })).toBeEditable();
   if (browserName === "firefox") await context.unrouteAll();
   await setWorkerOffline(context, true);
   await expect(offlineBanner(page)).toBeVisible();
@@ -2015,6 +2016,8 @@ test.describe("projects offline", () => {
     await expect(page.getByRole("link", { name: projectName })).toBeVisible();
     await page.getByRole("link", { name: projectName }).click();
     await expect(page.getByLabel("Project name")).toHaveValue(projectName);
+    const description = page.getByRole("textbox", { name: "Description" });
+    await expect(description).toBeEditable();
     await expect(page.getByText(updateBody)).toBeVisible();
     await expect(page.getByRole("link", { name: taskTitle })).toBeVisible();
     await untilTheWorkerHasSaved(page, unsaved, [
@@ -2030,9 +2033,7 @@ test.describe("projects offline", () => {
     await expect(offlineBanner(page)).toBeVisible();
     await expect(page.getByLabel("Project name")).toHaveValue(projectName);
     await expect(page.getByLabel("Project name")).toBeEditable();
-    await expect(
-      page.getByRole("textbox", { name: "Description" }),
-    ).toBeEditable();
+    await expect(description).toBeEditable();
     await expect(page.getByText(updateBody)).toBeVisible();
     await expect(page.getByRole("link", { name: taskTitle })).toBeVisible();
     for (const name of [

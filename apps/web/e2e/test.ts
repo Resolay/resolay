@@ -4,6 +4,11 @@ import {
   test as base,
   type Route,
 } from "@playwright/test";
+import {
+  assertNoSharedPersonalDisplays,
+  type TestDatabase,
+  withTestDatabase,
+} from "./database.ts";
 import { forwardedFor, ownAddress, serverUrl } from "./instance.ts";
 
 export * from "@playwright/test";
@@ -41,7 +46,21 @@ export function fetchFromItsOwnAddress(
 
 export const withoutPushManager = "delete window.PushManager";
 
-export const test = base.extend<{ resetDelays: undefined }>({
+export const test = base.extend<
+  { resetDelays: undefined; sharedPersonalDisplays: undefined },
+  { displayDatabase: TestDatabase }
+>({
+  displayDatabase: [
+    async ({ browserName: _browserName }, use) => withTestDatabase(use),
+    { scope: "worker" },
+  ],
+  sharedPersonalDisplays: [
+    async ({ displayDatabase }, use) => {
+      await use(undefined);
+      await assertNoSharedPersonalDisplays(displayDatabase);
+    },
+    { auto: true },
+  ],
   resetDelays: [
     async ({ browserName: _browserName }, use) => {
       if (process.env.E2E_DELAY_SEED)

@@ -5,6 +5,7 @@ import {
   createTaskRoute,
   getOutcomeRoute,
   meRoute,
+  setProjectMemberRoute,
   updateOutcomeRoute,
 } from "@resolay/schema";
 import { answered, returnToWindow, stopFollowingChanges } from "./api.ts";
@@ -108,8 +109,12 @@ test("create, filter, edit, remove a team with tasks, archive and restore", asyn
   const onlyFirst = await api.request(createOutcomeRoute, {
     body: { name: `Coast only ${suffix}`, leadTeamId: first.id },
   });
-  const me = await api.request(meRoute);
-  await openSignedIn(page, api, `/projects?team=${first.key}`);
+  const reader = await newReader(api, first);
+  await api.request(setProjectMemberRoute, {
+    params: { key: second.key, actorId: reader.user.id },
+    body: { role: "member" },
+  });
+  await openSignedIn(page, reader.api, `/projects?team=${first.key}`);
   const excluded = page.getByRole("link", { name: onlyFirst.name });
   await expect(excluded).toBeVisible();
   await page.getByRole("button", { name: "Create project" }).first().click();
@@ -169,7 +174,7 @@ test("create, filter, edit, remove a team with tasks, archive and restore", asyn
   });
   await patch(async () => {
     await page.getByRole("button", { name: "Lead: No lead" }).click();
-    await page.getByRole("menuitem", { name: me.displayName }).click();
+    await page.getByRole("menuitem", { name: reader.user.displayName }).click();
   });
   await patch(async () => {
     await page
@@ -1369,6 +1374,7 @@ test("status changes refresh progress on the project, its board, its list and af
   page,
 }) => {
   const { api, project } = await workspace();
+  const reader = await newReader(api, project);
   const outcome = await api.request(createOutcomeRoute, {
     body: {
       name: `Progress ${uniqueSuffix(8)}`,
@@ -1382,7 +1388,7 @@ test("status changes refresh progress on the project, its board, its list and af
       title: "Measure progress",
     },
   });
-  await openSignedIn(page, api, "/projects");
+  await openSignedIn(page, reader.api, "/projects");
   const row = page.getByRole("row").filter({ hasText: outcome.name });
   await row.getByRole("link").click();
   const path = new RegExp(`/outcomes/${outcome.id}$`);

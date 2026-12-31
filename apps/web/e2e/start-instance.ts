@@ -160,7 +160,7 @@ export type Instance = {
   listenUrl: URL;
   databaseUrl: string;
   secretKey: string;
-  stop: () => Promise<void>;
+  stop: (afterServerStops?: () => Promise<void>) => Promise<void>;
 };
 
 export async function startInstance(
@@ -176,10 +176,14 @@ export async function startInstance(
     ...options,
     port: target,
   });
-  const stop = async () => {
+  const stop: Instance["stop"] = async (afterServerStops) => {
     proxy?.close();
     await stopProcess(server.process);
-    await postgres.stop();
+    try {
+      await afterServerStops?.();
+    } finally {
+      await postgres.stop();
+    }
   };
   const listenUrl = new URL(`http://127.0.0.1:${port}`);
   try {

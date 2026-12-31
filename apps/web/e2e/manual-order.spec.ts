@@ -337,10 +337,11 @@ for (const width of [1280, 390]) {
     test("chooses Manual, opens the move menu and hides handles when selecting", async ({
       page,
     }, info) => {
-      const { api, path, task } = await setup();
+      const { api, team, path, task } = await setup();
+      const reader = await newReader(api, team);
       const a = await task("Plan the first delivery with the team");
       const b = await task("Review the next set of tasks");
-      await openSignedIn(page, api, path);
+      await openSignedIn(page, reader.api, path);
       const row = page.getByRole("listitem").filter({
         has: page.getByRole("link", { name: `${b.identifier} ${b.title}` }),
       });
