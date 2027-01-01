@@ -461,8 +461,9 @@ export async function lockOutcomeWrite(
   const caller = await callerInSnapshot(tx, holding);
   if (!caller) return null;
 
-  const original =
-    id && requested && (await participatingTeams(tx, caller, id));
+  const participating = id && (await participatingTeams(tx, caller, id));
+  if (participating && !participating.size) return null;
+  const original = requested && participating;
   await lockTaskGraph(tx);
 
   const linked = id
