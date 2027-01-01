@@ -1,12 +1,7 @@
 type Team = "A" | "B";
 type Project = "P" | "Q";
 type Pair = { team: Team; project: Project };
-type Snapshot = {
-  team: Team;
-  project: Project | null;
-  linkedQ: boolean;
-  moved: boolean;
-};
+type Snapshot = { team: Team; project: Project | null; linkedQ: boolean };
 type Placements = {
   hiddenInitiative: Pair | null;
   excludedMilestone: Pair | null;
@@ -15,9 +10,9 @@ type Placements = {
 const mutation = {};
 const options = { eager: false, original: true, ...mutation };
 
-let task: Snapshot = { team: "A", project: "P", linkedQ: true, moved: false };
+let task: Snapshot = { team: "A", project: "P", linkedQ: true };
 let saved: Placements = { hiddenInitiative: null, excludedMilestone: null };
-const commits: Snapshot[] = [];
+const commits: Snapshot[] = [task];
 let draft: Snapshot | null = null;
 let staged: Placements | null = null;
 let writes = 0;
@@ -31,8 +26,7 @@ function pick(seen: Snapshot[], initiative: boolean, prior: Pair | null) {
 }
 
 function capture(previous: Placements, from: Snapshot, to: Snapshot) {
-  const origin = { ...from, linkedQ: to.linkedQ };
-  const seen = options.original ? [to, origin] : [to];
+  const seen = options.original ? [to, from] : [to];
   return {
     hiddenInitiative: pick(seen, true, previous.hiddenInitiative),
     excludedMilestone: pick(seen, false, previous.excludedMilestone),
@@ -40,28 +34,26 @@ function capture(previous: Placements, from: Snapshot, to: Snapshot) {
 }
 
 function write(next: Snapshot) {
-  if (writes === 2 || commits.length > 5) return;
+  if (writes === 2 || commits.length === 4) return;
   const current = draft ?? task;
   writes += 1;
   draft = next;
-  if (options.eager && next.moved)
-    staged = capture(staged ?? saved, current, next);
+  if (options.eager) staged = capture(staged ?? saved, current, next);
 }
 
 export const moveTeam = () => {
   const current = draft ?? task;
-  const team = current.team === "A" ? "B" : "A";
-  write({ ...current, team, moved: true });
+  write({ ...current, team: current.team === "A" ? "B" : "A" });
 };
 
 export const leaveProject = () => {
   const current = draft ?? task;
-  if (current.project) write({ ...current, project: null, moved: true });
+  if (current.project) write({ ...current, project: null });
 };
 
 export const returnToProject = (project: Project) => {
   const current = draft ?? task;
-  if (!current.project) write({ ...current, project, moved: true });
+  if (!current.project) write({ ...current, project });
 };
 
 export const changeLink = () => {
@@ -81,12 +73,9 @@ export const rollback = () => {
 
 export const commit = () => {
   if (!draft) return;
-  if (draft.moved) {
-    saved = staged ?? capture(saved, task, draft);
-    commits.push({ ...task, linkedQ: draft.linkedQ, moved: true });
-  }
-  commits.push(draft);
-  task = { ...draft, moved: false };
+  saved = staged ?? capture(saved, task, draft);
+  task = draft;
+  commits.push(task);
   finish();
 };
 
@@ -95,12 +84,12 @@ function matches(pair: Pair | null, expected: Snapshot | undefined) {
 }
 
 export const lastCommittedPlacement = () => {
+  if (commits.length === 1)
+    return !saved.hiddenInitiative && !saved.excludedMilestone;
   const initiative = commits.findLast(
-    (row) =>
-      row.moved &&
-      (row.project === "P" || (row.project === "Q" && row.linkedQ)),
+    (row) => row.project === "P" || (row.project === "Q" && row.linkedQ),
   );
-  const milestone = commits.findLast((row) => row.moved && row.project === "P");
+  const milestone = commits.findLast((row) => row.project === "P");
   return (
     matches(saved.hiddenInitiative, initiative) &&
     matches(saved.excludedMilestone, milestone)

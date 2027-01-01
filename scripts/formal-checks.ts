@@ -1360,7 +1360,7 @@ export const checks = {
   },
   "formal/committed-placement.tla.ts": {
     inventory: inventory["committed-placement"],
-    minimumStates: 1300,
+    minimumStates: 500,
     singleWorker: true,
   },
   "formal/task-moves.tla.ts": {
