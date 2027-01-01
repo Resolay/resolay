@@ -41875,7 +41875,7 @@
     },
     "/mcp": {
       "post": {
-        "description": "Serves every Resolay MCP tool over the MCP Streamable HTTP transport, without sessions. The body is one MCP JSON-RPC message, sent with `Accept: application/json, text/event-stream`. Each tool call is an API call of the caller, under the token's scopes and the caller's permissions.",
+        "description": "Serves every Resolay MCP tool, and saved views, Projects, and Teams as MCP resources, over the MCP Streamable HTTP transport, without sessions. The body is one MCP JSON-RPC message, sent with `Accept: application/json, text/event-stream`. Each tool call, page of resources, and resource read is an API call of the caller, under the token's scopes and the caller's permissions.",
         "security": [
           {
             "bearerAuth": []
@@ -41895,7 +41895,7 @@
         },
         "responses": {
           "200": {
-            "description": "The JSON-RPC answer, as `application/json`. A tool the API refuses answers with `isError` and the API's problem.",
+            "description": "The JSON-RPC answer, as `application/json`. A tool the API refuses answers with `isError` and the API's problem. A refused resource request answers with a JSON-RPC error.",
             "content": {
               "application/json": {
                 "schema": {
@@ -41994,7 +41994,7 @@
     },
     "/mcp/readonly": {
       "post": {
-        "description": "Serves the Resolay MCP tools that only read over the MCP Streamable HTTP transport, without sessions. The body is one MCP JSON-RPC message, sent with `Accept: application/json, text/event-stream`. Each tool call is an API call of the caller, under the token's scopes and the caller's permissions.",
+        "description": "Serves the Resolay MCP tools that only read, and saved views, Projects, and Teams as MCP resources, over the MCP Streamable HTTP transport, without sessions. The body is one MCP JSON-RPC message, sent with `Accept: application/json, text/event-stream`. Each tool call, page of resources, and resource read is an API call of the caller, under the token's scopes and the caller's permissions.",
         "security": [
           {
             "bearerAuth": []
@@ -42014,7 +42014,7 @@
         },
         "responses": {
           "200": {
-            "description": "The JSON-RPC answer, as `application/json`. A tool the API refuses answers with `isError` and the API's problem.",
+            "description": "The JSON-RPC answer, as `application/json`. A tool the API refuses answers with `isError` and the API's problem. A refused resource request answers with a JSON-RPC error.",
             "content": {
               "application/json": {
                 "schema": {

@@ -1,5 +1,9 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { text } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -8,16 +12,23 @@ import {
   ActorSummary,
   Comment,
   Me,
+  type ProblemSlug,
   page,
+  problemType,
+  type SavedView,
   Status,
   Workspace,
 } from "@resolay/schema";
 import { describe, expect, onTestFinished, test } from "vitest";
-import { listen, send } from "./client.ts";
+import { lockUserAccount } from "../src/db/locks.ts";
+import { type Credentials, listen, send } from "./client.ts";
+import { requestDuringChange } from "./during-lock.ts";
 import {
   addAgentCreatedBy,
   agentToken,
+  changeVisibility,
   createProject,
+  personalToken,
   setMember,
   setUpWorkspace,
 } from "./fixtures.ts";
@@ -29,10 +40,11 @@ const resolay = [
   fileURLToPath(new URL("src/main.ts", cliPackage)),
 ];
 
-function run(args: string[], env: Record<string, string> = {}) {
+function run(args: string[], env: Record<string, string> = {}, input = "") {
   return spawnSync(process.execPath, [...resolay, ...args], {
     encoding: "utf8",
     env,
+    input,
   });
 }
 
@@ -239,4 +251,645 @@ describe("the resolay CLI", { timeout: 20_000 }, () => {
       expect(ran.stderr).toContain("resolay mcp");
     },
   );
+});
+
+async function runAsync(
+  args: string[],
+  env: Record<string, string>,
+  input = "",
+) {
+  const child = spawn(process.execPath, [...resolay, ...args], {
+    env,
+    timeout: 15_000,
+  });
+  child.stdin.end(input);
+  const [stdout, stderr, [status]] = await Promise.all([
+    text(child.stdout),
+    text(child.stderr),
+    once(child, "close"),
+  ]);
+  return { status, stdout, stderr };
+}
+
+async function readers() {
+  const workspace = await setUpWorkspace();
+  const { app, admin } = workspace;
+  const mia = await person(workspace, "mia");
+  const zoe = await person(workspace, "zoe");
+  const coder = await addAgentCreatedBy(workspace, mia, "coder");
+  const team = await createProject(workspace, admin, "ENG");
+  const hidden = await createProject(workspace, zoe.credentials, "HID");
+  const open = await createProject(workspace, zoe.credentials, "OPEN");
+  await changeVisibility(workspace, zoe.credentials, "OPEN", "public");
+  for (const { id } of [mia, coder]) await setMember(workspace, "ENG", id);
+  const asMia = await personalToken(workspace, mia.credentials, ["read"]);
+  const asWriter = await personalToken(workspace, mia.credentials, [
+    "read",
+    "tasks:write",
+  ]);
+  const asAdmin = await personalToken(workspace, admin, [
+    "read",
+    "tasks:write",
+    "admin",
+  ]);
+  const asCoder = await agentToken(workspace, coder);
+  const url = await listen(app);
+  const create = async (as: Credentials, path: string, body: object) => {
+    const sent = await send(app, "POST", `/api/v1/${path}`, { as, body });
+    expect(sent.status, sent.text).toBe(201);
+    return sent.body as { id: string };
+  };
+  const api = async (as: Credentials, path: string, status = 200) => {
+    const headers = { "Resolay-Client": "mcp" };
+    const sent = await send(app, "GET", `/api/v1/${path}`, { as, headers });
+    expect(sent.status, sent.text).toBe(status);
+    return sent.body as { data: { id: string }[]; nextCursor: string | null };
+  };
+  const withToken = ({ secret }: { secret: string }) => ({
+    RESOLAY_URL: url,
+    RESOLAY_TOKEN: secret,
+  });
+  return {
+    workspace,
+    miaId: mia.id,
+    app,
+    team,
+    hidden,
+    open,
+    admin,
+    mia: { as: asMia, env: withToken(asMia) },
+    writer: { as: asWriter, env: withToken(asWriter) },
+    privileged: { as: asAdmin, env: withToken(asAdmin) },
+    coder: {
+      as: asCoder,
+      env: {
+        RESOLAY_URL: url,
+        RESOLAY_CLIENT_ID: coder.clientId,
+        RESOLAY_CLIENT_SECRET: coder.clientSecret,
+      },
+    },
+    zoe: zoe.credentials,
+    create,
+    api,
+  };
+}
+
+async function read(args: string[], env: Record<string, string>) {
+  const ran = await runAsync(args, env);
+  expect(ran, args.join(" ")).toMatchObject({ status: 0, stderr: "" });
+  expect(ran.stdout.trimEnd().split("\n")).toHaveLength(1);
+  return JSON.parse(ran.stdout) as Awaited<
+    ReturnType<Awaited<ReturnType<typeof readers>>["api"]>
+  >;
+}
+
+describe("reading views and projects", { timeout: 60_000 }, () => {
+  test("view list and view get print what the API answers a person and an agent", async () => {
+    const { team, mia, coder, admin, create, api } = await readers();
+    const shared = { name: "Shared", shared: true };
+    const own = await create(admin, "views", { ...shared, teamId: team.id });
+    const wide = await create(admin, "workspace-views", shared);
+    for (const { as, env } of [mia, coder])
+      for (const [args, path] of [
+        [["list"], "views"],
+        [["list", "--team", "ENG"], "views?team=ENG"],
+        [["list", "--workspace"], "workspace-views"],
+        [["get", own.id], `views/${own.id}`],
+        [["get", wide.id, "--workspace"], `workspace-views/${wide.id}`],
+      ] as const)
+        expect(await read(["view", ...args], env)).toEqual(await api(as, path));
+  });
+
+  test("view list prints one page, and its cursor leads through every view once", async () => {
+    const { team, mia, admin, create, api } = await readers();
+    for (const [path, flags] of [
+      ["views", []],
+      ["workspace-views", ["--workspace"]],
+    ] as const) {
+      for (const name of ["A", "B", "C"])
+        await create(admin, path, {
+          name,
+          shared: true,
+          ...(path === "views" && { teamId: team.id }),
+        });
+      const ids: string[] = [];
+      let cursor: string | null = null;
+      for (const left of [2, 1, 0]) {
+        const next: string[] = cursor === null ? [] : ["--cursor", cursor];
+        const args = ["view", "list", ...flags, "--limit", "1", ...next];
+        const page = await read(args, mia.env);
+        expect(page.data).toHaveLength(1);
+        expect(page.nextCursor === null).toBe(left === 0);
+        ids.push(...page.data.map(({ id }) => id));
+        cursor = page.nextCursor;
+      }
+      const all = await api(mia.as, path);
+      expect(ids).toEqual(all.data.map(({ id }) => id));
+    }
+  });
+
+  test("project list and project get print the projects that several teams share", async () => {
+    const { app, team, mia, admin, create, api } = await readers();
+    for (const state of ["planned", "started", "paused"])
+      await create(admin, "outcomes", {
+        name: state,
+        state,
+        leadTeamId: team.id,
+      });
+    const old = await create(admin, "outcomes", {
+      name: "Old",
+      leadTeamId: team.id,
+    });
+    await send(app, "POST", `/api/v1/outcomes/${old.id}/archive`, {
+      as: admin,
+    });
+    for (const [args, path, count] of [
+      [["list", "--time-zone", "Asia/Tokyo"], "?timeZone=Asia/Tokyo", 3],
+      [
+        ["list", "--state", "planned", "--state", "started", "--team", "ENG"],
+        "?state=planned&state=started&team=ENG",
+        2,
+      ],
+      [["list", "--archived"], "?archived=true", 1],
+    ] as const) {
+      const page = await read(["project", ...args], mia.env);
+      expect(page.data).toHaveLength(count);
+      expect(page).toEqual(await api(mia.as, `outcomes${path}`));
+    }
+    expect(
+      await read(["project", "get", old.id, "--time-zone", "UTC"], mia.env),
+    ).toEqual(await api(mia.as, `outcomes/${old.id}?timeZone=UTC`));
+  });
+
+  test("an admin key reads only joined teams, and a hidden ID fails like an unknown one", async () => {
+    const { hidden, open, privileged, zoe, create, api } = await readers();
+    const shared = { name: "Shared", shared: true };
+    const unknown = "00000000-0000-4000-8000-000000000000";
+    const project = { name: "Hidden", leadTeamId: hidden.id };
+    const { id: projectId } = await create(zoe, "outcomes", project);
+    const views = [
+      await create(zoe, "views", { ...shared, teamId: hidden.id }),
+      await create(zoe, "views", { ...shared, teamId: open.id }),
+    ];
+    for (const [args, path] of [
+      ...views.map(({ id }) => [["view", "get", id], `views/${id}`] as const),
+      [["view", "get", unknown], `views/${unknown}`],
+      [["view", "list", "--team", "HID"], "views?team=HID"],
+      [["project", "get", projectId], `outcomes/${projectId}`],
+    ] as const) {
+      const ran = await runAsync([...args], privileged.env);
+      expect(ran).toMatchObject({ status: 1, stdout: "" });
+      expect(JSON.parse(ran.stderr)).toEqual(
+        await api(privileged.as, path, 404),
+      );
+    }
+    for (const kind of ["view", "project"])
+      expect((await read([kind, "list"], privileged.env)).data).toEqual([]);
+  });
+
+  test("control characters are escaped, and a failure prints no secret", async () => {
+    const { admin, mia, create, api } = await readers();
+    const body = { name: "A\u009b31m\u202eB", shared: true };
+    const { id } = await create(admin, "workspace-views", body);
+    const args = ["view", "get", id, "--workspace"];
+    const ran = await runAsync(args, mia.env);
+    expect(ran.stdout).toContain("A\\u009b31m\\u202eB");
+    expect(JSON.parse(ran.stdout)).toEqual(
+      await api(mia.as, `workspace-views/${id}`),
+    );
+    const secret = { RESOLAY_TOKEN: "rsp_hush", RESOLAY_HEADERS: "x-key=hush" };
+    for (const env of [{}, { RESOLAY_URL: "http://127.0.0.1:1" }]) {
+      const failed = await runAsync(args, { ...mia.env, ...secret, ...env });
+      expect(failed).toMatchObject({ status: 1, stdout: "" });
+      expect(JSON.parse(failed.stderr)).toHaveProperty("title");
+      expect(failed.stderr).not.toMatch(/hush|x-key|127\.0\.0\.1/);
+    }
+  });
+
+  test.each([
+    [["view", "get", ".."], "at id"],
+    [["view", "get"], "one ID"],
+    [["project", "get", "ENG"], "at id"],
+    [["view", "list", "--workspace", "--team", "ENG"], '"team"'],
+    [["view", "list", "--limit", "201"], "at limit"],
+    [["project", "list", "--state", "open"], "at state"],
+    [["project", "list", "--all"], "--all"],
+    [["view", "delete"], "view delete"],
+    [["team", "get"], "one team key"],
+    [["team", "get", "ENG", "OPS"], "one team key"],
+    [["team", "get", "eng"], "at key"],
+    [["team", "list", "--team", "ENG"], "'--team'"],
+    [["team", "list", "--limit", "201"], "at limit"],
+    [["team", "create"], "team create"],
+  ])("%j is refused before any request and names %s", (args, named) => {
+    const ran = run(args);
+    expect(ran).toMatchObject({ status: 2, stdout: "" });
+    expect(ran.stderr).toContain(named);
+  });
+
+  test.each(["view", "team"])("%s --help prints the usage", (resource) => {
+    const ran = run([resource, "list", "--help"]);
+    expect(ran).toMatchObject({ status: 0, stderr: "" });
+    expect(ran.stdout).toContain("resolay project get");
+    expect(ran.stdout).toContain("resolay team get");
+  });
+});
+
+type Reply = { status: number; type: string; body: string };
+
+async function relay(url: string, change: (reply: Reply) => Reply | null) {
+  const keys: unknown[] = [];
+  const server = createServer(async (request, response) => {
+    keys.push(request.headers["idempotency-key"]);
+    const headers = new Headers();
+    for (const name of [
+      "authorization",
+      "content-type",
+      "idempotency-key",
+      "if-match",
+      "resolay-client",
+    ]) {
+      const value = request.headers[name];
+      if (typeof value === "string") headers.set(name, value);
+    }
+    const sent = await text(request);
+    const answer = await fetch(`${url}${request.url}`, {
+      method: request.method ?? "GET",
+      headers,
+      ...(sent && { body: sent }),
+    });
+    const reply = change({
+      status: answer.status,
+      type: answer.headers.get("content-type") ?? "",
+      body: await answer.text(),
+    });
+    if (!reply) {
+      response.destroy();
+      return;
+    }
+    response.writeHead(reply.status, { "content-type": reply.type });
+    response.end(reply.body);
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  onTestFinished(() => void server.close());
+  const { port } = server.address() as AddressInfo;
+  return { url: `http://127.0.0.1:${port}`, keys };
+}
+
+async function dropFirstAnswer(url: string) {
+  let dropped = false;
+  const relayed = await relay(url, (reply) => {
+    if (dropped) return reply;
+    dropped = true;
+    return null;
+  });
+  return relayed.url;
+}
+
+type Ran = Awaited<ReturnType<typeof runAsync>>;
+
+function saved(ran: Ran) {
+  expect(ran).toMatchObject({ status: 0, stderr: "" });
+  return JSON.parse(ran.stdout) as SavedView;
+}
+
+function expectRefusal(ran: Ran, slug: ProblemSlug, more: object = {}) {
+  expect(ran).toMatchObject({ status: 1, stdout: "" });
+  const problem = JSON.parse(ran.stderr);
+  expect(problem).toMatchObject({ type: problemType(slug), ...more });
+  expect(problem).not.toHaveProperty("result");
+}
+
+describe("reading teams", { timeout: 60_000 }, () => {
+  function expectProblem(ran: Ran, problem: unknown) {
+    expect(ran).toMatchObject({ status: 1, stdout: "" });
+    expect(JSON.parse(ran.stderr)).toEqual(problem);
+  }
+
+  test("team list and team get print only joined teams to a person, an agent and an admin key", async () => {
+    const { app, mia, coder, privileged, api } = await readers();
+    for (const [{ as, env }, keys] of [
+      [mia, ["ENG"]],
+      [coder, ["ENG"]],
+      [privileged, ["ACM", "ENG"]],
+    ] as const) {
+      const listed = await read(["team", "list"], env);
+      expect(listed).toEqual(await api(as, "teams"));
+      expect(listed.data).toMatchObject(keys.map((key) => ({ key })));
+      expect(await read(["team", "get", "ENG"], env)).toEqual(
+        await api(as, "teams/ENG"),
+      );
+      for (const key of ["HID", "OPEN", "GONE"])
+        expectProblem(
+          await runAsync(["team", "get", key], env),
+          await api(as, `teams/${key}`, 404),
+        );
+    }
+    const as = privileged.as;
+    const visit = await send(app, "GET", "/api/v1/teams/OPEN", { as });
+    expect(visit.status).toBe(200);
+  });
+
+  test("team list pages name every team once when one is created in between", async () => {
+    const { workspace, admin, privileged, api } = await readers();
+    const { as, env } = privileged;
+    const list = ["team", "list", "--limit", "1"];
+    const first = await read(list, env);
+    await createProject(workspace, admin, "NEW");
+    const second = await read(
+      [...list, "--cursor", `${first.nextCursor}`],
+      env,
+    );
+    const last = await read([...list, "--cursor", `${second.nextCursor}`], env);
+    expect([first, second, last]).toMatchObject([
+      { data: [{ key: "ACM" }] },
+      { data: [{ key: "ENG" }] },
+      { data: [{ key: "NEW" }], nextCursor: null },
+    ]);
+    expectProblem(
+      await runAsync(["team", "list", "--cursor", "nope"], env),
+      await api(as, "teams?cursor=nope", 400),
+    );
+  });
+
+  test("team get with a former key prints the team with its current key", async () => {
+    const { app, admin, mia, api } = await readers();
+    const before = await read(["team", "get", "ENG"], mia.env);
+    const key = "CORE";
+    const renamed = await send(app, "PATCH", "/api/v1/teams/ENG", {
+      as: admin,
+      body: { key },
+    });
+    expect(renamed.status, renamed.text).toBe(200);
+    const after = await read(["team", "get", "ENG"], mia.env);
+    expect(after).toEqual({ ...before, key });
+    expect(after).toEqual(await api(mia.as, "teams/CORE"));
+    expect((await read(["team", "list"], mia.env)).data).toEqual([after]);
+  });
+
+  test("a key without read gets the API's refusal from team list and team get", async () => {
+    const { workspace, zoe, mia, api } = await readers();
+    const as = await personalToken(workspace, zoe, ["comments:write"]);
+    const env = { ...mia.env, RESOLAY_TOKEN: as.secret };
+    for (const [args, path] of [
+      [["list"], "teams"],
+      [["get", "HID"], "teams/HID"],
+    ] as const)
+      expectProblem(
+        await runAsync(["team", ...args], env),
+        await api(as, path, 403),
+      );
+  });
+
+  test("team list counts a team of a newer server that it skips", async () => {
+    const { privileged } = await readers();
+    const { url } = await relay(privileged.env.RESOLAY_URL, (reply) => ({
+      ...reply,
+      body: reply.body.replace('"private"', '"later"'),
+    }));
+    const env = { ...privileged.env, RESOLAY_URL: url };
+    expect(await read(["team", "list"], env)).toMatchObject({
+      data: [{ key: "ENG" }],
+      nextCursor: null,
+      unreadableCount: 1,
+    });
+  });
+});
+
+const priority = (value: string) => ({
+  field: "priority",
+  operator: "is",
+  values: [value],
+});
+const mine = { field: "assignee", operator: "is", values: ["me"] };
+
+describe.each([
+  { path: "views", flags: [] },
+  { path: "workspace-views", flags: ["--workspace"] },
+])("saving $path", { timeout: 60_000 }, ({ path, flags }) => {
+  const inTeam = path === "views";
+
+  async function writers() {
+    const at = await readers();
+    const body = {
+      name: "Open",
+      filter: [priority("1"), mine],
+      ...(inTeam && { teamId: at.team.id }),
+    };
+    const create = (env: Record<string, string>, key: string, input: object) =>
+      runAsync(
+        ["view", "create", ...flags, "--idempotency-key", key],
+        env,
+        JSON.stringify(input),
+      );
+    const update = (
+      env: Record<string, string>,
+      id: string,
+      version: number,
+      input: object,
+    ) =>
+      runAsync(
+        ["view", "update", id, ...flags, "--if-match", String(version)],
+        env,
+        JSON.stringify(input),
+      );
+    const stored = (as: Credentials, id: string) => at.api(as, `${path}/${id}`);
+    return { ...at, body, save: { create, update }, stored };
+  }
+
+  test("view create saves a personal view, and view update changes only the fields it names", async () => {
+    const { writer, body, save, stored } = await writers();
+    const made = saved(await save.create(writer.env, "new", body));
+    expect(made).toMatchObject({ ...body, shared: false, version: 1 });
+    expect(await stored(writer.as, made.id)).toEqual({
+      ...made,
+      personalDisplay: {},
+    });
+    const filter = [priority("2")];
+    const next = saved(await save.update(writer.env, made.id, 1, { filter }));
+    expect(next).toEqual({
+      ...made,
+      filter: inTeam ? filter : [...filter, mine],
+      personalDisplay: {},
+      version: 2,
+      updatedAt: expect.any(String),
+    });
+    expect(await stored(writer.as, made.id)).toEqual(next);
+  });
+
+  test("a create repeated after a lost answer saves one view", async () => {
+    const { writer, body, save, api } = await writers();
+    const url = await dropFirstAnswer(writer.env.RESOLAY_URL);
+    const env = { ...writer.env, RESOLAY_URL: url };
+    const lost = await save.create(env, "once", body);
+    expect(lost).toMatchObject({ status: 1, stdout: "" });
+    expect(JSON.parse(lost.stderr)).toEqual({
+      title: expect.any(String),
+      result: "unknown",
+    });
+    const before = await api(writer.as, path);
+    const repeated = saved(await save.create(env, "once", body));
+    expect(before.data).toMatchObject([{ id: repeated.id }]);
+    const other = { ...body, name: "Other" };
+    expectRefusal(
+      await save.create(env, "once", other),
+      "idempotency-key-reused",
+    );
+    expect(await api(writer.as, path)).toEqual(before);
+  });
+
+  test("a create whose key is still running is unknown, and no other key is sent", async () => {
+    const { workspace, miaId, writer, body, save, api } = await writers();
+    const { url, keys } = await relay(writer.env.RESOLAY_URL, (reply) => reply);
+    const env = { ...writer.env, RESOLAY_URL: url };
+    const first = await requestDuringChange(workspace, {
+      lock: (tx) => lockUserAccount(tx, miaId, "change"),
+      request: () => save.create(writer.env, "once", body),
+      timeout: 15_000,
+      beforeCommit: async () => {
+        const second = await save.create(env, "once", body);
+        expect(second).toMatchObject({ status: 1, stdout: "" });
+        expect(JSON.parse(second.stderr)).toMatchObject({
+          type: problemType("idempotency-key-in-use"),
+          result: "unknown",
+        });
+        expect(keys).toEqual(["once"]);
+      },
+    });
+    const made = saved(first);
+    expect(saved(await save.create(env, "once", body)).id).toBe(made.id);
+    expect((await api(writer.as, path)).data).toMatchObject([{ id: made.id }]);
+  });
+
+  test("a create answered with 408 or 503 is unknown, and the view was saved once", async () => {
+    const { writer, body, save, api } = await writers();
+    for (const status of [408, 503]) {
+      const key = `status-${status}`;
+      const before = (await api(writer.as, path)).data.length;
+      const { url, keys } = await relay(writer.env.RESOLAY_URL, () => ({
+        status,
+        type: "text/html",
+        body: "",
+      }));
+      const env = { ...writer.env, RESOLAY_URL: url };
+      const ran = await save.create(env, key, body);
+      expect(ran).toMatchObject({ status: 1, stdout: "" });
+      expect(JSON.parse(ran.stderr)).toMatchObject({
+        status,
+        result: "unknown",
+      });
+      expect(keys).toEqual([key]);
+      saved(await save.create(writer.env, key, body));
+      expect((await api(writer.as, path)).data).toHaveLength(before + 1);
+    }
+  });
+
+  test("view list counts the views of a newer server that it skips, and the cursor goes on", async () => {
+    const { writer, body, api, create } = await writers();
+    for (const name of ["A", "B", "C"])
+      await create(writer.as, path, { ...body, name });
+    const [newest, middle, oldest] = (await api(writer.as, path)).data;
+    const { url } = await relay(writer.env.RESOLAY_URL, (reply) => {
+      const page = JSON.parse(reply.body) as { data: { id: string }[] };
+      const data = page.data.map((view) =>
+        view.id === newest?.id ? { ...view, viewType: "timeline" } : view,
+      );
+      return { ...reply, body: JSON.stringify({ ...page, data }) };
+    });
+    const env = { ...writer.env, RESOLAY_URL: url };
+    const list = ["view", "list", ...flags, "--limit", "2"];
+    const page = await read(list, env);
+    expect(page).toEqual({
+      data: [middle],
+      nextCursor: expect.any(String),
+      unreadableCount: 1,
+    });
+    expect(
+      await read([...list, "--cursor", `${page.nextCursor}`], env),
+    ).toEqual({ data: [oldest], nextCursor: null });
+  });
+
+  test("an update with an old version changes nothing, also after a lost answer", async () => {
+    const { writer, body, save, stored, create } = await writers();
+    const { id } = await create(writer.as, path, body);
+    const url = await dropFirstAnswer(writer.env.RESOLAY_URL);
+    const env = { ...writer.env, RESOLAY_URL: url };
+    const lost = await save.update(env, id, 1, { name: "Now" });
+    expect(lost).toMatchObject({ status: 1, stdout: "" });
+    expect(JSON.parse(lost.stderr)).toHaveProperty("result", "unknown");
+    const before = await stored(writer.as, id);
+    expect(before).toMatchObject({ name: "Now", version: 2 });
+    for (const name of ["Now", "Later"])
+      expectRefusal(
+        await save.update(env, id, 1, { name }),
+        "precondition-failed",
+        { version: 2 },
+      );
+    expect(await stored(writer.as, id)).toEqual(before);
+  });
+
+  test("a read-only key, an agent and an admin key get no more than the API allows over MCP", async () => {
+    const at = await writers();
+    const { mia, coder, privileged, body, save, api, create } = at;
+    const own = await create(at.writer.as, path, body);
+    const agents = await create(coder.as, path, body);
+    const before = await api(coder.as, path);
+    const beforeMine = await api(mia.as, path);
+    const personalDisplay = { layout: "board" };
+    const wide = inTeam
+      ? { ...body, teamId: at.open.id }
+      : { ...body, shared: true };
+    const [created, updated, display, widened] = await Promise.all([
+      save.create(mia.env, "a", body),
+      save.update(mia.env, own.id, 1, { name: "Changed" }),
+      save.update(coder.env, agents.id, 1, { personalDisplay }),
+      save.create(privileged.env, "b", wide),
+    ]);
+    for (const ran of [created, updated, display])
+      expectRefusal(ran, "forbidden");
+    expectRefusal(widened, inTeam ? "not-found" : "forbidden");
+    expect(await api(coder.as, path)).toEqual(before);
+    expect(await api(mia.as, path)).toEqual(beforeMine);
+    expect((await api(privileged.as, path)).data).toEqual([]);
+  });
+});
+
+const someId = "00000000-0000-4000-8000-000000000000";
+const create = ["view", "create", "--idempotency-key", "k"];
+const update = ["view", "update", someId, "--if-match", "1"];
+const named = '{"name":"Open"}';
+test.each([
+  [["view", "create", "--workspace"], named, '"idempotency-key"'],
+  [["view", "create", "--idempotency-key", ""], named, '"idempotency-key"'],
+  [["view", "create", "--idempotency-key", "鍵"], named, "idempotency key"],
+  [["view", "update", someId], named, '"if-match"'],
+  [["view", "update", someId, "--if-match", "*"], named, '"if-match"'],
+  [["view", "update", "..", "--if-match", "1"], named, "at id"],
+  [create, named, "at teamId"],
+  [[...create, "--workspace"], `{"teamId":"${someId}"}`, '"teamId"'],
+  [[...create, "--workspace"], "", "one JSON value"],
+  [update, '{"name":', "one JSON value"],
+  [update, '{"version":1}', '"version"'],
+  [[...update, "--workspace"], '{"name":""}', "at name"],
+])(
+  "%j with %s is refused before any request and names %s",
+  (args, input, part) => {
+    const ran = run(args, {}, input);
+    expect(ran).toMatchObject({ status: 2, stdout: "" });
+    expect(ran.stderr).toContain(part);
+  },
+);
+
+test.each([
+  ["a URL without a scheme", "RESOLAY_URL", "hush.example.test"],
+  ["a URL of another scheme", "RESOLAY_URL", "ftp://hush.example.test"],
+  ["a URL with a password", "RESOLAY_URL", "http://mia:hush@127.0.0.1"],
+  ["a token of two lines", "RESOLAY_TOKEN", "rsp_hush\nhush"],
+])("a save with %s is refused before any request", (_, variable, value) => {
+  const valid = { RESOLAY_URL: "http://127.0.0.1", RESOLAY_TOKEN: "rsp_x" };
+  const ran = run(update, { ...valid, [variable]: value }, named);
+  expect(ran).toMatchObject({ status: 2, stdout: "" });
+  expect(ran.stderr).toContain(variable);
+  expect(ran.stderr).not.toContain("hush");
 });

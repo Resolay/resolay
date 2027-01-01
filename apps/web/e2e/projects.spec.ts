@@ -1,6 +1,7 @@
 import { once } from "node:events";
 import {
   archiveOutcomeRoute,
+  createAgentRoute,
   createOutcomeRoute,
   createProjectRoute,
   createTaskRoute,
@@ -14,7 +15,7 @@ import { answered, returnToWindow, stopFollowingChanges } from "./api.ts";
 import { test } from "./empty-workspace.ts";
 import { confirmConversion } from "./input-method.ts";
 import { uniqueSuffix } from "./instance.ts";
-import { expectNoHorizontalScroll } from "./layout.ts";
+import { boxesOf, expectNoHorizontalScroll, showIn } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { openSignedIn, openWithoutChanges } from "./sign-in.ts";
 import {
@@ -179,6 +180,78 @@ for (const openFirst of [true, false]) {
     await expect(row.getByRole("link", { name, exact: true })).toBeVisible();
   });
 }
+
+test("Projects names an agent lead without its owner and links to the agent's page, and names a person without a link", async ({
+  page,
+}) => {
+  const { api, project } = await workspace();
+  const me = await api.request(meRoute);
+  const tag = uniqueSuffix();
+  const leading = async (
+    title: string,
+    displayName: string,
+    handle: string,
+  ) => {
+    const agent = await api.request(createAgentRoute, {
+      body: { displayName, handle },
+    });
+    await api.request(setProjectMemberRoute, {
+      params: { key: project.key, actorId: agent.id },
+      body: { role: "member" },
+    });
+    await api.request(createOutcomeRoute, {
+      body: { name: title, leadTeamId: project.id, leadId: agent.id },
+    });
+    return agent;
+  };
+  const short = await leading(`Pier ${tag}`, "青葉", `aoba-${tag}`);
+  const long = await leading(
+    `Quay ${tag}`,
+    `Beacon ${"Northharbor".repeat(7)}`,
+    `beacon-${tag}`,
+  );
+  await api.request(createOutcomeRoute, {
+    body: { name: `Reef ${tag}`, leadTeamId: project.id, leadId: me.id },
+  });
+  await openSignedIn(page, api, `/projects?q=${tag}`);
+  await showIn(page, {
+    viewport: { width: 1321, height: 979 },
+    colorScheme: "dark",
+  });
+  const lead = (title: string) =>
+    page
+      .getByRole("row")
+      .filter({ hasText: `${title} ${tag}` })
+      .getByRole("cell")
+      .nth(3);
+  await expect(lead("Pier")).toHaveText("青青葉");
+  await expect(lead("Quay")).toHaveText(`B${long.displayName}`);
+  await expect(lead("Reef")).toHaveText(
+    `${me.displayName.slice(0, 1)}${me.displayName}`,
+  );
+  await expect(lead("Reef").getByRole("link")).toHaveCount(0);
+  await expectNoHorizontalScroll(page);
+  const longLink = lead("Quay").getByRole("link");
+  const [main, table, shown] = await boxesOf(
+    page.getByRole("main"),
+    page.getByRole("table"),
+    longLink,
+  );
+  for (const box of [table, shown])
+    expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(
+      main.x + main.width,
+    );
+
+  await lead("Pier").getByRole("link", { name: "青葉", exact: true }).click();
+  await expect(page).toHaveURL(`/agents?agent=${short.id}`);
+  await expect(
+    page.getByText(`@${short.handle} · Owner: ${me.displayName}`),
+  ).toBeVisible();
+  await page.goBack();
+  await longLink.focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(`/agents?agent=${long.id}`);
+});
 
 test("create, filter, edit, remove a team with tasks, archive and restore", async ({
   page,

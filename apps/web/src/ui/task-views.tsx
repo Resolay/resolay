@@ -42,7 +42,7 @@ import type { Display } from "../display-options.ts";
 import { calendarDay, dueOf, shortDay } from "../due.ts";
 import { elapsed, millisecondsSince } from "../elapsed.ts";
 import { serverName } from "../inbox.ts";
-import { useTaskLabels } from "../names.ts";
+import { useActorNames, useTaskLabels } from "../names.ts";
 import { problemMessage } from "../problem-message.ts";
 import { showRow, UndoNotice, useRestoredRow } from "../screens/inbox.tsx";
 import { currentSession } from "../session-tabs.ts";
@@ -63,11 +63,10 @@ import { cardDropWrite, identifierWidth } from "../task-list.ts";
 import { type Written, taskChangeWords as words } from "../task-undo.ts";
 import { inTurn, moveInOrder, notChanged, withASlot } from "../task-writes.ts";
 import {
-  ActorName,
+  ActorLink,
   ClippedName,
   RowActorLookup,
   useActorLookup,
-  useActorText,
 } from "./actor-name.tsx";
 import { MentionLine } from "./agent-mention.tsx";
 import {
@@ -1222,11 +1221,11 @@ function TaskCard(
 }
 
 function useHeadingLabel(): (heading: GroupHeading) => string {
-  const actorText = useActorText();
+  const actorName = useActorNames();
   return (heading) => {
     if (heading.kind === "status") return heading.status.name;
     if (!("actorId" in heading) || !heading.actorId) return heading.label;
-    const text = actorText(heading.actorId);
+    const text = actorName(heading.actorId);
     return heading.handle ? `${text} @${heading.handle}` : text;
   };
 }
@@ -1256,7 +1255,7 @@ function GroupTitle({
         {heading.kind === "status" ? (
           heading.status.name
         ) : "actorId" in heading && heading.actorId ? (
-          <ActorName id={heading.actorId} />
+          <ActorLink id={heading.actorId} truncated />
         ) : heading.kind === "agent" ? (
           heading.link
         ) : (

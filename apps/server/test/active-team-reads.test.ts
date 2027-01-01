@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import type { McpError } from "@modelcontextprotocol/sdk/types.js";
 import { createMcpServer } from "@resolay/mcp";
 import {
   Favorite,
@@ -126,6 +127,15 @@ test("team reads match an unknown team during deletion and match the original re
         mcp.callTool({ name, arguments: { query } }),
       ),
     );
+  const resourceRead = (key: string) =>
+    mcp.readResource({ uri: `resolay://teams/${key}` }).then(
+      ({ contents }) => contents,
+      ({ code, message }: McpError) => ({ code, message }),
+    );
+  const resourceList = async () => {
+    const { resources } = await mcp.listResources({ cursor: "teams." });
+    return resources.map(({ uri }) => uri);
+  };
   const paths = teamRoutes();
   const routes = paths.filter(
     ({ operationId }) => decisions[operationId] === "read",
@@ -192,6 +202,15 @@ test("team reads match an unknown team during deletion and match the original re
   expect(toolsBefore.every((answer) => !answer.isError)).toBe(true);
   const toolsUnknown = await toolReads("GONE");
   expect(toolsUnknown.every((answer) => answer.isError)).toBe(true);
+  const teamPath = `/api/v1/teams/${team.key}`;
+  const resourceBefore = await resourceRead(team.key);
+  expect(resourceBefore).toMatchObject([
+    { text: (await get(asAgent, teamPath)).text },
+  ]);
+  const resourceUnknown = await resourceRead("GONE");
+  expect(resourceUnknown).toMatchObject({ code: -32002 });
+  const listedBefore = await resourceList();
+  expect(listedBefore).toEqual([`resolay://teams/${team.key}`]);
   const readFor = async (as: Credentials, key: string, viewId: string) => {
     const previewPath = getTeamDeletionPreviewRoute.path.replace("{key}", key);
     const scoped = [
@@ -262,6 +281,8 @@ test("team reads match an unknown team during deletion and match the original re
     blocked: 0,
   });
   expect(await toolReads(team.key)).toEqual(toolsUnknown);
+  expect(await resourceRead(team.key)).toEqual(resourceUnknown);
+  expect(await resourceList()).toEqual([]);
   for (const [index, [reader, as, target]] of readers.entries()) {
     const state = states[index];
     if (!state) throw new Error("Missing original responses");
@@ -308,6 +329,8 @@ test("team reads match an unknown team during deletion and match the original re
     blocked: 0,
   });
   expect(await toolReads(team.key)).toEqual(toolsBefore);
+  expect(await resourceRead(team.key)).toEqual(resourceBefore);
+  expect(await resourceList()).toEqual(listedBefore);
   expect((await joinable(outsider.credentials)).text).toBe(joinableBefore.text);
   for (const [index, [reader, as, target]] of readers.entries()) {
     const state = states[index];

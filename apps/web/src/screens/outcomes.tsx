@@ -16,13 +16,14 @@ import {
   projectsQuery,
   savedReads,
 } from "../api.ts";
+import { useActorNames } from "../names.ts";
 import {
   type OutcomeSearch,
   outcomeSearch,
   visibleOutcomes,
 } from "../outcome-search.ts";
 import { useCommandHost } from "../shell/command-host.tsx";
-import { ActorName, useActorText } from "../ui/actor-name.tsx";
+import { ActorLink } from "../ui/actor-name.tsx";
 import { Button } from "../ui/button.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { SelectField } from "../ui/fields.tsx";
@@ -264,7 +265,7 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
                       <dt className="text-ink-muted">Lead</dt>
                       <dd>
                         {outcome.leadId ? (
-                          <ActorName id={outcome.leadId} />
+                          <ActorLink id={outcome.leadId} />
                         ) : (
                           "—"
                         )}
@@ -357,7 +358,7 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
   );
 }
 function OutcomeRow({ outcome }: { outcome: Outcome }) {
-  const actorText = useActorText();
+  const actorName = useActorNames();
   const icons: Record<OutcomeState, string> = {
     backlog: "○",
     planned: "◌",
@@ -390,11 +391,11 @@ function OutcomeRow({ outcome }: { outcome: Outcome }) {
           <span className="inline-flex items-center gap-2">
             <span
               aria-hidden
-              className="grid size-6 place-items-center rounded-full bg-tint text-xs"
+              className="grid size-6 shrink-0 place-items-center rounded-full bg-tint text-xs"
             >
-              {actorText(outcome.leadId).slice(0, 1).toUpperCase()}
+              {actorName(outcome.leadId).slice(0, 1).toUpperCase()}
             </span>
-            <ActorName id={outcome.leadId} />
+            <ActorLink id={outcome.leadId} />
           </span>
         ) : (
           "—"
@@ -537,7 +538,7 @@ function LatestUpdate({ outcome }: { outcome: Outcome }) {
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                 <strong>{healthLabels[shown.health]}</strong>
                 <span className="wrap-anywhere">
-                  <ActorName id={shown.authorId} />
+                  <ActorLink id={shown.authorId} />
                 </span>
                 <When at={shown.createdAt} />
                 {shown.editedAt && <small>Edited</small>}

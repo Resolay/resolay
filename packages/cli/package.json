@@ -1,6 +1,6 @@
 {
   "name": "@resolay/cli",
-  "version": "0.28.2",
+  "version": "0.29.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -13,6 +13,8 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
     "@resolay/mcp": "workspace:*",
-    "@resolay/sdk": "workspace:*"
+    "@resolay/schema": "workspace:*",
+    "@resolay/sdk": "workspace:*",
+    "zod": "4.6.7"
   }
 }

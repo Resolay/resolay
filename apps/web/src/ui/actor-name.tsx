@@ -1,6 +1,13 @@
 import type { ActorId } from "@resolay/schema";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, Fragment, useEffect, useMemo } from "react";
+import { Link } from "@tanstack/react-router";
+import {
+  type ComponentProps,
+  createContext,
+  Fragment,
+  useEffect,
+  useMemo,
+} from "react";
 import { everyActorQuery } from "../api.ts";
 import { shownName } from "../names.ts";
 
@@ -44,22 +51,6 @@ export const RowActorLookup = createContext<ReturnType<typeof useActorLookup>>(
   () => ({ actor: undefined, name: "…" }),
 );
 
-type Named = { name: string; agentOf: string | null };
-
-function named(lookup: ReturnType<typeof useActorLookup>, id: ActorId): Named {
-  const { actor, name } = lookup(id);
-  if (actor?.kind !== "agent") return { name, agentOf: null };
-  return { name, agentOf: lookup(actor.ownerId, "a former member").name };
-}
-
-export function useActorText(): (id: ActorId) => string {
-  const lookup = useActorLookup();
-  return (id) => {
-    const { name, agentOf } = named(lookup, id);
-    return agentOf === null ? name : `${name} · agent of ${agentOf}`;
-  };
-}
-
 export function ActorName({
   id,
   nameIsIsolated = false,
@@ -67,17 +58,25 @@ export function ActorName({
   id: ActorId;
   nameIsIsolated?: boolean;
 }) {
-  const { name, agentOf } = named(useActorLookup(), id);
+  const { name } = useActorLookup()(id);
+  return nameIsIsolated ? name : <bdi>{name}</bdi>;
+}
+
+export function ActorLink({
+  truncated = false,
+  ...props
+}: ComponentProps<typeof ActorName> & { truncated?: boolean }) {
+  const { actor, name } = useActorLookup()(props.id);
+  if (actor?.kind !== "agent") return <ActorName {...props} />;
   return (
-    <>
-      {nameIsIsolated ? name : <bdi>{name}</bdi>}
-      {agentOf === null ? null : (
-        <span className="text-ink-muted">
-          {" "}
-          · agent of <bdi>{agentOf}</bdi>
-        </span>
-      )}
-    </>
+    <Link
+      to="/agents"
+      search={{ agent: actor.id }}
+      title={`${name} @${actor.handle}`}
+      className={`underline ${truncated ? "block truncate focus-visible:-outline-offset-2" : "wrap-anywhere"}`}
+    >
+      <ActorName {...props} />
+    </Link>
   );
 }
 

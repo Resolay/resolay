@@ -133,21 +133,21 @@ test("a team's rows, groups, assignee filter and chip name suspended people and 
   const headings = page.getByRole("main").locator("h2");
   for (const heading of [
     `Eva ${tag} (suspended)@${eva.user.handle}`,
-    `Coder ${tag} (suspended) · agent of Ada Admin`,
-    `Tester ${tag} (suspended) · agent of Tom ${tag} (suspended)`,
+    `Coder ${tag} (suspended)`,
+    `Tester ${tag} (suspended)`,
+    `Tom ${tag} (suspended)`,
   ])
     await expect(headings.filter({ hasText: heading })).toHaveCount(1);
+  await expect(headings.filter({ hasText: "agent of" })).toHaveCount(0);
 
   await setSuspended(tom.user.id, false);
   const refreshed = page.waitForResponse(/\/api\/v1\/actors/);
   await page.clock.setFixedTime(Date.now() + 31_000);
   await page.evaluate('window.dispatchEvent(new Event("visibilitychange"))');
   await refreshed;
-  await expect(
-    headings.filter({
-      hasText: `Tester ${tag} (suspended) · agent of Tom ${tag}`,
-    }),
-  ).not.toContainText(`Tom ${tag} (suspended)`);
+  await expect(headings.filter({ hasText: `Tom ${tag}` })).not.toContainText(
+    "(suspended)",
+  );
 });
 
 test("a task and the Activity page name suspended people, and pickers and mentions leave them out", async ({

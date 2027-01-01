@@ -15,7 +15,7 @@ import { BlockingTasks } from "../screens/task-relations.tsx";
 import { pageHeading } from "../shell/command-host.tsx";
 import { shellKeyOf, singleKeyShortcutsOn } from "../shell-keys.ts";
 import type { TaskGroup, TaskRowData } from "../task-list.ts";
-import { ActorName, useActorText } from "./actor-name.tsx";
+import { ActorName } from "./actor-name.tsx";
 import { Button, buttonStyles } from "./button.tsx";
 import { Dialog, DialogClose, DialogContent } from "./dialog.tsx";
 import { PeekIcon } from "./icons.tsx";
@@ -183,7 +183,7 @@ export function TaskPeek({
   follow: (task: TaskRowData["task"]) => void;
   onOpen: ReturnType<typeof useReturnFocus>;
 }) {
-  const actorText = useActorText();
+  const names = useActorNames();
   const saved = useConnectivity() !== "online";
   const detail = peekQuery(row?.task.identifier ?? "");
   const { data } = useQuery({
@@ -203,7 +203,7 @@ export function TaskPeek({
   const status = row.statusChoices.find((s) => s.id === task.statusId);
   let reason = task.archivedAt ? "Archived" : "Left this list";
   if (task.holderId && task.holderId !== row.task.holderId) {
-    const name = actorText(task.holderId);
+    const name = names(task.holderId);
     if (task.delegateId) reason = `Delegated to ${name}`;
     else if (task.assigneeId === row.task.assigneeId)
       reason = `Handed back to ${name}`;
@@ -277,11 +277,11 @@ export function TaskPeek({
             {status?.name ?? "Unknown"}
           </dd>
           <dt>{sameActor ? "Assignee and holder" : "Assignee"}</dt>
-          <dd>{task.assigneeId ? actorText(task.assigneeId) : "Unassigned"}</dd>
+          <dd>{task.assigneeId ? names(task.assigneeId) : "Unassigned"}</dd>
           {!sameActor && (
             <>
               <dt>Holder</dt>
-              <dd>{task.holderId ? actorText(task.holderId) : "Unassigned"}</dd>
+              <dd>{task.holderId ? names(task.holderId) : "Unassigned"}</dd>
             </>
           )}
         </dl>

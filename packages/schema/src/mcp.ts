@@ -18,13 +18,13 @@ function mcpEndpointRoute<Path extends string>(
   return createRoute({
     method: "post",
     path,
-    description: `Serves ${tools} over the MCP Streamable HTTP transport, without sessions. The body is one MCP JSON-RPC message, sent with \`Accept: application/json, text/event-stream\`. Each tool call is an API call of the caller, under the token's scopes and the caller's permissions.`,
+    description: `Serves ${tools}, and saved views, Projects, and Teams as MCP resources, over the MCP Streamable HTTP transport, without sessions. The body is one MCP JSON-RPC message, sent with \`Accept: application/json, text/event-stream\`. Each tool call, page of resources, and resource read is an API call of the caller, under the token's scopes and the caller's permissions.`,
     security: [{ bearerAuth: [] }],
     request: { body: { required: true, ...jsonRpcBody } },
     responses: {
       200: {
         description:
-          "The JSON-RPC answer, as `application/json`. A tool the API refuses answers with `isError` and the API's problem.",
+          "The JSON-RPC answer, as `application/json`. A tool the API refuses answers with `isError` and the API's problem. A refused resource request answers with a JSON-RPC error.",
         ...jsonRpcBody,
       },
       202: {
