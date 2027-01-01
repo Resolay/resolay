@@ -233,7 +233,7 @@ export function PlanDialog({
         void client.invalidateQueries({
           queryKey: outcomeTasksKey(me.id, home),
         });
-        if (id) void client.invalidateQueries(initiativeQuery(me.id, id));
+        if (id) void client.invalidateQueries(planQuery(me.id, kind, id));
         invalidateOutcomeProgress(client, session, home);
         return;
       }
