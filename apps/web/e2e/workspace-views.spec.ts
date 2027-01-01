@@ -1836,9 +1836,11 @@ test("workspace views and their copies show the priority and time in status that
     await expect(page.getByRole("heading", { name })).toBeVisible();
     await expectFields(!shared);
     const id = ViewId.parse(new URL(page.url()).pathname.split("/").at(-1));
-    expect(
-      await reader.api.request(getWorkspaceViewRoute, { params: { id } }),
-    ).toMatchObject({ shared: false, display: chosen, personalDisplay: {} });
+    const copy = await reader.api.request(getWorkspaceViewRoute, {
+      params: { id },
+    });
+    expect(copy).toMatchObject({ shared: false, display: chosen });
+    expect(copy.personalDisplay).toEqual({});
   }
 });
 
