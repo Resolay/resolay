@@ -6,7 +6,7 @@ import {
   listInitiativesRoute,
 } from "./initiatives.ts";
 import { OutcomeId } from "./outcome-id.ts";
-import { page } from "./pagination.ts";
+import { PageQuery, page } from "./pagination.ts";
 import {
   answer,
   json,
@@ -76,7 +76,10 @@ export const listMilestonesRoute = createRoute({
   method: "get",
   operationId: "listMilestones",
   description: "Lists the milestones of a project, newest first.",
-  request: listInitiativesRoute.request,
+  request: {
+    params: listInitiativesRoute.request.params,
+    query: PageQuery,
+  },
   responses: {
     ...errors,
     200: answer(

@@ -299,7 +299,9 @@ test("does not deny an earlier save after an edit", async ({ page }) => {
     { times: 2 },
   );
   await save(page).click();
-  await expect(alert).toContainText("Your earlier save may be in this list.");
+  await expect(alert).toContainText(
+    "Your earlier save may be in this list, or withdrawn since.",
+  );
   await expect(alert.getByRole("listitem")).toHaveCount(0);
   await save(page).click();
   await expect(alert.getByRole("listitem")).toHaveText(["Open the pilot"]);
@@ -524,6 +526,30 @@ test("edits an initiative that someone else changed meanwhile", async ({
     name: "Open the first pilot",
     targetOn: "2031-06-30",
   });
+});
+
+test("names the withdrawn state in an open form and on the page", async ({
+  page,
+}) => {
+  const { api, changeByAnother, path } = await savedInitiative();
+  await openSignedIn(page, api, path);
+  await rename(page, "Open the first pilot");
+  await changeByAnother({ withdrawn: true });
+  await saveEdit(page);
+  const alert = editDialog(page).getByRole("alert");
+  await expect(alert).toContainText("nothing was saved");
+  await expect(alert).toContainText("This initiative is withdrawn");
+  await expect(alert).not.toContainText("save again");
+  await page.reload();
+  await expect(page.getByRole("alert")).toContainText(
+    "This initiative is withdrawn.",
+  );
+  await expect(
+    page.getByRole("heading", { name: "Open the pilot" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Edit", exact: true }),
+  ).toHaveCount(0);
 });
 
 test("saves an edit once when the answer is lost", async ({ page }) => {
