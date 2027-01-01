@@ -1,3 +1,4 @@
+import { Server } from "node:http";
 import { serve as serveHttp } from "@hono/node-server";
 import pg from "pg";
 import { prepareSetup } from "./auth/setup.ts";
@@ -102,6 +103,11 @@ export async function serve(config: Config): Promise<void> {
           }).fetch,
           port: config.port,
         });
+  if (server instanceof Server) {
+    server.prependListener("request", (_request, response) => {
+      if (!server.listening) response.setHeader("connection", "close");
+    });
+  }
   if (server) process.stdout.write(`Listening on port ${config.port}\n`);
   const stopPruningIdleBuckets = server
     ? startPruningIdleBuckets(db, now)
