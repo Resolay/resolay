@@ -44,6 +44,7 @@ import { errorAt, fieldErrors, textOf } from "../forms.ts";
 import { useComposeProject } from "../shell/command-host.tsx";
 import { ActorName } from "../ui/actor-name.tsx";
 import { Button } from "../ui/button.tsx";
+import { ConfirmRevoke } from "../ui/confirm-revoke.tsx";
 import { CustomHeadersField } from "../ui/custom-headers-field.tsx";
 import {
   Dialog,
@@ -795,39 +796,15 @@ function DeleteWebhook({
     },
   });
   return (
-    <Dialog
-      open={confirming}
-      onOpenChange={(open) => {
-        setConfirming(open);
-        if (!open) remove.reset();
-      }}
-    >
-      <DialogTrigger asChild>
-        <Button variant="ghost">Delete</Button>
-      </DialogTrigger>
-      {confirming ? (
-        <DialogContent
-          title="Delete webhook"
-          description={`${nameOf(webhook)} stops receiving events, and its deliveries are removed.`}
-        >
-          <div className="grid gap-4">
-            <ErrorAlert error={remove.error} />
-            <div className="flex justify-end gap-2">
-              <DialogClose asChild>
-                <Button variant="ghost">Cancel</Button>
-              </DialogClose>
-              <Button
-                variant="primary"
-                disabled={remove.isPending}
-                onClick={() => remove.mutate()}
-              >
-                Delete
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      ) : null}
-    </Dialog>
+    <ConfirmRevoke
+      confirming={confirming}
+      setConfirming={setConfirming}
+      revoke={remove}
+      onRevoke={() => remove.mutate()}
+      action="Delete"
+      title="Delete webhook"
+      description={`${nameOf(webhook)} stops receiving events, and its deliveries are removed.`}
+    />
   );
 }
 
@@ -925,43 +902,18 @@ function SigningSecret({ webhook }: { webhook: WebhookSubscription }) {
         </ShownOnce>
       )}
       <div>
-        <Dialog
-          open={confirming}
-          onOpenChange={(open) => {
-            setConfirming(open);
-            if (!open) rotate.reset();
-          }}
-        >
-          <DialogTrigger asChild>
-            <Button>Rotate secret</Button>
-          </DialogTrigger>
-          {confirming ? (
-            <DialogContent
-              title="Rotate signing secret"
-              description="Resolay makes a new signing secret. For 24 hours the old secret also signs deliveries when the server can open it."
-            >
-              <div className="grid gap-4">
-                <ErrorAlert error={rotate.error} />
-                <div className="flex justify-end gap-2">
-                  <DialogClose asChild>
-                    <Button variant="ghost">Cancel</Button>
-                  </DialogClose>
-                  <Button
-                    variant="primary"
-                    disabled={rotate.isPending}
-                    onClick={() =>
-                      rotate.mutate(undefined, {
-                        onSuccess: () => setConfirming(false),
-                      })
-                    }
-                  >
-                    Rotate secret
-                  </Button>
-                </div>
-              </div>
-            </DialogContent>
-          ) : null}
-        </Dialog>
+        <ConfirmRevoke
+          confirming={confirming}
+          setConfirming={setConfirming}
+          revoke={rotate}
+          onRevoke={() =>
+            rotate.mutate(undefined, { onSuccess: () => setConfirming(false) })
+          }
+          action="Rotate secret"
+          title="Rotate signing secret"
+          description="Resolay makes a new signing secret. For 24 hours the old secret also signs deliveries when the server can open it."
+          variant="secondary"
+        />
       </div>
     </Section>
   );
