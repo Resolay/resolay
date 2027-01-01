@@ -123,12 +123,15 @@ async function shown(
 
 async function setTag(tx: Transaction, home: OutcomeId) {
   const rows = await tx
-    .select({ id: initiative.id })
+    .select({ id: initiative.id, withdrawn: initiative.withdrawn })
     .from(initiative)
     .where(eq(initiative.homeOutcomeId, home))
     .orderBy(asc(initiative.id));
   const tag = await planningTags(tx);
-  return tag("initiatives", home, ...rows.map(({ id }) => id));
+  const state = rows.flatMap(({ id, withdrawn }) =>
+    withdrawn ? [id, "withdrawn"] : [id],
+  );
+  return tag("initiatives", home, ...state);
 }
 
 export function findInitiative(
@@ -148,6 +151,7 @@ export function listInitiatives(
   db: Database,
   authenticated: Caller,
   home: OutcomeId,
+  withdrawn: boolean,
   after: string | null,
   limit: number,
 ): Promise<InitiativeList | null> {
@@ -160,6 +164,7 @@ export function listInitiatives(
       caller,
       and(
         eq(initiative.homeOutcomeId, home),
+        eq(initiative.withdrawn, withdrawn),
         after ? lt(initiative.id, after) : undefined,
       ),
       limit + 1,
@@ -257,7 +262,8 @@ export async function updateInitiative(
     return { refusal: staleInitiative };
   if (access.row.archivedAt)
     return { refusal: { problem: "outcome-archived" } };
-  if (row.withdrawn) return { refusal: { problem: "initiative-withdrawn" } };
+  if (row.withdrawn && patch.withdrawn !== false)
+    return { refusal: { problem: "initiative-withdrawn" } };
   const next = { ...row, ...patch, ownerKind };
   if (
     next.ownerId !== row.ownerId &&

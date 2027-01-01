@@ -8,6 +8,7 @@ import {
   argumentsOf,
   type Call,
   checked,
+  flag,
   inputAs,
   onlyId,
   paging,
@@ -18,22 +19,29 @@ import {
 export const initiativeUsage = `
   Everyone who can open the home project, now or later, sees an initiative's
   name, goal, owner and target date.
-  resolay initiative list --project ID [--limit N] [--cursor CURSOR]
+  resolay initiative list --project ID [--withdrawn] [--limit N]
+                            [--cursor CURSOR]
   resolay initiative get ID
   resolay initiative create --project ID --idempotency-key KEY --if-match ETAG
                             < initiative.json
   resolay initiative update ID --idempotency-key KEY --if-match ETAG
-                            < changes.json`;
+                            < changes.json
+  To withdraw an initiative, update it with {"withdrawn": true}, and with
+  {"withdrawn": false} to reinstate it.`;
 
 function listInitiatives(args: string[]): Call {
   const { values } = argumentsOf({
     args,
-    options: { project: text, ...paging },
+    options: { project: text, withdrawn: flag, ...paging },
   });
-  const { project: id, ...given } = values;
+  const { project: id, withdrawn = false, ...given } = values;
   const params = checked(listInitiativesRoute.request.params, { id });
   const query = checked(listInitiativesRoute.request.query, given);
-  return (client) => client.request(listInitiativesRoute, { params, query });
+  return (client) =>
+    client.request(listInitiativesRoute, {
+      params,
+      query: { ...query, withdrawn: withdrawn ? "true" : "false" },
+    });
 }
 
 function getInitiative(args: string[]): Call {

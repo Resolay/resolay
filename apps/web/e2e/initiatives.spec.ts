@@ -1,12 +1,16 @@
 import {
   CreateInitiative,
   createInitiativeRoute,
+  createMilestoneRoute,
   createOutcomeRoute,
   createProjectRoute,
   createTaskRoute,
   getInitiativeRoute,
   type Initiative,
   listInitiativesRoute,
+  listMilestonesRoute,
+  listMilestoneTasksRoute,
+  listStatusesRoute,
   meRoute,
   type ProblemSlug,
   problemCatalog,
@@ -15,6 +19,7 @@ import {
   type RequiredWorkTask,
   type UpdateInitiative,
   updateInitiativeRoute,
+  updateTaskRoute,
   visibleWorkNotice,
 } from "@resolay/schema";
 import { idempotencyKey } from "@resolay/sdk";
@@ -294,7 +299,9 @@ test("does not deny an earlier save after an edit", async ({ page }) => {
     { times: 2 },
   );
   await save(page).click();
-  await expect(alert).toContainText("Your earlier save may be in this list.");
+  await expect(alert).toContainText(
+    "Your earlier save may be in this list, or withdrawn since.",
+  );
   await expect(alert.getByRole("listitem")).toHaveCount(0);
   await save(page).click();
   await expect(alert.getByRole("listitem")).toHaveText(["Open the pilot"]);
@@ -521,6 +528,30 @@ test("edits an initiative that someone else changed meanwhile", async ({
   });
 });
 
+test("names the withdrawn state in an open form and on the page", async ({
+  page,
+}) => {
+  const { api, changeByAnother, path } = await savedInitiative();
+  await openSignedIn(page, api, path);
+  await rename(page, "Open the first pilot");
+  await changeByAnother({ withdrawn: true });
+  await saveEdit(page);
+  const alert = editDialog(page).getByRole("alert");
+  await expect(alert).toContainText("nothing was saved");
+  await expect(alert).toContainText("This initiative is withdrawn");
+  await expect(alert).not.toContainText("save again");
+  await page.reload();
+  await expect(page.getByRole("alert")).toContainText(
+    "This initiative is withdrawn.",
+  );
+  await expect(
+    page.getByRole("heading", { name: "Open the pilot" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Edit", exact: true }),
+  ).toHaveCount(0);
+});
+
 test("saves an edit once when the answer is lost", async ({ page }) => {
   const { api, read, path } = await savedInitiative();
   const sent: unknown[] = [];
@@ -574,4 +605,137 @@ test("excludes and restores a task, and the counts follow", async ({
   await expect(
     page.getByRole("heading", { name: "Tasks: Excluded" }),
   ).toBeFocused();
+});
+
+async function savedMilestones() {
+  const fixture = await projectWithTasks();
+  const { api, project, tasks } = fixture;
+  const params = { id: project.id };
+  const list = () => api.request(listMilestonesRoute, { params });
+  const add = async (
+    name: string,
+    targetOn: string,
+    { task }: Fixture["tasks"][number],
+  ) => {
+    const { etag } = await list();
+    const headers = { "idempotency-key": idempotencyKey(), "if-match": etag };
+    const body = { name, targetOn, taskIds: [task.id] };
+    return api.request(createMilestoneRoute, { params, headers, body });
+  };
+  const pilot = await add("Pilot", "2031-03-31", tasks[0]);
+  const launch = await add("Launch day", "2031-06-30", tasks[1]);
+  const counts = async ({ id }: typeof pilot) =>
+    (await api.request(listMilestoneTasksRoute, { params: { id } })).counts;
+  return { ...fixture, list, pilot, launch, counts };
+}
+
+const count = (page: Page, name: string) =>
+  page.getByRole("link", { name, exact: true });
+
+async function moveToLaunch(page: Page, identifier: string) {
+  await page
+    .getByRole("button", { name: `Move to milestone: ${identifier}` })
+    .press("Enter");
+  await page.getByRole("button", { name: "Launch day" }).press("Enter");
+}
+
+test("creates a milestone and keeps the draft of an occupied task", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { api, project, path } = await projectWithTasks();
+  await openSignedIn(page, api, path);
+  const milestones = page.getByRole("region", { name: "Milestones" });
+  const dialog = page.getByRole("dialog", { name: "Create milestone" });
+  const create = async (name: string) => {
+    await milestones
+      .getByRole("button", { name: "Create milestone" })
+      .press("Enter");
+    await dialog.getByLabel("Name").fill(name);
+    await dialog.getByLabel("Target date").fill("2031-03-31");
+    await dialog.getByRole("checkbox", { name: "Sign up" }).press("Space");
+    await dialog
+      .getByRole("button", { name: "Create milestone" })
+      .press("Enter");
+  };
+  await create("Pilot");
+  await expect(page.getByRole("heading", { name: "Pilot" })).toBeFocused();
+  await expect(count(page, "Remaining 1")).toBeVisible();
+  await expectNoHorizontalScroll(page);
+  await page.getByRole("link", { name: "Customer portal" }).click();
+  await expect(milestones).toContainText("0 of 1 tasks done");
+  await create("Launch day");
+  await expect(dialog.getByRole("alert")).toContainText(
+    "already in another milestone of this project",
+  );
+  await expect(dialog.getByLabel("Name")).toHaveValue("Launch day");
+  await expect(dialog.getByRole("checkbox", { name: "Sign up" })).toBeChecked();
+  const saved = await api.request(listMilestonesRoute, {
+    params: { id: project.id },
+  });
+  expect(saved.data).toMatchObject([{ name: "Pilot", targetOn: "2031-03-31" }]);
+});
+
+test("moves a task and both milestones change", async ({ page }) => {
+  const { api, tasks, pilot, launch, counts, path } = await savedMilestones();
+  await openSignedIn(page, api, `/milestone/${pilot.id}`);
+  await moveToLaunch(page, tasks[0].task.identifier);
+  await expect(count(page, "Required 0")).toBeVisible();
+  await expect(count(page, "Excluded 1")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Tasks: Remaining" }),
+  ).toBeFocused();
+  await page.goto(`/milestone/${launch.id}`);
+  await expect(count(page, "Required 2")).toBeVisible();
+  expect(await counts(launch)).toMatchObject({ added: 1, required: 2 });
+  await page.goto(path);
+  await expect(
+    page.getByRole("region", { name: "Milestones" }).getByRole("link"),
+  ).toHaveText(["Pilot", "Launch day"]);
+});
+
+test("saves a move once, and not at all after a change", async ({ page }) => {
+  const { api, tasks, pilot, launch, counts } = await savedMilestones();
+  const { identifier } = tasks[0].task;
+  const sent: unknown[] = [];
+  await page.route("**/api/v1/milestones/*/tasks/*", async (route) => {
+    const request = route.request();
+    if (request.method() !== "PUT") return route.fallback();
+    const headers = request.headers();
+    sent.push([
+      request.url(),
+      headers["idempotency-key"],
+      headers["if-match"],
+      request.postDataJSON(),
+    ]);
+    if (sent.length === 1) {
+      const key = identifier.split("-")[0] ?? "";
+      const { data } = await api.request(listStatusesRoute, {
+        params: { key },
+      });
+      await api.request(updateTaskRoute, {
+        params: { ref: identifier },
+        body: { statusId: data.find(({ type }) => type === "started")?.id },
+      });
+    }
+    if (sent.length !== 2) return route.fallback();
+    await route.fetch();
+    return route.abort("connectionreset");
+  });
+  await openSignedIn(page, api, `/milestone/${pilot.id}`);
+  await moveToLaunch(page, identifier);
+  await expect(page.getByRole("alert")).toContainText(
+    `${identifier} changed meanwhile, so nothing was saved.`,
+  );
+  await expect(count(page, "Required 1")).toBeVisible();
+  expect(await counts(launch)).toMatchObject({ added: 0 });
+  await moveToLaunch(page, identifier);
+  await expect(page.getByRole("alert")).toContainText(
+    `It’s unclear whether ${identifier} was moved.`,
+  );
+  await page.getByRole("button", { name: "Try again" }).press("Enter");
+  await expect(count(page, "Required 0")).toBeVisible();
+  expect(sent).toHaveLength(3);
+  expect(sent[2]).toEqual(sent[1]);
+  expect(await counts(launch)).toMatchObject({ added: 1, required: 2 });
 });

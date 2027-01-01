@@ -1,8 +1,10 @@
+import { InitiativeList, RequiredWorkPage } from "@resolay/schema";
 import { expect, test } from "vitest";
+import { send } from "./client.ts";
 import { addAgent, createProject } from "./fixtures.ts";
 import { heldTransaction, runInLockOrder } from "./held-locks.ts";
 import { initiativeOf, planningWorld } from "./initiative-fixtures.ts";
-import { act, person, refused } from "./task-fixtures.ts";
+import { act, person, refused, taskAction } from "./task-fixtures.ts";
 
 async function plannedWorld() {
   const w = await planningWorld();
@@ -78,18 +80,15 @@ test("an owner who cannot own it gets 422, and a departed owner can stay", async
   });
 });
 
-test.each([
-  ["outcome-archived", "update outcome set archived_at = now() where id = $1"],
-  [
-    "initiative-withdrawn",
-    "update initiative set withdrawn = true where home_outcome_id = $1",
-  ],
-] as const)("an edit gets 422 %s", async (problem, change) => {
+test("in an archived project an initiative cannot be edited, withdrawn or reinstated", async () => {
   const w = await plannedWorld();
-  await w.workspace.pool.query(change, [w.home]);
-  const before = await w.now();
-  refused(await w.edit(w.mia, w.item, { name: "Renamed" }), problem);
-  expect(await w.now()).toEqual(before);
+  await w.projects.archive(w.home);
+  for (const change of [{ name: "Renamed" }, { withdrawn: true }])
+    refused(await w.edit(w.mia, w.item, change), "outcome-archived");
+  expect(await w.now()).toEqual(w.item);
+  await w.workspace.pool.query("update initiative set withdrawn = true");
+  const sent = await w.edit(w.mia, w.item, { withdrawn: false });
+  refused(sent, "outcome-archived");
 });
 
 test("an edit equal to the stored values keeps the tag", async () => {
@@ -98,4 +97,78 @@ test("an edit equal to the stored values keeps the tag", async () => {
   const sent = await w.edit(w.mia, w.item, { name, goal, ownerId, targetOn });
   expect(initiativeOf(sent, 200)).toEqual(w.item);
   expect(await w.now()).toEqual(w.item);
+});
+
+test("a withdrawn initiative leaves the list, stays readable and accepts only its reinstatement", async () => {
+  const w = await plannedWorld();
+  const setTag = await w.setTag(w.mia);
+  const listed = async (query = "") => {
+    const path = `${w.path()}${query}`;
+    const { body } = await send(w.workspace.app, "GET", path, { as: w.mia });
+    return InitiativeList.parse(body);
+  };
+  const work = async () => {
+    const path = `/api/v1/initiatives/${w.item.id}/tasks`;
+    const { body } = await send(w.workspace.app, "GET", path, { as: w.mia });
+    return RequiredWorkPage.parse(body);
+  };
+  const before = await work();
+  const mixed = { withdrawn: true, name: "Renamed" };
+  refused(await w.edit(w.mia, w.item, mixed), "validation");
+  const withdraw = { withdrawn: true };
+  const gone = initiativeOf(await w.edit(w.coder, w.item, withdraw), 200);
+  expect(gone).toEqual({ ...w.item, withdrawn: true, etag: gone.etag });
+  expect(gone.etag).not.toBe(w.item.etag);
+  expect(await w.now()).toEqual(gone);
+  const without = await listed();
+  expect(without.data).toEqual([]);
+  expect(without.etag).not.toBe(setTag);
+  expect(await listed("?withdrawn=true")).toEqual({ ...without, data: [gone] });
+  expect(await work()).toEqual(before);
+
+  for (const change of [
+    { name: "Renamed" },
+    { goal: "Changed" },
+    { ownerId: w.louId },
+    { targetOn: "2027-04-30" },
+    withdraw,
+  ])
+    refused(await w.edit(w.mia, gone, change), "initiative-withdrawn");
+
+  await taskAction(w.workspace, w.lou, w.tasks.mail, "archive");
+  expect((await work()).counts).not.toEqual(before.counts);
+  await taskAction(w.workspace, w.lou, w.tasks.mail, "restore");
+
+  const back = await w.edit(w.mia, gone, { withdrawn: false });
+  const active = initiativeOf(back, 200);
+  expect(active).toEqual({ ...w.item, etag: active.etag });
+  expect(active.etag).not.toBe(gone.etag);
+  const again = await listed();
+  expect(again.data).toEqual([active]);
+  expect(await work()).toEqual(before);
+
+  const stale = await w.create(w.mia, without.etag, "stale");
+  refused(stale, "precondition-failed");
+  const second = initiativeOf(await w.create(w.mia, again.etag, "new"), 201);
+  initiativeOf(await w.edit(w.mia, second, withdraw), 200);
+  refused(await w.create(w.mia, again.etag, "third"), "precondition-failed");
+});
+
+test.each([
+  [{ withdrawn: true }, { name: "Renamed" }],
+  [{ name: "Renamed" }, { withdrawn: true }],
+])("of %o and %o at once the first wins", async (...changes) => {
+  const w = await plannedWorld();
+  const gate = await heldTransaction(w.workspace);
+  await gate.query("select from outcome where id = $1 for update", [w.home]);
+  const [first, second] = await runInLockOrder(
+    w.workspace,
+    gate,
+    () => w.edit(w.mia, w.item, changes[0]),
+    () => w.edit(w.coder, w.item, changes[1]),
+  );
+  const won = initiativeOf(first, 200);
+  expect(won).toEqual({ ...w.item, ...changes[0], etag: won.etag });
+  refused(second, "precondition-failed");
+  expect(await w.now()).toEqual(won);
 });

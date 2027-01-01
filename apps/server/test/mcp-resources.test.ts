@@ -187,7 +187,7 @@ test.each(transports)(
           [
             "Initiatives of a Project",
             "resolay://outcomes/{id}/initiatives",
-            "The first 200 initiatives of a home project, newest first, withdrawn ones included.",
+            "The first 200 initiatives of a home project, newest first. Withdrawn ones are left out.",
           ],
           [
             "Initiative",

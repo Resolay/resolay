@@ -709,6 +709,42 @@ test("replaying from an event retention already removed offers to start from the
   await expect(replay.getByRole("alert")).toHaveCount(0);
 });
 
+test("a refused webhook delete shows the error, which is gone after the dialog is closed and opened again", async ({
+  page,
+}) => {
+  const suffix = uniqueSuffix();
+  const api = await signedInApi(admin);
+  const webhook = await pausedWebhook(api, {
+    url: `http://127.0.0.1:9/refused/${suffix}`,
+  });
+  await page.route(`**/api/v1/webhooks/${webhook.id}`, (route) =>
+    route.request().method() === "DELETE"
+      ? route.fulfill({
+          status: 403,
+          contentType: "application/problem+json",
+          body: JSON.stringify({
+            type: problemType("forbidden"),
+            title: "The delete was refused",
+            status: 403,
+          }),
+        })
+      : route.fallback(),
+  );
+  await openSignedIn(page, api, `/settings/admin/webhooks/${webhook.id}`);
+  const trigger = page.getByRole("button", { name: "Delete", exact: true });
+  await trigger.click();
+  const confirm = page.getByRole("dialog", { name: "Delete webhook" });
+  await confirm.getByRole("button", { name: "Delete" }).click();
+  await expect(confirm.getByRole("alert")).toHaveText("The delete was refused");
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  await expect(confirm.getByRole("button", { name: "Delete" })).toBeEnabled();
+  await expect(confirm.getByRole("alert")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+});
+
 test("an agent's webhook is listed with its agent as owner, links to the agent, and is edited only on the Agents page", async ({
   page,
 }) => {

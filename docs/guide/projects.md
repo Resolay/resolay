@@ -28,17 +28,21 @@ An initiative is a goal with an owner, a target date and the tasks it requires. 
 
 On the Project page, under **Initiatives**, choose **Create initiative**, fill in the form and pick at least one unarchived task of the Project. Everyone who can open the Project, now or later, sees the name, goal, owner and target date.
 
-If the form says that it is unclear whether the initiative was saved, save again without changing it. It is not created twice. If you change it first, look for your earlier save in the list before you save again. If someone else added an initiative in the meantime, the form shows the current ones and keeps your draft. The draft stays in this browser tab until you save it, discard it or sign out.
+If the form says that it is unclear whether the initiative was saved, save again without changing it. It is not created twice. If you change it first, look for your earlier save in the list before you save again. The list leaves out an initiative that was withdrawn since. If someone else added an initiative in the meantime, the form shows the current ones and keeps your draft. The draft stays in this browser tab until you save it, discard it or sign out.
 
 The page of an initiative shows how much is left. **Completion** is the share of completed tasks among the completed and remaining ones. It stays below 100% while any task remains or needs review. Choose a number to list its tasks; the address keeps your choice, so you can share it. **Needs review** holds required tasks that are outside the initiative's Projects or were archived before they were finished, so it can still hold open work. Only work visible to you is counted.
 
-On its page, choose **Edit** to change the name, goal, owner or target date. Choose **Add task** to require another unarchived task of the Project, and **Exclude** or **Restore** on a task to change what the initiative requires; the **Excluded** number lists what you took out. If someone else edited the initiative since you opened the form, **Save** stores nothing: look at the current values, then save again. To link other Projects whose tasks it needs, use the [CLI](../cli.md), the [API](../api.md#link-projects) or an [agent](../mcp.md#initiatives). An initiative cannot be removed yet.
+On its page, choose **Edit** to change the name, goal, owner or target date. Choose **Add task** to require another unarchived task of the Project, and **Exclude** or **Restore** on a task to change what the initiative requires; the **Excluded** number lists what you took out. If someone else edited the initiative since you opened the form, **Save** stores nothing: look at the current values, then save again. An initiative that is no longer wanted can be withdrawn, and reinstated later, through the [CLI](../cli.md), the [API](../api.md#initiatives) or an [agent](../mcp.md#initiatives). While it is withdrawn, the Project page does not list it and its own page says so and allows no change. To link other Projects whose tasks it needs, use the [CLI](../cli.md), the [API](../api.md#link-projects) or an [agent](../mcp.md#initiatives).
 
 ## Set a milestone
 
 A milestone is a name, a target date and the tasks that must be done by then, in one Project. Use one to see what is left before a date. It changes no due date, and not the progress or health of the Project.
 
-For now, create, read and edit milestones with the [CLI](../cli.md), the [API](../api.md#milestones) or an [agent](../mcp.md#milestones). A task can be in one milestone of a Project at a time. Add or exclude a task later, or move it to another milestone in one step. A milestone cannot be removed yet.
+On the Project page, under **Milestones**, choose **Create milestone**, enter a name and a target date, and pick at least one unarchived task of the Project. Everyone who can open the Project, now or later, sees the name and target date. A task can be in one milestone of a Project at a time. If you pick a task that another milestone holds, nothing is saved and your draft stays.
+
+The list shows how many tasks of each milestone are done. The page of a milestone works like the page of an initiative: **Completion**, the numbers and the tasks behind them, **Edit** for the name and target date, and **Add task**, **Exclude** and **Restore**. To move a task, choose **Move to milestone** on it and pick another milestone of the Project. It leaves this one and joins the other in one step. A milestone cannot be removed yet.
+
+You can also work with milestones through the [CLI](../cli.md), the [API](../api.md#milestones) or an [agent](../mcp.md#milestones).
 
 ## Share a Project update
 

@@ -143,6 +143,7 @@ const toolFields = {
     "idempotencyKey",
     "ifMatch",
     ...fieldsOf(CreateInitiative),
+    "withdrawn",
   ],
   list_initiative_outcomes: [
     "initiativeId",

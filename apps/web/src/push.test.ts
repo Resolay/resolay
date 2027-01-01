@@ -114,25 +114,20 @@ describe("bytesOfBase64url and sameKey", () => {
 
   const key = Uint8Array.from([4, ...Array.from({ length: 64 }, (_, i) => i)]);
 
-  test("a subscription's applicationServerKey with the same bytes is the same key", () => {
-    expect(sameKey(arrayBufferOf(key), base64urlOf(key))).toBe(true);
-  });
+  const otherByte = Uint8Array.from(key);
+  otherByte[64] = 0xff;
 
-  test("a key that differs in one byte is another key", () => {
-    const other = Uint8Array.from(key);
-    other[64] = 0xff;
-    expect(sameKey(arrayBufferOf(other), base64urlOf(key))).toBe(false);
-  });
-
-  test("a key of another length is another key", () => {
-    expect(sameKey(arrayBufferOf(key.subarray(1)), base64urlOf(key))).toBe(
-      false,
-    );
-  });
-
-  test("a subscription made without an applicationServerKey matches no key", () => {
-    expect(sameKey(null, base64urlOf(key))).toBe(false);
-  });
+  test.each([
+    ["the same bytes", true, () => arrayBufferOf(key)],
+    ["one different byte", false, () => arrayBufferOf(otherByte)],
+    ["another length", false, () => arrayBufferOf(key.subarray(1))],
+    ["no applicationServerKey", false, () => null],
+  ])(
+    "a subscription made with %s matches the key: %s",
+    (_, same, subscribed) => {
+      expect(sameKey(subscribed(), base64urlOf(key))).toBe(same);
+    },
+  );
 });
 
 describe("registrationOf", () => {

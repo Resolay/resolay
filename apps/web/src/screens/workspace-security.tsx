@@ -38,13 +38,9 @@ import {
   updateBodyOf,
 } from "../identity-providers.ts";
 import { Button } from "../ui/button.tsx";
+import { ConfirmRevoke } from "../ui/confirm-revoke.tsx";
 import { CopyButton } from "../ui/copy-button.tsx";
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogTrigger,
-} from "../ui/dialog.tsx";
+import { Dialog, DialogClose, DialogContent } from "../ui/dialog.tsx";
 import { SelectField } from "../ui/fields.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
 import { Section } from "../ui/section.tsx";
@@ -601,43 +597,17 @@ function DeleteProvider({ provider }: { provider: IdentityProvider }) {
     api.request(deleteIdentityProviderRoute, { params: { id: provider.id } }),
   );
   return (
-    <Dialog
-      open={confirming}
-      onOpenChange={(open) => {
-        setConfirming(open);
-        if (!open) remove.reset();
-      }}
-    >
-      <DialogTrigger asChild>
-        <Button variant="ghost">Delete</Button>
-      </DialogTrigger>
-      {confirming ? (
-        <DialogContent
-          title="Delete identity provider"
-          description={`${provider.displayName} is removed, and every identity linked to it.`}
-        >
-          <div className="grid gap-4">
-            <ErrorAlert error={remove.error} />
-            <div className="flex justify-end gap-2">
-              <DialogClose asChild>
-                <Button variant="ghost">Cancel</Button>
-              </DialogClose>
-              <Button
-                variant="primary"
-                disabled={remove.isPending}
-                onClick={() =>
-                  remove.mutate(undefined, {
-                    onSuccess: () => setConfirming(false),
-                  })
-                }
-              >
-                Delete
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      ) : null}
-    </Dialog>
+    <ConfirmRevoke
+      confirming={confirming}
+      setConfirming={setConfirming}
+      revoke={remove}
+      onRevoke={() =>
+        remove.mutate(undefined, { onSuccess: () => setConfirming(false) })
+      }
+      action="Delete"
+      title="Delete identity provider"
+      description={`${provider.displayName} is removed, and every identity linked to it.`}
+    />
   );
 }
 

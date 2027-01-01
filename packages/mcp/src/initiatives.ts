@@ -48,15 +48,20 @@ export function registerInitiativeTools(
   register(
     "list_initiatives",
     {
-      description: `List the initiatives of a home project, newest first, withdrawn ones included. Pass the \`etag\` of the answer to save_initiative.`,
+      description: `List the initiatives of a home project, newest first. Pass \`withdrawn: true\` for the withdrawn ones, which are left out otherwise. Pass the \`etag\` of the answer to save_initiative.`,
       inputSchema: z.strictObject({
         outcomeId,
         ...listInitiativesRoute.request.query.shape,
+        withdrawn: z.boolean().default(false),
       }),
     },
-    ({ outcomeId: id, ...query }) =>
+    ({ outcomeId: id, withdrawn, ...page }) =>
       answer(() =>
-        client.request(listInitiativesRoute, { params: { id }, query, signal }),
+        client.request(listInitiativesRoute, {
+          params: { id },
+          query: { ...page, withdrawn: withdrawn ? "true" : "false" },
+          signal,
+        }),
       ),
   );
 
@@ -75,12 +80,13 @@ export function registerInitiativeTools(
   register(
     "save_initiative",
     {
-      description: `Create an initiative in its home project, or edit one by passing its \`id\`. To create, pass outcomeId and every other field. To edit, pass only the fields to change, without outcomeId, taskIds and linkedOutcomeIds. Everyone who can open the project, now or later, sees the name, goal, owner and target date, so leave out facts from private teams. Name only tasks that you were asked to include. After a lost answer or a 5xx other than planning-suspended, repeat the same call with the same idempotencyKey. A 404 on a repeat means that you can no longer open it, although it may be saved. After a 412, call list_initiatives again, or get_initiative for an edit, before you decide.`,
+      description: `Create an initiative in its home project, or edit one by passing its \`id\`. To create, pass outcomeId and every other field. To edit, pass only the fields to change, without outcomeId, taskIds and linkedOutcomeIds. To withdraw one that is not wanted, or to reinstate it, pass only \`withdrawn\`; a withdrawn one accepts no other change. Everyone who can open the project, now or later, sees the name, goal, owner and target date, so leave out facts from private teams. Name only tasks that you were asked to include. After a lost answer or a 5xx other than planning-suspended, repeat the same call with the same idempotencyKey. A 404 on a repeat means that you can no longer open it, although it may be saved. After a 412 to a creation, call list_initiatives again, also with \`withdrawn: true\`, and after a 412 to an edit, get_initiative, before you decide.`,
       inputSchema: z.strictObject({
         id: InitiativeId.optional().describe(
           "Required to edit. Omit to create.",
         ),
         ...NewInitiative.partial().shape,
+        withdrawn: UpdateInitiative.shape.withdrawn,
         ...writeInput(
           "The etag unchanged, with its quotes: of the whole list_initiatives answer to create, of the initiative to edit.",
         ),
@@ -110,7 +116,7 @@ export const initiativeTemplates = (client: Client) => [
     suffix: "/initiatives",
     label: "Initiatives of a Project",
     description:
-      "The first 200 initiatives of a home project, newest first, withdrawn ones included.",
+      "The first 200 initiatives of a home project, newest first. Withdrawn ones are left out.",
     id: OutcomeId,
     read: (id: string, signal: AbortSignal) =>
       client.request(listInitiativesRoute, {

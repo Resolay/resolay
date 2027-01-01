@@ -4690,6 +4690,10 @@
           "targetOn": {
             "type": "string",
             "format": "date"
+          },
+          "withdrawn": {
+            "type": "boolean",
+            "description": "`true` withdraws the initiative and `false` reinstates it. Send it on its own."
           }
         },
         "additionalProperties": false,
@@ -29363,7 +29367,7 @@
           }
         ],
         "operationId": "listInitiatives",
-        "description": "Lists the initiatives of a home project, newest first, withdrawn ones included.",
+        "description": "Lists the initiatives of a home project, newest first. Withdrawn ones are left out unless `withdrawn=true`.",
         "parameters": [
           {
             "schema": {
@@ -29392,11 +29396,25 @@
             "required": false,
             "name": "cursor",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "Set to true for withdrawn initiatives only."
+            },
+            "required": false,
+            "description": "Set to true for withdrawn initiatives only.",
+            "name": "withdrawn",
+            "in": "query"
           }
         ],
         "responses": {
           "200": {
-            "description": "A page of initiatives. The `etag` covers all initiatives of the project.",
+            "description": "A page of initiatives. The `etag` covers all initiatives of the project, withdrawn ones included.",
             "headers": {
               "ETag": {
                 "description": "The `etag` of the body.",
@@ -29596,7 +29614,7 @@
             }
           },
           "412": {
-            "description": "precondition-failed, without a version. List the initiatives again before you decide.",
+            "description": "precondition-failed, without a version. List the initiatives and the withdrawn ones again before you decide.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -29753,7 +29771,7 @@
           }
         ],
         "operationId": "updateInitiative",
-        "description": "Changes the name, goal, owner or target date of an initiative. Everyone who can open its home project sees them. An edit that changes nothing keeps the `etag`. Needs the `read` and `tasks:write` scopes.",
+        "description": "Changes the name, goal, owner or target date of an initiative, or withdraws or reinstates it. Everyone who can open its home project sees them. A withdrawn initiative accepts only `withdrawn: false`. An edit that changes nothing keeps the `etag`. Needs the `read` and `tasks:write` scopes.",
         "parameters": [
           {
             "schema": {
