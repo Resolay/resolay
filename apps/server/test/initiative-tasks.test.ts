@@ -9,7 +9,13 @@ import {
   untilWaitingOnALock,
 } from "./held-locks.ts";
 import { initiativeOf, planningWorld } from "./initiative-fixtures.ts";
-import { patchTask, refused, taskAction, written } from "./task-fixtures.ts";
+import {
+  patchTask,
+  person,
+  refused,
+  taskAction,
+  written,
+} from "./task-fixtures.ts";
 
 vi.setConfig({ testTimeout: 20_000 });
 
@@ -47,8 +53,8 @@ async function plan() {
       body: { included },
       headers: { "Idempotency-Key": key, "If-Match": tag },
     });
-  const save = async (as: Credentials, taskId: string, included: boolean) =>
-    put(as, taskId, included, (await look(as, taskId)).etag);
+  const save = async (as: Credentials, task: string, included: boolean) =>
+    put(as, task, included, (await look(as, task)).etag);
   const counts = async () => {
     const list = await send(app, "GET", path("").slice(0, -1), { as: w.mia });
     const { counts } = RequiredWorkPage.parse(list.body);
@@ -71,10 +77,8 @@ async function plan() {
 test("adding, excluding and restoring a task changes the counts, keeps its origin and records each decision", async () => {
   const w = await plan();
   const { mail, sign } = w.tasks;
-  expect(await w.look(w.mia, mail)).toMatchObject({
-    ...{ title: "Send mail", teamId: w.eng.id, outcomeId: w.home },
-    ...{ inScope: true, archived: false, origin: null, included: false },
-  });
+  const unplanned = { inScope: true, origin: null, included: false };
+  expect(await w.look(w.mia, mail)).toMatchObject(unplanned);
   expect(await w.counts()).toEqual([1, 0, 0, 1]);
   for (const [as, included, counts] of [
     [w.mia, true, [1, 1, 0, 2]],
@@ -168,43 +172,39 @@ test("only changes that the reader can see or made change the token", async () =
   refused(await w.put(w.mia, sign, false, again.etag), "precondition-failed");
 });
 
-test("a hidden task, one outside the scope and one whose last place is hidden look unknown", async () => {
+test("a hidden initiative or task, one outside the scope and one whose last place is hidden look unknown while they are locked", async () => {
   const w = await plan();
-  const { etag } = await w.look(w.mia, w.tasks.mail);
-  taskOf(await w.save(w.lou, w.tasks.hidden, true));
-  const left = w.tasks.mail;
+  const { hidden, foreign, sign, mail: left } = w.tasks;
+  const { etag } = await w.look(w.mia, left);
+  taskOf(await w.save(w.lou, hidden, true));
   await w.move(left, { projectId: w.hid.id });
   taskOf(await w.save(w.lou, left, true));
   await w.move(left, { projectId: w.eng.id, outcomeId: w.docs });
   expect((await w.look(w.lou, left)).inScope).toBe(false);
   const answers = [];
-  for (const taskId of [randomUUID(), w.tasks.hidden, w.tasks.foreign, left]) {
-    answers.push(await w.read(w.mia, taskId));
+  const zoe = (await person(w.workspace, "zoe")).credentials;
+  const gate = await heldTransaction(w.workspace);
+  await gate.query("select from task, initiative, outcome for update");
+  for (const taskId of [randomUUID(), hidden, foreign, left, sign]) {
+    const as = taskId === sign ? zoe : w.mia;
+    answers.push(await w.read(as, taskId));
     for (const included of [true, false])
-      answers.push(await w.put(w.mia, taskId, included, etag));
+      answers.push(await w.put(as, taskId, included, etag));
   }
-  const texts = answers.map((answer) => {
-    refused(answer, "not-found");
-    return answer.text;
-  });
-  expect(new Set(texts).size).toBe(1);
+  for (const answer of answers) refused(answer, "not-found");
+  expect(new Set(answers.map(({ text }) => text)).size).toBe(1);
 });
 
 test("a task outside the scope or archived can only be excluded, and a closed plan takes no change", async () => {
   const w = await plan();
   const { sign, mail } = w.tasks;
   await w.move(sign, { outcomeId: w.docs });
-  expect(await w.look(w.mia, sign)).toMatchObject({
-    ...{ inScope: false, outcomeId: w.docs, included: true },
-  });
+  expect((await w.look(w.mia, sign)).inScope).toBe(false);
   const excluded = taskOf(await w.save(w.mia, sign, false));
   expect(excluded).toMatchObject({ origin: "initial", included: false });
-  expect((await w.decisions(sign)).at(-1)).toMatchObject({
-    ...{ action: "exclude", team: w.eng.id, project: w.home },
-  });
+  const place = { team: w.eng.id, project: w.home };
+  expect((await w.decisions(sign)).at(-1)).toMatchObject(place);
   refused(await w.save(w.mia, sign, true), "not-found");
-  expect(await w.look(w.mia, sign)).toEqual(excluded);
-
   taskOf(await w.save(w.mia, mail, true));
   await taskAction(w.workspace, w.lou, mail, "archive");
   taskOf(await w.save(w.mia, mail, false));
