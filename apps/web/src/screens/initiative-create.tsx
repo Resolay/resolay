@@ -63,13 +63,15 @@ type Ready = Partial<PlanDraft> & {
   sent: NonNullable<PlanDraft["sent"]>;
 };
 
-export function refusal(error: unknown, missing: string) {
+export function refusal(error: unknown, missing: string, again?: boolean) {
   if (isProblem(error, "outcome-archived"))
     return "The project is archived, so nothing was saved.";
   if (isProblem(error, "task-archived"))
     return "The task is archived, so nothing was saved.";
+  if (isProblem(error, "initiative-withdrawn"))
+    return "The initiative is withdrawn, so nothing was saved.";
   if (isProblem(error, "not-found"))
-    return `The ${missing} is no longer available, so nothing was saved.`;
+    return `The ${missing} is no longer available${again ? "" : ", so nothing was saved"}.`;
   return undefined;
 }
 
@@ -288,6 +290,18 @@ export function PlanDialog({
   const picked = (tasks.choices ?? []).filter(({ id }) =>
     values.taskIds.includes(id),
   );
+  const [told, setTold] = useState("");
+  const [names] = useState(() => new Map<string, string>());
+  for (const { id, name } of linkable ?? []) names.set(id, name);
+  for (const { id, identifier, title } of tasks.choices ?? [])
+    names.set(id, `${identifier} ${title}`);
+  const gone = [
+    ...(linkable ? values.linkedOutcomeIds : []),
+    ...(tasks.choices ? values.taskIds : []),
+  ].filter(
+    (id) =>
+      !draft.sent && ![...linked, ...picked].some((pick) => pick.id === id),
+  );
 
   const save = useMutation({
     mutationFn: async ({ sent: { key, body }, tag }: Ready) => {
@@ -381,6 +395,7 @@ export function PlanDialog({
           }),
         };
     if (!draft.sent && !Object.keys(body).length) return discard();
+    if (gone.length > 0 && told !== gone.join()) return setTold(gone.join());
     const ready = {
       ...draft,
       unclear,
@@ -542,6 +557,17 @@ export function PlanDialog({
                 </p>
               )}
             </fieldset>
+          )}
+          {gone.length > 0 && (
+            <FormAlert>
+              Left out, because archived or no longer available:{" "}
+              {gone
+                .map((id) => names.get(id) ?? "an unreadable pick")
+                .join(", ")}
+              .
+              {told === gone.join() &&
+                ` Nothing is saved yet. Press Create ${kind} again to confirm.`}
+            </FormAlert>
           )}
           {isProblem(save.error, "precondition-failed") ? (
             <FormAlert>

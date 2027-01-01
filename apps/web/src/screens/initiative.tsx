@@ -153,14 +153,7 @@ function LoadedPlan({ kind, id }: { kind: PlanKind; id: PlanId }) {
           className="justify-self-start"
           aria-disabled={lifecycle.busy || undefined}
           {...writeTrigger}
-          onClick={() =>
-            !lifecycle.busy &&
-            (withdrawn ||
-              window.confirm(
-                "Withdraw this initiative, so that it leaves the project’s list and cannot be changed until it is reinstated?",
-              )) &&
-            lifecycle.send(withdrawal(initiative, !withdrawn))
-          }
+          onClick={() => lifecycle.send(withdrawal(initiative, !withdrawn))}
         >
           {withdrawn ? "Reinstate" : "Withdraw"}
         </Button>
@@ -296,7 +289,7 @@ function AddTask({
           required.data && tasks.choices?.filter((task) => !taken.has(task.id))
         }
         retry={retryOf(linked, active, required, ...tasks.lists)}
-        empty={`The ${kind} already requires every task of its ${inProjects ? "projects" : "project"}.`}
+        empty={`The ${kind} already requires every task of its ${inProjects ? "unarchived projects" : "project"}.`}
         text={(task) => `${task.identifier} ${task.title}`}
       >
         {(task) => (
@@ -324,6 +317,7 @@ type Change = {
   from: number;
   prepare: () => Promise<Send>;
   sent?: Send;
+  again?: boolean;
 };
 
 const writeHeaders = (tag: string) => ({
@@ -403,13 +397,14 @@ function withdrawal(initiative: Initiative, withdrawn: boolean): Change {
   };
 }
 
-function usePlanSave(kind: PlanKind, rowSelector?: string) {
+function usePlanSave(kind: PlanKind, rowSelector?: string, editable = false) {
   const { data: me } = useSuspenseQuery(meQuery);
   const client = useQueryClient();
   const { announce } = useCommandHost();
   const heading = useRef<HTMLHeadingElement>(null);
   const save = useMutation({
     mutationFn: async (change: Change) => {
+      change.again = Boolean(change.sent);
       change.sent ??= await change.prepare();
       return change.sent();
     },
@@ -424,6 +419,11 @@ function usePlanSave(kind: PlanKind, rowSelector?: string) {
       announce(`${change.done} ${change.what}${to}.`, true);
     },
   });
+  const { reset } = save;
+  const lifted = editable && isProblem(save.error, "initiative-withdrawn");
+  useEffect(() => {
+    if (lifted) reset();
+  }, [lifted, reset]);
   const [from, setFrom] = useState<{ row: number }>();
   useLayoutEffect(() => {
     if (!from || save.isPending || document.activeElement !== document.body)
@@ -457,7 +457,8 @@ function usePlanSave(kind: PlanKind, rowSelector?: string) {
       ) : isProblem(save.error, "task-in-milestone") ? (
         `${change.what} is already in another milestone of this project, so nothing was saved.`
       ) : (
-        (refusal(save.error, change.missing) ?? problemMessage(save.error))
+        (refusal(save.error, change.missing, change.again) ??
+        problemMessage(save.error))
       )}
     </FormAlert>
   );
@@ -479,9 +480,10 @@ function Projects({
   const { send, busy, alert, heading } = usePlanSave(
     "initiative",
     "[data-project-row]",
+    editable,
   );
   const linked = useQuery(linkedQuery(me.id, id));
-  const active = useQuery(outcomesQuery(me.id));
+  const active = useQuery({ ...outcomesQuery(me.id), enabled: linking });
   const others = linked.data?.filter((project) => project.id !== home.id) ?? [];
   const taken = new Set([home, ...others].map((project) => project.id));
   const change = (
@@ -547,19 +549,17 @@ function Projects({
               </Link>
               {at === 0 && <span className="text-ink-muted"> Home</span>}
             </span>
-            {at > 0 &&
-              editable &&
-              active.data?.some(({ id }) => id === project.id) && (
-                <Button
-                  className="shrink-0"
-                  aria-label={`Unlink ${project.name}`}
-                  aria-disabled={busy || undefined}
-                  {...writeTrigger}
-                  onClick={() => change(project, false, at)}
-                >
-                  Unlink
-                </Button>
-              )}
+            {at > 0 && editable && (
+              <Button
+                className="shrink-0"
+                aria-label={`Unlink ${project.name}`}
+                aria-disabled={busy || undefined}
+                {...writeTrigger}
+                onClick={() => change(project, false, at)}
+              >
+                Unlink
+              </Button>
+            )}
           </li>
         ))}
       </ul>
@@ -622,6 +622,7 @@ function RemainingWork({
   const { send, busy, alert, heading, setFrom } = usePlanSave(
     kind,
     "[data-work-row]",
+    Boolean(home),
   );
   const sendTask = (
     task: Pick<Task, "id" | "identifier">,

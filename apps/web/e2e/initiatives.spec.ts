@@ -18,6 +18,7 @@ import {
   problemType,
   type RequiredWorkPage,
   type RequiredWorkTask,
+  removeProjectMemberRoute,
   saveInitiativeOutcomeRoute,
   type UpdateInitiative,
   updateInitiativeRoute,
@@ -756,8 +757,10 @@ test("saves a move once, and not at all after a change", async ({ page }) => {
   expect(await counts(launch)).toMatchObject({ added: 1, required: 2 });
 });
 
-async function secondProject({ api, tasks }: Fixture) {
-  const teamId = tasks[0].task.projectId;
+async function secondProject(
+  { api, tasks }: Fixture,
+  teamId = tasks[0].task.projectId,
+) {
   const name = `Marketing ${uniqueSuffix()}`;
   const project = await api.request(createOutcomeRoute, {
     body: { name, leadTeamId: teamId },
@@ -886,7 +889,6 @@ test("creates an initiative for a project without tasks", async ({ page }) => {
 
 test("withdraws and reinstates an initiative", async ({ page }) => {
   const { api, path } = await savedInitiative();
-  page.on("dialog", (dialog) => void dialog.accept());
   await openSignedIn(page, api, path);
   const title = page.getByRole("heading", { name: "Open the pilot" });
   const listed = section(page).getByRole("link", { name: "Open the pilot" });
@@ -906,4 +908,35 @@ test("withdraws and reinstates an initiative", async ({ page }) => {
   await toProject();
   await expect(listed).toBeVisible();
   await expect(section(page).getByText("Withdrawn")).toHaveCount(0);
+});
+
+test("names the picks it leaves out before it saves", async ({ page }) => {
+  const fixture = await projectWithTasks();
+  const { api, me, path } = fixture;
+  const team = await api.request(createProjectRoute, {
+    body: { key: `O${uniqueSuffix().toUpperCase()}`, name: "Other" },
+  });
+  const { project } = await secondProject(fixture, team.id);
+  await openSignedIn(page, api, path);
+  await fillFields(page);
+  const dialog = dialogOf(page);
+  for (const name of [project.name, "Write copy", "Sign up"])
+    await dialog.getByRole("checkbox", { name }).press("Space");
+  await api.request(removeProjectMemberRoute, {
+    params: { key: team.key, actorId: me.id },
+  });
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("visibilitychange")),
+  );
+  const alert = dialog.getByRole("alert");
+  await expect(alert).toContainText(project.name);
+  await expect(alert).toContainText("Write copy");
+  await save(page).press("Enter");
+  await expect(alert).toContainText("Nothing is saved yet.");
+  const params = { id: fixture.project.id };
+  const listed = () => api.request(listInitiativesRoute, { params });
+  expect((await listed()).data).toEqual([]);
+  await save(page).press("Enter");
+  await expect(count(page, "Remaining 1")).toBeVisible();
+  expect((await listed()).data).toHaveLength(1);
 });
