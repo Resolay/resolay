@@ -10,6 +10,7 @@ import {
   CreateLabel,
   CreateOutcomeUpdate,
   CreateTask,
+  CreateView,
   deleteCommentRoute,
   getTaskRoute,
   Label,
@@ -27,6 +28,7 @@ import {
   Notification,
   page,
   problemType,
+  type SavedView,
   Status,
   TaskDetail,
   TaskListInput,
@@ -36,6 +38,7 @@ import {
   UpdateNotification,
   UpdateOutcome,
   UpdateTask,
+  UpdateView,
 } from "@resolay/schema";
 import { createClient } from "@resolay/sdk";
 import { describe, expect, test } from "vitest";
@@ -114,6 +117,22 @@ const toolFields = {
   ],
   list_templates: fieldsOf(listTemplatesRoute.request.query),
   list_views: [...fieldsOf(listViewsRoute.request.query), "scope"],
+  save_view: [
+    "id",
+    "version",
+    "idempotencyKey",
+    ...fieldsOf(CreateView),
+    ...fieldsOf(UpdateView),
+  ],
+  save_workspace_view: [
+    "id",
+    "version",
+    "idempotencyKey",
+    "viewType",
+    "timeZone",
+    "removeFields",
+    ...fieldsOf(UpdateView),
+  ],
   list_task_statuses: ["project", "team"],
   get_task_status: ["project", "team", "id", "name"],
   list_task_labels: fieldsOf(LabelScopeInput),
@@ -222,6 +241,8 @@ describe("the MCP server", () => {
         "save_outcome_update",
         "list_templates",
         "list_views",
+        "save_view",
+        "save_workspace_view",
         "list_task_statuses",
         "get_task_status",
         "list_task_labels",
@@ -995,6 +1016,146 @@ describe("the MCP server", () => {
     expect(Object.keys(CreateLabel.shape)).toContain("replaceProjectLabels");
     expect(Object.keys(UpdateLabel.shape)).toContain("replaceProjectLabels");
   });
+
+  const viewTools = [
+    { tool: "save_view", path: "/api/v1/views" },
+    { tool: "save_workspace_view", path: "/api/v1/workspace-views" },
+  ] as const;
+  const is = (field: string, ...values: string[]) => ({
+    field,
+    operator: "is",
+    values,
+  });
+
+  test.each(viewTools)(
+    "$tool creates a personal view, and an update changes only the fields it names",
+    async ({ tool, path }) => {
+      const { workspace, coder, project, asCoder, mcp } = await team();
+      const input = {
+        ...(tool === "save_view"
+          ? { teamId: project.id, viewType: "backlog" }
+          : {}),
+        name: "Urgent",
+        filter: [is("priority", "1")],
+        display: { taskGrouping: "priority", fieldLabels: false },
+        timeZone: "Asia/Tokyo",
+      };
+      const create = { ...input, idempotencyKey: "urgent" };
+      const created = answered(await call(mcp, tool, create)) as SavedView;
+      expect(created).toMatchObject({
+        ...input,
+        shared: false,
+        ownerId: coder.id,
+        version: 1,
+      });
+      expect(answered(await call(mcp, tool, create))).toEqual(created);
+      const { id } = created;
+      const renamed = answered(
+        await call(mcp, tool, { id, version: 1, name: "Now" }),
+      );
+      expect(renamed).toEqual({
+        ...created,
+        name: "Now",
+        version: 2,
+        updatedAt: expect.any(String),
+      });
+      expect(answered(await call(mcp, tool, { id, version: 2 }))).toEqual(
+        renamed,
+      );
+      const stale = await call(mcp, tool, { id, version: 1, filter: [] });
+      expect(stale.isError).toBe(true);
+      expect(jsonOf(stale)).toMatchObject({
+        type: problemType("precondition-failed"),
+        version: 2,
+      });
+      for (const args of [
+        { id, filter: [] },
+        { ...input, version: 1 },
+        { id, version: 2, idempotencyKey: "again" },
+        { id, version: 2, timeZone: "UTC" },
+        { ...input, name: undefined },
+      ]) {
+        const refused = await call(mcp, tool, args);
+        expect(refused.isError, JSON.stringify(args)).toBe(true);
+        expect(refused.structuredContent).toBeUndefined();
+      }
+      const rest = await send(workspace.app, "GET", path, { as: asCoder });
+      expect(rest.body).toEqual({ data: [renamed], nextCursor: null });
+    },
+  );
+
+  test("save_view replaces the whole filter, and save_workspace_view changes the conditions it names", async () => {
+    const { coder, project, mcp } = await team();
+    const filter = [is("priority", "1"), is("assignee", coder.id)];
+    const save = async (tool: string, args: Record<string, unknown>) =>
+      answered(await call(mcp, tool, args)) as SavedView;
+    const own = await save("save_view", {
+      teamId: project.id,
+      name: "Team",
+      filter,
+    });
+    const wide = await save("save_workspace_view", { name: "All", filter });
+    const change = { version: 1, filter: [is("priority", "2")] };
+    expect((await save("save_view", { id: own.id, ...change })).filter).toEqual(
+      change.filter,
+    );
+    expect(
+      (await save("save_workspace_view", { id: wide.id, ...change })).filter,
+    ).toEqual([is("priority", "2"), is("assignee", coder.id)]);
+    expect(
+      (
+        await save("save_workspace_view", {
+          id: wide.id,
+          version: 2,
+          removeFields: ["assignee"],
+        })
+      ).filter,
+    ).toEqual(change.filter);
+  });
+
+  test.each(viewTools)(
+    "$tool keeps the API's rules for sharing, hidden teams and personal choices",
+    async ({ tool, path }) => {
+      const { workspace, mia, project, url, mcp } = await team();
+      const hidden = await createProject(workspace, workspace.admin, "OPS");
+      const inTeam = tool === "save_view";
+      const saved = await send(workspace.app, "POST", path, {
+        as: mia.credentials,
+        body: {
+          ...(inTeam ? { teamId: project.id } : {}),
+          name: "Shared",
+          shared: true,
+        },
+      });
+      expect(saved.status, saved.text).toBe(201);
+      const { id } = saved.body as SavedView;
+      const personal = { id, version: 1, personalDisplay: { layout: "board" } };
+      for (const [args, problem] of [
+        [{ id, version: 1, shared: false }, "forbidden"],
+        [personal, "forbidden"],
+        [
+          inTeam
+            ? { teamId: hidden.id, name: "Hidden" }
+            : { name: "For everyone", shared: true },
+          inTeam ? "not-found" : "forbidden",
+        ],
+      ] as const) {
+        const refused = await call(mcp, tool, args);
+        expect(refused.isError, JSON.stringify(args)).toBe(true);
+        expect(jsonOf(refused)).toMatchObject({ type: problemType(problem) });
+      }
+      const token = await personalToken(workspace, mia.credentials, [
+        "read",
+        "tasks:write",
+      ]);
+      const person = await connect(url, { token: token.secret });
+      expect(answered(await call(person, tool, personal))).toMatchObject({
+        name: "Shared",
+        shared: true,
+        version: 1,
+      });
+    },
+  );
 
   test("the read tools answer what the API answers for the same request", async () => {
     const { workspace, mia, coder, project, asCoder, mcp } = await team();
