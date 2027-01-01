@@ -38,7 +38,11 @@ On its page, choose **Edit** to change the name, goal, owner or target date. Cho
 
 A milestone is a name, a target date and the tasks that must be done by then, in one Project. Use one to see what is left before a date. It changes no due date, and not the progress or health of the Project.
 
-For now, create, read and edit milestones with the [CLI](../cli.md), the [API](../api.md#milestones) or an [agent](../mcp.md#milestones). A task can be in one milestone of a Project at a time. Add or exclude a task later, or move it to another milestone in one step. A milestone cannot be removed yet.
+On the Project page, under **Milestones**, choose **Create milestone**, enter a name and a target date, and pick at least one unarchived task of the Project. Everyone who can open the Project, now or later, sees the name and target date. A task can be in one milestone of a Project at a time. If you pick a task that another milestone holds, nothing is saved and your draft stays.
+
+The list shows how many tasks of each milestone are done. The page of a milestone works like the page of an initiative: **Completion**, the numbers and the tasks behind them, **Edit** for the name and target date, and **Add task**, **Exclude** and **Restore**. To move a task, choose **Move to milestone** on it and pick another milestone of the Project. It leaves this one and joins the other in one step. A milestone cannot be removed yet.
+
+You can also work with milestones through the [CLI](../cli.md), the [API](../api.md#milestones) or an [agent](../mcp.md#milestones).
 
 ## Share a Project update
 
