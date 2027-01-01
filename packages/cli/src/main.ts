@@ -18,7 +18,8 @@ An error with "result":"unknown" means the view may have been saved. Repeat a
 create with the same key and input within 24 hours. Before you repeat an update,
 get the view again.
 
-Every command reads RESOLAY_URL, and RESOLAY_TOKEN or the agent's client pair:
+Commands that contact the server read RESOLAY_URL, and RESOLAY_TOKEN or the
+agent's client pair:
   RESOLAY_URL            The server's URL, such as https://resolay.example.test.
   RESOLAY_TOKEN          A person's personal access token, rsp_…
   RESOLAY_CLIENT_ID      An agent's client ID.

@@ -21,3 +21,41 @@ printf '%s\n' \
   | resolay mcp \
   | jq -e 'select(.id == 2) | (.error == null and .result.isError != true)'
 ```
+
+## Views and projects
+
+These commands call the API with the same variables as [`resolay mcp`](mcp.md#over-stdio). `--help` after any of them prints the usage.
+
+| Command                                     | Does                                                                                     |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `resolay view list`                         | Lists team views. `--team KEY` picks one team.                                           |
+| `resolay view get ID`                       | Prints one view.                                                                         |
+| `resolay view create --idempotency-key KEY` | Creates a view from JSON on standard input.                                              |
+| `resolay view update ID --if-match VERSION` | Changes the fields in the JSON on standard input if the view is still at that `version`. |
+| `resolay project list`                      | Lists projects. `--team KEY`, `--state STATE` and `--archived` narrow the list.          |
+| `resolay project get ID`                    | Prints one project.                                                                      |
+
+Add `--workspace` to a `view` command for [workspace views](api.md#workspace-views), which take no `--team`. Repeat `--state` for several states. `--archived` lists only archived projects. `--time-zone ZONE` sets the zone in which both `project` commands count overdue tasks.
+
+Here `project` is a [project that teams share](api.md#projects-outcomes), which API version 1 names `outcome`. That version names a Team `project`, but the CLI takes a Team key only as `--team`.
+
+A list prints one page. `--limit` takes 1 to 200 and is 50 by default. Pass `nextCursor` as `--cursor` for the next page, until it is `null`.
+
+```sh
+resolay view create --idempotency-key urgent-1 <<'EOF'
+{"teamId":"<team ID>","name":"Urgent","filter":[{"field":"priority","operator":"is","values":["1"]}]}
+EOF
+echo '{"name":"Now"}' | resolay view update "$VIEW_ID" --if-match 1
+```
+
+The JSON has the fields of [team views](api.md#saved-views) or [workspace views](api.md#workspace-views). A workspace view has no `teamId`. Its `filter` changes only the conditions you name, while a team view's `filter` is replaced whole.
+
+Reading needs the `read` scope and saving needs `tasks:write`. As [over MCP](mcp.md#administrative-access), a key with `admin` acts as an ordinary member: it reaches only joined teams, and cannot share a workspace view or change a shared one. Only people can set `personalDisplay`.
+
+| Exit | stdout           | stderr                                                                                   |
+| ---- | ---------------- | ---------------------------------------------------------------------------------------- |
+| 0    | One line of JSON | Nothing                                                                                  |
+| 1    | Nothing          | One line of JSON with a `title`. A server's refusal prints its [problem](api.md#errors). |
+| 2    | Nothing          | Text that says what to fix. The CLI sent no request.                                     |
+
+`"result":"unknown"` in an error means the view may have been saved, and the CLI does not try again. Repeat a create with the same key and JSON within 24 hours, and it is saved only once. Before you repeat an update, get the view again. A `412` error carries the current `version`, and `retryAfterSeconds` says how long to wait when the server gives a time.
