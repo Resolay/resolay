@@ -1,17 +1,23 @@
 import {
   CreateInitiative,
+  createInitiativeRoute,
   createOutcomeRoute,
   createProjectRoute,
   createTaskRoute,
+  getInitiativeRoute,
   type Initiative,
+  listInitiativesRoute,
   meRoute,
   type ProblemSlug,
   problemCatalog,
   problemType,
   type RequiredWorkPage,
   type RequiredWorkTask,
+  type UpdateInitiative,
+  updateInitiativeRoute,
   visibleWorkNotice,
 } from "@resolay/schema";
+import { idempotencyKey } from "@resolay/sdk";
 import { answered } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
@@ -371,7 +377,9 @@ test("opens the tasks behind each number", async ({ page }) => {
   await expect(taskLink(page, "Sign up")).toBeVisible();
   await page.getByRole("link", { name: "Canceled 0" }).click();
   const canceled = page.getByRole("region", { name: "Tasks: Canceled" });
-  await expect(canceled.getByRole("button")).toHaveText("Try again");
+  await expect(
+    canceled.getByRole("button", { name: "Try again" }),
+  ).toBeVisible();
   await expect(canceled.getByRole("link")).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Remaining 1" })).toBeVisible();
 });
@@ -436,4 +444,134 @@ test("starts the list again when the counts change", async ({ page }) => {
   );
   await expect(again).toBeVisible();
   await expect(page.getByRole("link", { name: "Remaining 3" })).toBeVisible();
+});
+
+async function savedInitiative() {
+  const fixture = await projectWithTasks();
+  const { api, me, project, tasks } = fixture;
+  const { etag } = await api.request(listInitiativesRoute, {
+    params: { id: project.id },
+  });
+  const saved = await api.request(createInitiativeRoute, {
+    params: { id: project.id },
+    headers: { "idempotency-key": idempotencyKey(), "if-match": etag },
+    body: {
+      name: "Open the pilot",
+      goal: "Anyone can sign up.",
+      ownerId: me.id,
+      targetOn: "2031-03-31",
+      taskIds: tasks.map(({ task }) => task.id),
+    },
+  });
+  const params = { id: saved.id };
+  const read = () => api.request(getInitiativeRoute, { params });
+  const changeByAnother = async (body: UpdateInitiative) => {
+    const { etag } = await read();
+    const headers = { "idempotency-key": idempotencyKey(), "if-match": etag };
+    return api.request(updateInitiativeRoute, { params, headers, body });
+  };
+  return { ...fixture, read, changeByAnother, path: `/initiative/${saved.id}` };
+}
+
+const editDialog = (page: Page) =>
+  page.getByRole("dialog", { name: "Edit initiative" });
+
+async function rename(page: Page, name: string) {
+  await page.getByRole("button", { name: "Edit", exact: true }).press("Enter");
+  await editDialog(page).getByLabel("Name").fill(name);
+}
+
+const saveEdit = (page: Page) =>
+  editDialog(page).getByRole("button", { name: "Save" }).press("Enter");
+
+test("edits an initiative that someone else changed meanwhile", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { api, read, changeByAnother, path } = await savedInitiative();
+  await openSignedIn(page, api, path);
+  await rename(page, "Open the first pilot");
+  const dialog = editDialog(page);
+  await expect(dialog.getByRole("checkbox")).toHaveCount(0);
+  await changeByAnother({ targetOn: "2031-06-30" });
+  await saveEdit(page);
+  await expect(dialog.getByRole("alert")).toContainText(
+    "This initiative changed, so nothing was saved.",
+  );
+  await expect(dialog.getByLabel("Name")).toHaveValue("Open the first pilot");
+  await expect(dialog.getByLabel("Target date")).toHaveValue("2031-06-30");
+  await expectNoHorizontalScroll(page);
+  await changeByAnother({ name: "Open the other pilot" });
+  await page.reload();
+  await page.getByRole("button", { name: "Edit", exact: true }).press("Enter");
+  await saveEdit(page);
+  await expect(dialog.getByRole("alert")).toContainText(
+    "Name is now: Open the other pilot",
+  );
+  await saveEdit(page);
+  await expect(
+    page.getByRole("heading", { name: "Open the first pilot" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Edit", exact: true }),
+  ).toBeFocused();
+  expect(await read()).toMatchObject({
+    name: "Open the first pilot",
+    targetOn: "2031-06-30",
+  });
+});
+
+test("saves an edit once when the answer is lost", async ({ page }) => {
+  const { api, read, path } = await savedInitiative();
+  const sent: unknown[] = [];
+  await page.route("**/api/v1/initiatives/*", async (route) => {
+    const request = route.request();
+    if (request.method() !== "PATCH") return route.fallback();
+    const headers = request.headers();
+    sent.push([
+      headers["idempotency-key"],
+      headers["if-match"],
+      request.postDataJSON(),
+    ]);
+    if (sent.length > 1) return route.fallback();
+    await route.fetch();
+    return route.abort("connectionreset");
+  });
+  await openSignedIn(page, api, path);
+  await rename(page, "Open the first pilot");
+  await saveEdit(page);
+  await expect(editDialog(page).getByRole("alert")).toContainText(
+    "It’s unclear whether your changes were saved.",
+  );
+  const { etag } = await read();
+  await saveEdit(page);
+  await expect(editDialog(page)).toHaveCount(0);
+  expect(sent).toHaveLength(2);
+  expect(sent[1]).toEqual(sent[0]);
+  expect((await read()).etag).toBe(etag);
+});
+
+test("excludes and restores a task, and the counts follow", async ({
+  page,
+}) => {
+  const { api, tasks, path } = await savedInitiative();
+  const { identifier } = tasks[1].task;
+  const count = (name: string) => page.getByRole("link", { name, exact: true });
+  await openSignedIn(page, api, path);
+  await page
+    .getByRole("button", { name: `Exclude ${identifier}` })
+    .press("Enter");
+  await expect(count("Remaining 1")).toBeVisible();
+  await expect(count("Excluded 1")).toBeVisible();
+  await expect(taskLink(page, "Send mail")).toHaveCount(0);
+  await expect(taskLink(page, "Sign up")).toBeFocused();
+  await count("Excluded 1").click();
+  await page
+    .getByRole("button", { name: `Restore ${identifier}` })
+    .press("Enter");
+  await expect(count("Remaining 2")).toBeVisible();
+  await expect(count("Excluded 0")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Tasks: Excluded" }),
+  ).toBeFocused();
 });

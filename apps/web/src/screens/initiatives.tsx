@@ -1,4 +1,4 @@
-import type { ActorSummary, Outcome } from "@resolay/schema";
+import type { Outcome } from "@resolay/schema";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
@@ -12,15 +12,13 @@ import { FormAlert } from "../ui/form-alert.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
 import { useWriteTrigger } from "../ui/menu.tsx";
 import { useToday } from "../ui/when.tsx";
-import { InitiativeCreateDialog } from "./initiative-create.tsx";
+import { InitiativeDialog } from "./initiative-create.tsx";
 
 export function Initiatives({
   outcome,
-  members,
   editable,
 }: {
   outcome: Outcome;
-  members: readonly ActorSummary[];
   editable: boolean;
 }) {
   const { data: me } = useSuspenseQuery(meQuery);
@@ -43,14 +41,9 @@ export function Initiatives({
               <Button {...writeTrigger}>Create initiative</Button>
             </DialogTrigger>
             {creating && (
-              <InitiativeCreateDialog
+              <InitiativeDialog
                 outcome={outcome}
-                members={members}
-                list={data}
-                reload={async () => {
-                  const { data, isSuccess } = await list.refetch();
-                  return isSuccess ? (data ?? undefined) : undefined;
-                }}
+                base={data}
                 onClose={() => setCreating(false)}
               />
             )}
