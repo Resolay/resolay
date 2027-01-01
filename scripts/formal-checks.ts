@@ -226,6 +226,20 @@ export const inventory = {
     ],
     invariants: ["filterSaveAccountsForOwnPublish"],
   },
+  "view-save-entry": {
+    actions: [
+      "chooseDisplay",
+      "backToSavedEntry",
+      "backToSameAddress",
+      "openNewerFilter",
+      "openTask",
+      "finishOpeningTask",
+      "replaceSession",
+      "refuseSave",
+      "finishSave",
+    ],
+    invariants: ["saveClearsOnlyItsDraft"],
+  },
   "workspace-view-migration": {
     actions: [
       "requestExclusiveLock",
@@ -1131,6 +1145,11 @@ export const checks = {
     minimumStates: 10,
     singleWorker: true,
   },
+  "formal/view-save-entry.tla.ts": {
+    inventory: inventory["view-save-entry"],
+    minimumStates: 119,
+    singleWorker: true,
+  },
   "formal/workspace-view-migration.tla.ts": {
     inventory: inventory["workspace-view-migration"],
     minimumStates: 6,
@@ -1987,6 +2006,13 @@ export const checks = {
     "filterSaveAccountsForOwnPublish",
     "publishDisplay saveFilter receiveDisplay writeFilter",
     valueIs("result", "conflict"),
+  ),
+  "formal/mutants/view-save-entry-captured-search.tla.ts": mutant(
+    "view-save-entry",
+    "saveClearsOnlyItsDraft",
+    "chooseDisplay finishSave",
+    valueIs("expected", "0 view list none"),
+    valueIs("display", "board"),
   ),
   "formal/mutants/workspace-view-migration-no-pause.tla.ts": mutant(
     "workspace-view-migration",
