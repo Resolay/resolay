@@ -86,6 +86,31 @@ Before you upgrade to 0.7.0, check that `SHOW server_encoding;` prints `UTF8`, b
 
 The server applies pending migrations on start, under a Postgres advisory lock, so several replicas can start at once.
 
+## Test an upgrade on a disposable copy
+
+The image brings a check that its server starts on a database and that basic work succeeds: it creates, edits and reads a project and a task through the API. Run it only on a copy that you delete afterwards. It applies pending migrations and leaves a new workspace owner, a team, a project and a task behind.
+
+1. [Restore a dump](backup-and-restore.md#test-a-dump) into a database of its own. Mark that copy with a value that you choose for this run. Without the mark the check changes nothing and fails, and Resolay never creates this table itself:
+
+   ```sql
+   CREATE SCHEMA rehearsal;
+   CREATE TABLE rehearsal.marker (run_id text NOT NULL);
+   INSERT INTO rehearsal.marker VALUES ('upgrade-test-1');
+   ```
+
+   The database user in `DATABASE_URL` must be able to read the table.
+
+2. Set `DATABASE_URL` to the copy and `RESOLAY_REHEARSAL_RUN` to the same value, and run the check with the new version. It needs no other value. Put the Docker network that reaches the copy in place of `NETWORK`:
+
+   ```sh
+   docker run --rm --network NETWORK --env DATABASE_URL --env RESOLAY_REHEARSAL_RUN \
+     --entrypoint node ghcr.io/resolay/resolay:X.Y.Z dist/rehearsal/smoke.js write
+   ```
+
+3. Run it again with `carried` in place of `write`, in this or another version that has the check. It finds the project and the task of the run before, checks their values, changes them and reads them back. You can repeat both.
+
+Exit status 0 means success. On a failure the check prints only the name of the step. It stops after 10 minutes. Its server runs with `RESOLAY_ROLE=api`, so it sends no webhook, chat message, push notification or email. A pass with the earlier version covers this basic work alone, and [going back with the image alone](#never-go-back-with-the-image-alone) stays unsupported.
+
 ## Password sign-in after 0.7.0
 
 The upgrade signs nobody out. From 0.7.0, two requests that earlier versions accepted answer `409 sign-in-lockout`:
