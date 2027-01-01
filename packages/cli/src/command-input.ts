@@ -61,7 +61,7 @@ export async function textIn(path: string) {
     const utf8 = new TextDecoder("utf-8", { fatal: true });
     const bytes = path === "-" ? buffer(process.stdin) : readFileSync(path);
     const content = utf8.decode(await bytes);
-    if (content) return content;
+    if (content.trim()) return content;
   } catch {}
   throw new UsageError(`There is no UTF-8 text to read in ${path}.`);
 }

@@ -1062,6 +1062,7 @@ describe("writing tasks and comments", { timeout: 60_000 }, () => {
     [`${change} --description A --clear-description`, "either"],
     [`${change} --description-file - --clear-description`, "either"],
     [`${change} --description=`, "no text in --description"],
+    [`${change} --description=\n\t`, "no text in --description"],
     [`${change} --description-file - --handoff-note-file -`, "no UTF-8 text"],
     ["comment create ENG-1 --body-file /dev/null", "no UTF-8 text"],
     ["comment create --body Hi", "one task"],

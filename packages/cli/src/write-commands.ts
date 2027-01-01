@@ -110,7 +110,7 @@ async function inputOf<Body>(
     const given = ways.filter((way) => values[way] !== undefined);
     if (given.length > 1)
       throw new UsageError(`Pass either --${given.join(" or --")}.`);
-    if (field === "description" && values[name] === "")
+    if (field === "description" && /^\s*$/.test(String(values[name])))
       throw new UsageError("There is no text in --description.");
     let value = parsed(field, accepted, values[name]);
     if (typeof path === "string") value = await textIn(path);

@@ -68,7 +68,7 @@ resolay task update ENG-42 --if-match 7 --status "$STATUS_ID" --delegate "$REVIE
 
 An omitted option changes nothing. `none` clears `--assignee`, `--delegate`, `--parent`, `--project`, `--due-on`, `--duplicate-of` and `--label`, and `--clear-description` clears the description. `--label` replaces all labels, so repeat it for each label to keep. `--pull-request 'URL TITLE'` links a pull request with an optional title.
 
-`--description-file`, `--handoff-note-file` and `--body-file` read UTF-8 text from a file, or from standard input with `-`. The shell then expands nothing in it. An empty text is refused, also in `--description`.
+`--description-file`, `--handoff-note-file` and `--body-file` read UTF-8 text from a file, or from standard input with `-`. The shell then expands nothing in it. Empty or blank text is refused, also in `--description`.
 
 Add `--workspace` to a `view` command for [workspace views](api.md#workspace-views), which take no `--team`. Repeat `--state` for several states. `--archived` lists only archived projects. `--time-zone ZONE` sets the zone in which both `project` commands count overdue tasks.
 
