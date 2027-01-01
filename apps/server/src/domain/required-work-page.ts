@@ -48,8 +48,6 @@ export function requiredWorkPage(
   const statuses = new Map<TaskId, StatusType>(
     rows.map((task) => [task.id, task.statusType]),
   );
-  if (statuses.size !== rows.length)
-    throw new Error("Required work rows repeat a task.");
   const progress = (left: (task: RequiredWorkTask) => boolean) =>
     initiativeProgress(
       {

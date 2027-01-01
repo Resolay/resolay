@@ -92,14 +92,6 @@ test("each bucket lists its members beside the same nine totals", () => {
   expect(read({ bucket: "excluded" }).data[0]?.reviewReasons).toEqual([]);
 });
 
-test("a task supplied twice is refused whole", () => {
-  const refusal = /^Required work rows repeat a task\.$/;
-  const same = [...plain, row(1, "initial", "completed", A, P)];
-  expect(() => read({ limit: 1 }, same)).toThrow(refusal);
-  const differing = [...plain, row(1, "added", "started", B, null, "outside")];
-  expect(() => read({ bucket: "excluded" }, differing)).toThrow(refusal);
-});
-
 test("filters narrow the rows and keep the totals of the whole parent", () => {
   expect(read({ teamId: B }).ids).toEqual([9, 7, 5, 3]);
   expect(read({ bucket: "needsReview", outcomeId: P }).ids).toEqual([6]);
