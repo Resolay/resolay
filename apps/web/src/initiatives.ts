@@ -1,20 +1,65 @@
 import {
   type ActorId,
   type CreateInitiative,
+  type CreateMilestone,
+  createInitiativeRoute,
+  createMilestoneRoute,
   getInitiativeRoute,
+  getInitiativeTaskRoute,
+  getMilestoneRoute,
+  getMilestoneTaskRoute,
   type Initiative,
-  type InitiativeId,
   listInitiativesRoute,
+  listInitiativeTasksRoute,
+  listMilestonesRoute,
+  listMilestoneTasksRoute,
+  type Milestone,
   type OutcomeId,
+  saveInitiativeTaskRoute,
+  saveMilestoneTaskRoute,
   type TaskId,
   type UpdateInitiative,
+  updateInitiativeRoute,
+  updateMilestoneRoute,
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import { queryOptions } from "@tanstack/react-query";
 import { api } from "./api.ts";
 import { keepProjectDraft, projectDrafts } from "./unsent.ts";
 
-export type InitiativeDraft = {
+export const planKinds = {
+  initiative: {
+    title: "Initiative",
+    about:
+      "An initiative is a goal with an owner, a target date and the tasks it requires.",
+    list: listInitiativesRoute,
+    create: createInitiativeRoute,
+    get: getInitiativeRoute,
+    update: updateInitiativeRoute,
+    tasks: listInitiativeTasksRoute,
+    task: getInitiativeTaskRoute,
+    save: saveInitiativeTaskRoute,
+  },
+  milestone: {
+    title: "Milestone",
+    about: "A milestone is a name, a target date and the tasks it requires.",
+    list: listMilestonesRoute,
+    create: createMilestoneRoute,
+    get: getMilestoneRoute,
+    update: updateMilestoneRoute,
+    tasks: listMilestoneTasksRoute,
+    task: getMilestoneTaskRoute,
+    save: saveMilestoneTaskRoute,
+  },
+};
+export type PlanKind = keyof typeof planKinds;
+export type Planned = Initiative | Milestone;
+export type PlanId = Planned["id"];
+
+export const homeOf = (plan: Planned) =>
+  "homeOutcomeId" in plan ? plan.homeOutcomeId : plan.outcomeId;
+
+export type PlanDraft = {
   name: string;
   goal: string;
   ownerId: ActorId | "";
@@ -22,10 +67,15 @@ export type InitiativeDraft = {
   taskIds: TaskId[];
   tag?: string | undefined;
   unclear?: boolean | undefined;
-  sent?: { key: string; body: CreateInitiative | UpdateInitiative } | undefined;
+  sent?:
+    | {
+        key: string;
+        body: CreateInitiative | CreateMilestone | UpdateInitiative;
+      }
+    | undefined;
 };
 
-export const emptyInitiative: InitiativeDraft = {
+export const emptyDraft: PlanDraft = {
   name: "",
   goal: "",
   ownerId: "",
@@ -33,24 +83,26 @@ export const emptyInitiative: InitiativeDraft = {
   taskIds: [],
 };
 
-const slot = (form: OutcomeId | InitiativeId) => `initiative/${form}`;
+const slot = (kind: PlanKind, form: OutcomeId | PlanId) => `${kind}/${form}`;
 
-export function keptInitiativeDraft(
+export function keptPlanDraft(
   person: ActorId,
-  form: OutcomeId | InitiativeId,
-): Partial<InitiativeDraft> | undefined {
+  kind: PlanKind,
+  form: OutcomeId | PlanId,
+): Partial<PlanDraft> | undefined {
   const kept = projectDrafts(person).find(
-    ({ projectSlot }) => projectSlot === slot(form),
+    ({ projectSlot }) => projectSlot === slot(kind, form),
   );
   return kept && JSON.parse(kept.value);
 }
 
-export function keepInitiativeDraft(
+export function keepPlanDraft(
   person: ActorId,
-  form: OutcomeId | InitiativeId,
-  draft?: Partial<InitiativeDraft>,
+  kind: PlanKind,
+  form: OutcomeId | PlanId,
+  draft?: Partial<PlanDraft>,
 ) {
-  const projectSlot = slot(form);
+  const projectSlot = slot(kind, form);
   keepProjectDraft(
     person,
     projectSlot,
@@ -58,26 +110,27 @@ export function keepInitiativeDraft(
   );
 }
 
-export type ShownInitiatives = { rows: Initiative[]; etag: string };
+export type ShownPlans = { rows: Planned[]; etag: string };
 
 function nullWhenSuspended(error: unknown): null {
   if (isProblem(error, "planning-suspended")) return null;
   throw error;
 }
 
-async function readInitiatives(
+async function readPlans(
+  kind: PlanKind,
   home: OutcomeId,
   signal: AbortSignal,
-): Promise<ShownInitiatives> {
+): Promise<ShownPlans> {
   const read = (cursor?: string) =>
-    api.request(listInitiativesRoute, {
+    api.request(planKinds[kind].list, {
       params: { id: home },
       query: { limit: 200, cursor },
       signal,
     });
   let page = await read();
   const { etag } = page;
-  const rows = [...page.data];
+  const rows: Planned[] = [...page.data];
   while (page.nextCursor) {
     page = await read(page.nextCursor);
     rows.push(...page.data);
@@ -85,31 +138,28 @@ async function readInitiatives(
   return { rows, etag };
 }
 
-export const initiativesQuery = (person: ActorId, home: OutcomeId) =>
+export const plansQuery = (person: ActorId, kind: PlanKind, home: OutcomeId) =>
   queryOptions({
-    queryKey: ["initiatives", person, "list", home],
+    queryKey: [`${kind}s`, person, "list", home],
     staleTime: 0,
     refetchOnWindowFocus: "always",
     queryFn: async ({ client, signal }) => {
-      const shown = await readInitiatives(home, signal).catch(
+      const shown = await readPlans(kind, home, signal).catch(
         nullWhenSuspended,
       );
       if (shown === null)
-        client.setQueriesData(
-          { queryKey: ["initiatives", person, "list"] },
-          null,
-        );
+        client.setQueriesData({ queryKey: [`${kind}s`, person, "list"] }, null);
       return shown;
     },
   });
 
-export const initiativeQuery = (person: ActorId, id: InitiativeId) =>
+export const planQuery = (person: ActorId, kind: PlanKind, id: PlanId) =>
   queryOptions({
-    queryKey: ["initiatives", person, "detail", id],
+    queryKey: [`${kind}s`, person, "detail", id],
     staleTime: 0,
     refetchOnWindowFocus: "always",
     queryFn: ({ signal }) =>
       api
-        .request(getInitiativeRoute, { params: { id }, signal })
+        .request(planKinds[kind].get, { params: { id }, signal })
         .catch(nullWhenSuspended),
   });
