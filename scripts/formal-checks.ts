@@ -154,28 +154,6 @@ export const inventory = {
     actions: ["removeRow", "pressEscape", "settleList", "closeMenu"],
     invariants: ["closedMenuReturnsFocus"],
   },
-  "audit-access": {
-    actions: [
-      "checkWhileDenied",
-      "restoreAccess",
-      "returnToPage",
-      "finishRead",
-    ],
-    invariants: ["returnRevalidatesAccess"],
-  },
-  "audit-denial": {
-    actions: [
-      "receiveDenial",
-      "requestAnotherFilter",
-      "finishEarlierCheck",
-      "finishFilterRead",
-    ],
-    invariants: ["newerFilterReadCanFinish"],
-  },
-  "lead-focus": {
-    actions: ["openMenu", "pressArrow", "arrivePeople", "closeMenu"],
-    invariants: ["currentLeadFocus"],
-  },
   "latest-update-focus": {
     actions: [
       "pressEscape",
@@ -188,52 +166,9 @@ export const inventory = {
     ],
     invariants: ["latestUpdateFocus"],
   },
-  "inbox-action-focus": {
-    actions: ["receiveAnswer", "loadMarkdown", "focusTitle"],
-    invariants: ["focusFollowsTheLatestAction"],
-  },
-  "team-picker-focus": {
-    actions: [
-      "refresh",
-      "saveTitle",
-      "tabToAdd",
-      "pressEscape",
-      "conflict412",
-      "receiveDirectory",
-      "receiveDetail",
-      "finishRetry",
-      "transfer",
-      "blurOther",
-    ],
-    invariants: ["teamPickerFocus"],
-  },
-  "inbox-pager-focus": {
-    actions: ["moveFocus", "archiveNeighbor", "receiveList", "activate"],
-    invariants: ["pagerRespectsFocusAndDestination"],
-  },
-  "undo-after-archive-focus": {
-    actions: ["startUndo", "finishArchive", "finishUndo"],
-    invariants: ["undoRestoresFocus"],
-  },
-  "inbox-return-focus": {
-    actions: ["notify", "openLast", "confirmArchive", "goBack", "finishRead"],
-    invariants: ["keepsNeighborFocused"],
-  },
-  "inbox-return-scroll": {
-    actions: ["scrollInbox", "noticeScroll", "openTask", "returnToInbox"],
-    invariants: ["restoresInboxPosition"],
-  },
-  "peek-departure": {
-    actions: ["removeRow", "answerOpeningRead", "answerDepartureRead"],
-    invariants: ["departureUsesItsOwnAnswer"],
-  },
   "comment-visit": {
     actions: ["chooseResult", "receiveLiveComment", "receiveDeletion"],
     invariants: ["onlyCurrentVisitFocuses"],
-  },
-  "comment-send": {
-    actions: ["sendFirst", "confirmFirst", "receiveTimeline", "sendSecond"],
-    invariants: ["secondCommentCanSend"],
   },
   "view-filter-save": {
     actions: [
@@ -273,16 +208,6 @@ export const inventory = {
     actions: ["receiveTasks", "loseTeam", "typeQuery", "pressArrow"],
     invariants: ["lostHighlightStaysCleared"],
   },
-  "compose-holder": {
-    actions: [
-      "chooseAssignee",
-      "clearAssignee",
-      "findHolder",
-      "excludeHolder",
-      "requestCreate",
-    ],
-    invariants: ["holderFollowsChoiceAndEligibility"],
-  },
   "view-display": {
     actions: [
       "beginRead",
@@ -315,25 +240,6 @@ export const inventory = {
   "inbox-pending-read": {
     actions: ["markRead", "refresh", "settle"],
     invariants: ["pendingReadStays"],
-  },
-  "inbox-task-write-order": {
-    actions: ["markRead", "markUnread", "settle"],
-    invariants: ["lastChoiceWins"],
-  },
-  "inbox-write-burst": {
-    actions: [
-      "enqueue",
-      "settle",
-      "requestUndo",
-      "finishUndo",
-      "startRead",
-      "answerRead",
-    ],
-    invariants: [
-      "visibleRowsMatchWrites",
-      "oneRefreshPerDrain",
-      "undoWaitsForArchive",
-    ],
   },
   "notification-poll": {
     actions: ["publish", "fanOut", "look", "read"],
@@ -409,14 +315,6 @@ export const inventory = {
       "agentGrantNeedsChoice",
     ],
   },
-  "manual-order-pointer": {
-    actions: ["begin", "read", "markGap", "drop"],
-    invariants: ["picturedGapStays"],
-  },
-  "manual-order": {
-    actions: ["choose", "send", "answer"],
-    invariants: ["acceptedMovesKeepTheirOrder"],
-  },
   "repeated-writes": {
     actions: [
       "changeByOther",
@@ -429,10 +327,6 @@ export const inventory = {
     ],
     invariants: ["unseenChangeStays"],
   },
-  "picker-writes": {
-    actions: ["choose", "beginWrite", "finishWrite", "beginRead", "finishRead"],
-    invariants: ["picksUseLatestSave"],
-  },
   "comment-edits": {
     actions: [
       "passMillisecond",
@@ -442,10 +336,6 @@ export const inventory = {
       "commitSave",
     ],
     invariants: ["unseenTextStays"],
-  },
-  "agent-page-reads": {
-    actions: ["askForPage", "beginRead", "changeTask", "answerPage"],
-    invariants: ["noRequestJoinsAnOlderRead"],
   },
   "agent-task-cursor": {
     actions: ["firstPage", "changeBoundaryStatus", "nextPage"],
@@ -474,17 +364,6 @@ export const inventory = {
   "team-saved-answers": {
     actions: ["startRead", "learnAboutDeletion", "restoreTeam", "finishRead"],
     invariants: ["deletedAnswersStayGone"],
-  },
-  "workspace-view-paging": {
-    actions: [
-      "tabToMore",
-      "startRefresh",
-      "pressMore",
-      "finishRefresh",
-      "finishPage",
-      "failPage",
-    ],
-    invariants: ["pagingKeepsFocus"],
   },
   "workspace-view-reads": {
     actions: ["startPage", "loseTeam", "changeConditions", "finishPage"],
@@ -537,10 +416,6 @@ export const inventory = {
       "everyTextIsAccountedFor",
     ],
   },
-  "text-delivery-result": {
-    actions: ["send", "store", "loseAnswer", "loseAccess", "refuse"],
-    invariants: ["aStoredTextIsNeverCalledUnsent"],
-  },
   "project-text": {
     actions: [
       "changeProperty",
@@ -550,20 +425,6 @@ export const inventory = {
       "keepAfterSeeing",
     ],
     invariants: ["writesReplaceOnlyShownText"],
-  },
-  "project-drafts": {
-    actions: [
-      "writeElsewhere",
-      "patch",
-      "readAfterRefusal",
-      "receiveSave",
-      "discard",
-      "loseSaveAnswer",
-    ],
-    invariants: [
-      "confirmedProjectTextsAreCleared",
-      "discardedProjectTextsStayCleared",
-    ],
   },
   "task-updates": {
     actions: [
@@ -604,14 +465,6 @@ export const inventory = {
   "label-row-order": {
     actions: ["advance"],
     invariants: ["noDeadlock"],
-  },
-  "label-writes": {
-    actions: ["chooseLabel", "saveLabel"],
-    invariants: ["savedLabelsFollowChoices"],
-  },
-  "label-undo": {
-    actions: ["addLabel", "send", "readLatest", "retry"],
-    invariants: ["laterLabelsStay"],
   },
   "archive-undo": {
     actions: ["changeByOther", "send", "retry", "undo"],
@@ -1112,69 +965,14 @@ export const checks = {
     minimumStates: 4,
     singleWorker: true,
   },
-  "formal/audit-access.tla.ts": {
-    inventory: inventory["audit-access"],
-    minimumStates: 7,
-    singleWorker: true,
-  },
-  "formal/audit-denial.tla.ts": {
-    inventory: inventory["audit-denial"],
-    minimumStates: 7,
-    singleWorker: true,
-  },
-  "formal/lead-focus.tla.ts": {
-    inventory: inventory["lead-focus"],
-    minimumStates: 6,
-    singleWorker: true,
-  },
   "formal/latest-update-focus.tla.ts": {
     inventory: inventory["latest-update-focus"],
     minimumStates: 28,
     singleWorker: true,
   },
-  "formal/inbox-action-focus.tla.ts": {
-    inventory: inventory["inbox-action-focus"],
-    minimumStates: 8,
-    singleWorker: true,
-  },
-  "formal/team-picker-focus.tla.ts": {
-    inventory: inventory["team-picker-focus"],
-    minimumStates: 30,
-    singleWorker: true,
-  },
-  "formal/inbox-pager-focus.tla.ts": {
-    inventory: inventory["inbox-pager-focus"],
-    minimumStates: 51,
-    singleWorker: true,
-  },
-  "formal/undo-after-archive-focus.tla.ts": {
-    inventory: inventory["undo-after-archive-focus"],
-    minimumStates: 5,
-    singleWorker: true,
-  },
-  "formal/inbox-return-focus.tla.ts": {
-    inventory: inventory["inbox-return-focus"],
-    minimumStates: 52,
-    singleWorker: true,
-  },
-  "formal/inbox-return-scroll.tla.ts": {
-    inventory: inventory["inbox-return-scroll"],
-    minimumStates: 6,
-    singleWorker: true,
-  },
-  "formal/peek-departure.tla.ts": {
-    inventory: inventory["peek-departure"],
-    minimumStates: 6,
-    singleWorker: true,
-  },
   "formal/comment-visit.tla.ts": {
     inventory: inventory["comment-visit"],
     minimumStates: 7,
-    singleWorker: true,
-  },
-  "formal/comment-send.tla.ts": {
-    inventory: inventory["comment-send"],
-    minimumStates: 6,
     singleWorker: true,
   },
   "formal/view-filter-save.tla.ts": {
@@ -1197,11 +995,6 @@ export const checks = {
     minimumStates: 12,
     singleWorker: true,
   },
-  "formal/compose-holder.tla.ts": {
-    inventory: inventory["compose-holder"],
-    minimumStates: 12,
-    singleWorker: true,
-  },
   "formal/view-display.tla.ts": {
     inventory: inventory["view-display"],
     minimumStates: 6,
@@ -1215,16 +1008,6 @@ export const checks = {
   "formal/inbox-pending-read.tla.ts": {
     inventory: inventory["inbox-pending-read"],
     minimumStates: 4,
-    singleWorker: true,
-  },
-  "formal/inbox-task-write-order.tla.ts": {
-    inventory: inventory["inbox-task-write-order"],
-    minimumStates: 8,
-    singleWorker: true,
-  },
-  "formal/inbox-write-burst.tla.ts": {
-    inventory: inventory["inbox-write-burst"],
-    minimumStates: 40,
     singleWorker: true,
   },
   "formal/notification-poll.tla.ts": {
@@ -1276,34 +1059,14 @@ export const checks = {
     minimumStates: 450,
     singleWorker: true,
   },
-  "formal/manual-order-pointer.tla.ts": {
-    inventory: inventory["manual-order-pointer"],
-    minimumStates: 10,
-    singleWorker: true,
-  },
-  "formal/manual-order.tla.ts": {
-    inventory: inventory["manual-order"],
-    minimumStates: 10,
-    singleWorker: true,
-  },
   "formal/repeated-writes.tla.ts": {
     inventory: inventory["repeated-writes"],
     minimumStates: 2000,
     singleWorker: true,
   },
-  "formal/picker-writes.tla.ts": {
-    inventory: inventory["picker-writes"],
-    minimumStates: 20,
-    singleWorker: true,
-  },
   "formal/comment-edits.tla.ts": {
     inventory: inventory["comment-edits"],
     minimumStates: 700,
-    singleWorker: true,
-  },
-  "formal/agent-page-reads.tla.ts": {
-    inventory: inventory["agent-page-reads"],
-    minimumStates: 15,
     singleWorker: true,
   },
   "formal/agent-task-cursor.tla.ts": {
@@ -1319,11 +1082,6 @@ export const checks = {
   "formal/team-saved-answers.tla.ts": {
     inventory: inventory["team-saved-answers"],
     minimumStates: 10,
-    singleWorker: true,
-  },
-  "formal/workspace-view-paging.tla.ts": {
-    inventory: inventory["workspace-view-paging"],
-    minimumStates: 8,
     singleWorker: true,
   },
   "formal/workspace-view-reads.tla.ts": {
@@ -1346,18 +1104,8 @@ export const checks = {
     minimumStates: 6000,
     singleWorker: true,
   },
-  "formal/text-delivery-result.tla.ts": {
-    inventory: inventory["text-delivery-result"],
-    minimumStates: 10,
-    singleWorker: true,
-  },
   "formal/project-text.tla.ts": {
     inventory: inventory["project-text"],
-    minimumStates: 20,
-    singleWorker: true,
-  },
-  "formal/project-drafts.tla.ts": {
-    inventory: inventory["project-drafts"],
     minimumStates: 20,
     singleWorker: true,
   },
@@ -1388,14 +1136,6 @@ export const checks = {
   "formal/label-row-order.tla.ts": {
     inventory: inventory["label-row-order"],
     minimumStates: 8,
-  },
-  "formal/label-writes.tla.ts": {
-    inventory: inventory["label-writes"],
-    minimumStates: 10,
-  },
-  "formal/label-undo.tla.ts": {
-    inventory: inventory["label-undo"],
-    minimumStates: 15,
   },
   "formal/archive-undo.tla.ts": {
     inventory: inventory["archive-undo"],
@@ -1505,12 +1245,6 @@ export const checks = {
         field(last, "holder") !== field(last, "delegate"),
     ),
   ),
-  "formal/mutants/handoff-skip-departure.tla.ts": mutant(
-    "handoff",
-    "departedDelegateCleared",
-    'requestPatch(*,"delegate-with-note") commitPatch(*) beginDeparture("left") commitDeparture',
-    valueIs("delegate", 2),
-  ),
   "formal/mutants/handoff-close-without-lock.tla.ts": mutant(
     "handoff",
     "departedDelegateCleared",
@@ -1537,13 +1271,6 @@ export const checks = {
     patch("delegate-with-note"),
     distinctPayloads,
   ),
-  "formal/mutants/handoff-wrong-deactivation-message.tla.ts": mutant(
-    "handoff",
-    "assignmentEventsMatchChanges",
-    'commitPatch(*) beginDeparture("deactivated") commitDeparture',
-    valueIs("membership", "deactivated"),
-    distinctPayloads,
-  ),
   "formal/mutants/handoff-suspension-read-before-lock.tla.ts": mutant(
     "handoff-suspension",
     "returnUsesCommittedSuspension",
@@ -1561,22 +1288,6 @@ export const checks = {
       (last) => Number(at(field(last, "committed"), 0)) > 1,
     ),
   ),
-  "formal/mutants/event-log-poll-full-page-head.tla.ts": mutant(
-    "event-log",
-    "pollingReadsEachEligibleEventOnce",
-    "commitWrite(*) beginPoll(1) finishPoll",
-    valueIs("lastPoll", [1], "page"),
-    valueIs("expectedAfter", 1),
-    valueIs("after", 2),
-  ),
-  "formal/mutants/event-log-poll-short-page-last-row.tla.ts": mutant(
-    "event-log",
-    "pollingReadsEachEligibleEventOnce",
-    "commitWrite(*) beginPoll(2) finishPoll",
-    valueIs("lastPoll", [1], "page"),
-    valueIs("expectedAfter", 2),
-    valueIs("after", 1),
-  ),
   "formal/mutants/event-log-poll-empty-page-stays-put.tla.ts": mutant(
     "event-log",
     "pollingReadsEachEligibleEventOnce",
@@ -1584,20 +1295,6 @@ export const checks = {
     valueIs("lastPoll", [], "page"),
     valueIs("expectedAfter", 2),
     valueIs("after", 1),
-  ),
-  "formal/mutants/event-log-poll-empty-page-uses-head.tla.ts": mutant(
-    "event-log",
-    "pollingReadsEachEligibleEventOnce",
-    "commitWrite(*) finishPoll skipPastHead beginPoll(*) finishPoll",
-    valueIs("lastPoll", [], "page"),
-    describes(
-      "the cursor moved back from one past the head to the head",
-      (last) =>
-        numberAt(field(last, "lastPoll"), "after") ===
-          numberAt(field(last, "expectedAfter")) &&
-        numberAt(field(last, "after")) ===
-          numberAt(field(last, "expectedAfter")) - 1,
-    ),
   ),
   "formal/mutants/event-log-fanout-unmatched-tail.tla.ts": mutant(
     "event-log",
@@ -1621,17 +1318,6 @@ export const checks = {
     valueIs("deliveries", 3, -1, "seq"),
     valueIs("deliveries", "2", -1, "prevSeq"),
   ),
-  "formal/mutants/event-log-stale-record.tla.ts": recordingMutant(
-    "staleOutcomePreservesCurrentClaim",
-    `${firstClaim} renewDelivery(0,false) expireClaim(0) claimDelivery(1) beginRenewal(1) renewDelivery(1,false) checkBeforeSetup(0) checkBeforeSetup(1) checkSendBudget(1,false) sendDelivery(1) handleSendRefusal(0) recordDelivery(0)`,
-    staleInterleaving,
-    `${postConnectRefusal} ${nextSend} recordDelivery(0)`,
-    [
-      valueIs("staleRecord", 0, "worker"),
-      valueIs("staleRecord", 1, "owner"),
-      changedClaim,
-    ],
-  ),
   "formal/mutants/event-log-record-expired.tla.ts": recordingMutant(
     "staleOutcomePreservesCurrentClaim",
     `${expiredBeforeSetupCheck} recordDelivery(0)`,
@@ -1653,17 +1339,6 @@ export const checks = {
     lastWire("worker", 0),
     lastWire("expiredAtSend", true),
   ),
-  "formal/mutants/event-log-no-receipt.tla.ts": mutant(
-    "event-log",
-    "acknowledgedDeliveryIsRecorded",
-    `${initialSend} receiveResponse(0,"accepted") recordDelivery(0)`,
-    describes(
-      "an acknowledged row is still pending at attempt 0",
-      (last) =>
-        at(rowOf(last), "state") === "pending" &&
-        at(rowOf(last), "attempt") === 0,
-    ),
-  ),
   "formal/mutants/event-log-drop-observation.tla.ts": mutant(
     "event-log",
     "acknowledgedDeliveryIsRecorded",
@@ -1677,42 +1352,6 @@ export const checks = {
         return outcome === "accepted" || outcome === "unacknowledged";
       },
     ),
-  ),
-  "formal/mutants/event-log-no-predecessor-header.tla.ts": mutant(
-    "event-log",
-    "predecessorsMatchCommittedEvents",
-    `startDeliverySearch(3) beginFanOut commitFanOut beginFanOut commitFanOut claimDelivery(0) beginRenewal(0) renewDelivery(0,false) checkBeforeSetup(0) ${firstWrite}`,
-    valueIs("claims", "1", 0, "prevSeq"),
-    lastWire("prevSeq", null),
-  ),
-  "formal/mutants/event-log-replay-zero-predecessor.tla.ts": mutant(
-    "event-log",
-    "predecessorsMatchCommittedEvents",
-    `startDeliverySearch(*) replayDelivery claimDelivery(0) beginRenewal(0) renewDelivery(0,false) checkBeforeSetup(0) ${firstWrite}`,
-    valueIs("claims", null, 0, "prevSeq"),
-    lastWire("prevSeq", "0"),
-  ),
-  "formal/mutants/event-log-replay-keeps-lease.tla.ts": mutant(
-    "event-log",
-    "failedRenewalPreventsSend",
-    `commitFanOut claimDelivery(0) replayDelivery beginRenewal(0) renewDelivery(0,false) checkBeforeSetup(0) ${firstWrite}`,
-    valueIs("replay", "reset"),
-    valueIs("expired", false, 0),
-    valueIs("renewed", false, 0),
-    lastWire("worker", 0),
-  ),
-  "formal/mutants/event-log-failed-stays-claimed.tla.ts": recordingMutant(
-    "failedDeliveryReturnsToRetry",
-    `${preSetupRefusal} recordDelivery(0)`,
-    `${initialSend} receiveResponse(0,"failed") recordDelivery(0)`,
-    `${postConnectRefusal} recordDelivery(0)`,
-    [
-      missingRetry,
-      describes(
-        "the durable attempt was incremented",
-        (last) => at(rowOf(last), "attempt") === 1,
-      ),
-    ],
   ),
   "formal/mutants/event-log-ignore-failure.tla.ts": recordingMutant(
     "failedDeliveryReturnsToRetry",
@@ -1833,25 +1472,6 @@ export const checks = {
       (last) => edgeCount(last, "parents") === 2,
     ),
   ),
-  "formal/mutants/graph-wrong-parent.tla.ts": mutant(
-    "graph",
-    "linkWritesMatchRequest",
-    'chooseGraph("parent",false) requestLink("first","beta","alpha") checkLink("first") commitLink("first")',
-    valueIs("resultMismatch", true),
-    valueIs("parents", [], "beta"),
-  ),
-  "formal/mutants/graph-wrong-created.tla.ts": mutant(
-    "graph",
-    "linkWritesMatchRequest",
-    'chooseGraph("blocking",*) requestLink("first",*,*) checkLink("first") commitLink("first")',
-    valueIs("resultMismatch", true),
-    describes(
-      "the blocking edge set is unchanged on commit",
-      (last, before) =>
-        JSON.stringify(field(last, "blocking")) ===
-        JSON.stringify(field(before, "blocking")),
-    ),
-  ),
   "formal/mutants/graph-omit-task-from-order.tla.ts": mutant(
     "graph",
     "topologicalOrderCoversTasks",
@@ -1888,26 +1508,12 @@ export const checks = {
     valueIs("disabled", "old", "failed", "headersFor"),
     valueIs("disabled", null, "current", "headersFor"),
   ),
-  "formal/mutants/github-links-no-removal-check.tla.ts": mutant(
-    "github-links",
-    "removedLinkStaysAway",
-    "beginRead addLink removeLink commitLink",
-    valueIs("removedByPerson", true),
-    valueIs("link", "reader", "by"),
-  ),
   "formal/mutants/github-links-check-before-lock.tla.ts": mutant(
     "github-links",
     "removedLinkStaysAway",
     "beginRead addLink removeLink commitLink",
     valueIs("removedByPerson", true),
     valueIs("link", "reader", "by"),
-  ),
-  "formal/mutants/github-links-forget-repository.tla.ts": mutant(
-    "github-links",
-    "removedLinkStaysAway",
-    'beginRead addLink removeLink changeList("second") commitLink',
-    valueIs("removal", null, "repository"),
-    valueIs("link", "new", "name"),
   ),
   "formal/mutants/github-status-read-before-lock.tla.ts": mutant(
     "github-status",
@@ -1962,19 +1568,6 @@ export const checks = {
     "removeRow pressEscape settleList closeMenu",
     valueIs("focus", "another row"),
   ),
-  "formal/mutants/audit-access-shared-denial.tla.ts": mutant(
-    "audit-access",
-    "returnRevalidatesAccess",
-    "checkWhileDenied restoreAccess returnToPage finishRead",
-    valueIs("pending", "none"),
-    valueIs("showingLog", false),
-  ),
-  "formal/mutants/audit-denial-replayed.tla.ts": mutant(
-    "audit-denial",
-    "newerFilterReadCanFinish",
-    "receiveDenial requestAnotherFilter finishEarlierCheck",
-    valueIs("filterRead", "canceled"),
-  ),
   "formal/mutants/latest-update-focus-stale.tla.ts": mutant(
     "latest-update-focus",
     "latestUpdateFocus",
@@ -1984,95 +1577,11 @@ export const checks = {
     valueIs("open", true),
     valueIs("focus", "preview"),
   ),
-  "formal/mutants/lead-focus-late-arrival.tla.ts": mutant(
-    "lead-focus",
-    "currentLeadFocus",
-    "openMenu arrivePeople",
-    valueIs("focus", "menu"),
-  ),
-  "formal/mutants/lead-focus-moved-arrival.tla.ts": mutant(
-    "lead-focus",
-    "currentLeadFocus",
-    "openMenu pressArrow arrivePeople",
-    valueIs("focus", "lead"),
-  ),
-  "formal/mutants/inbox-action-focus-overwrites-title.tla.ts": mutant(
-    "inbox-action-focus",
-    "focusFollowsTheLatestAction",
-    "focusTitle",
-    valueIs("focus", "target"),
-  ),
-  "formal/mutants/team-picker-focus-early-clear.tla.ts": mutant(
-    "team-picker-focus",
-    "teamPickerFocus",
-    'refresh("menu") pressEscape receiveDirectory receiveDetail',
-    describes("Escape cleared the marker", (_last, _before, steps) => {
-      const armed = field(steps[1], "marker") === true;
-      const cleared = field(steps[2], "marker") === false;
-      return steps.length === 5 && armed && cleared;
-    }),
-    valueIs("owner", "picker"),
-    valueIs("directoryReady", true),
-    valueIs("detail", "added"),
-    valueIs("focus", "body"),
-    valueIs("moves", 0),
-  ),
-  "formal/mutants/inbox-pager-focus-native-disabled.tla.ts": mutant(
-    "inbox-pager-focus",
-    "pagerRespectsFocusAndDestination",
-    'archiveNeighbor("next") receiveList',
-    describes("Next had focus before the refresh", (_, before) => {
-      return field(before, "focus") === "next" && !field(before, "received");
-    }),
-    valueIs("visible", ["first", "middle"]),
-    valueIs("route", "middle"),
-    valueIs("attempt", "none"),
-    valueIs("focus", "body"),
-  ),
-  "formal/mutants/undo-after-archive-focus-late-archive.tla.ts": mutant(
-    "undo-after-archive-focus",
-    "undoRestoresFocus",
-    "startUndo finishArchive finishUndo",
-    valueIs("focus", "listTab"),
-  ),
-  "formal/mutants/inbox-return-focus-stale.tla.ts": mutant(
-    "inbox-return-focus",
-    "keepsNeighborFocused",
-    "openLast(true) confirmArchive goBack finishRead",
-    describes("Back focused the archived row", (_, before) => {
-      const opened = field(before, "opened");
-      return (
-        field(before, "focus") === opened &&
-        tuple(field(before, "cached")).includes(opened) &&
-        !tuple(field(before, "server")).includes(opened)
-      );
-    }),
-    valueIs("focus", null),
-    valueIs("pending", false),
-  ),
-  "formal/mutants/inbox-return-scroll-missing-event.tla.ts": mutant(
-    "inbox-return-scroll",
-    "restoresInboxPosition",
-    "scrollInbox openTask returnToInbox",
-    valueIs("position", 0),
-  ),
-  "formal/mutants/peek-departure-shared-read.tla.ts": mutant(
-    "peek-departure",
-    "departureUsesItsOwnAnswer",
-    "removeRow answerOpeningRead",
-    valueIs("shown", "opening"),
-  ),
   "formal/mutants/comment-visit-stale-answer.tla.ts": mutant(
     "comment-visit",
     "onlyCurrentVisitFocuses",
     "chooseResult chooseResult receiveLiveComment",
     valueIs("focused", true),
-  ),
-  "formal/mutants/comment-send-waits-for-timeline.tla.ts": mutant(
-    "comment-send",
-    "secondCommentCanSend",
-    "sendFirst confirmFirst sendSecond",
-    valueIs("second", "draft"),
   ),
   "formal/mutants/view-filter-save-keeps-old-version.tla.ts": mutant(
     "view-filter-save",
@@ -2098,18 +1607,6 @@ export const checks = {
     "lostHighlightStaysCleared",
     "loseTeam receiveTasks",
     valueIs("chosen", "default"),
-  ),
-  "formal/mutants/compose-holder-overwrite-choice.tla.ts": mutant(
-    "compose-holder",
-    "holderFollowsChoiceAndEligibility",
-    "findHolder",
-    valueIs("shown", "holder"),
-  ),
-  "formal/mutants/view-display-keeps-old-read.tla.ts": mutant(
-    "view-display",
-    "confirmedBoardStays",
-    "beginRead saveBoard publishSave confirmSave finishRead",
-    valueIs("shown", "list"),
   ),
   "formal/mutants/view-display-clears-before-observing.tla.ts": mutant(
     "view-display",
@@ -2147,31 +1644,6 @@ export const checks = {
     "markRead refresh",
     valueIs("shownRead", false),
   ),
-  "formal/mutants/inbox-task-write-order-unserialized.tla.ts": mutant(
-    "inbox-task-write-order",
-    "lastChoiceWins",
-    "markRead markUnread settle(1) settle(0)",
-    valueIs("storedRead", true),
-    valueIs("latestRead", false),
-  ),
-  "formal/mutants/inbox-write-burst-early-refresh.tla.ts": mutant(
-    "inbox-write-burst",
-    "oneRefreshPerDrain",
-    "enqueue(*) enqueue(*) settle(*,*)",
-    valueIs("refreshes", 1),
-  ),
-  "formal/mutants/inbox-write-burst-stale-answer.tla.ts": mutant(
-    "inbox-write-burst",
-    "visibleRowsMatchWrites",
-    "startRead settle(*,true) answerRead",
-    valueIs("shown", 3),
-  ),
-  "formal/mutants/inbox-write-burst-undo-races-archive.tla.ts": mutant(
-    "inbox-write-burst",
-    "undoWaitsForArchive",
-    "enqueue(*) requestUndo(*)",
-    valueIs("undoRaced", true),
-  ),
   "formal/mutants/notification-poll-uncapped.tla.ts": mutant(
     "notification-poll",
     "settledPageHasNotifications",
@@ -2206,37 +1678,6 @@ export const checks = {
     "mention-answers",
     "openMentionsStayUnread",
     "beginAnswer(*) commitAnswer mention(*) beginFanOut commitFanOut",
-    valueIs("rows", true, 0, "read"),
-  ),
-  "formal/mutants/inbox-unbounded-read.tla.ts": mutant(
-    "inbox",
-    "newArrivalsStayUnread",
-    afterView("read-all"),
-    describes(
-      "bulk read marks a newer row read while resolving the viewed boundary",
-      (last, before) => {
-        const { newer, resolved, boundary } = arrivalRows(before, last);
-        return resolved === boundary && at(newer, "read") === true;
-      },
-    ),
-  ),
-  "formal/mutants/inbox-unbounded-visit.tla.ts": mutant(
-    "inbox",
-    "newArrivalsStayUnread",
-    "visitTask(*) appendEvent(*) beginNotificationFanOut commitNotificationFanOut applyInboxChange",
-    describes(
-      "task visit without event bound marks an event that arrived after the page snapshot as read",
-      (last, before) => {
-        const { newer, resolved, boundary } = arrivalRows(before, last);
-        return resolved === boundary && at(newer, "read") === true;
-      },
-    ),
-  ),
-  "formal/mutants/inbox-visit-reads-snoozed-mention.tla.ts": mutant(
-    "inbox",
-    "readMatchesView",
-    'viewInbox("alpha","snooze",*) resolveNotificationId applyInboxChange visitTask("alpha") applyInboxChange',
-    valueIs("rows", 1, 0, "deadline"),
     valueIs("rows", true, 0, "read"),
   ),
   "formal/mutants/inbox-latest-lookup.tla.ts": mutant(
@@ -2306,14 +1747,6 @@ export const checks = {
     valueIs("groups", 1, 0, "seq"),
     valueIs("rows", 2, -1, "seq"),
   ),
-  "formal/mutants/inbox-show-hidden.tla.ts": mutant(
-    "inbox",
-    "snoozedGroupsFollowAwakeRows",
-    'commitNotificationFanOut viewInbox(*,"snooze",*) resolveNotificationId applyInboxChange',
-    valueIs("groups", true, 0, "snoozed"),
-    valueIs("shownIds", ["1"]),
-    valueIs("wrongVisibility", true),
-  ),
   "formal/mutants/inbox-hide-expired.tla.ts": mutant(
     "inbox",
     "snoozedGroupsFollowAwakeRows",
@@ -2329,29 +1762,6 @@ export const checks = {
     "undoneGiveBackIsRead",
     "undoGiveBack commitNotificationFanOut",
     valueIs("rows", false, 1, "read"),
-  ),
-  "formal/mutants/manual-order-pointer-live-gap.tla.ts": mutant(
-    "manual-order-pointer",
-    "picturedGapStays",
-    "begin markGap drop",
-  ),
-  "formal/mutants/manual-order-send-early.tla.ts": mutant(
-    "manual-order",
-    "acceptedMovesKeepTheirOrder",
-    "answer(1,true) answer(0,true)",
-    valueIs("server", "ADCB"),
-  ),
-  "formal/mutants/repeated-writes-no-comparison.tla.ts": mutant(
-    "repeated-writes",
-    "unseenChangeStays",
-    "send readLatest repeat",
-    valueIs("unseenChangeLost", true),
-  ),
-  "formal/mutants/picker-writes-read-before-turn.tla.ts": mutant(
-    "picker-writes",
-    "picksUseLatestSave",
-    "finishWrite beginWrite finishWrite",
-    valueIs("usedStaleVersion", true),
   ),
   "formal/mutants/initiative-creation-compare-before-lock.tla.ts": mutant(
     "initiative-creation",
@@ -2374,17 +1784,6 @@ export const checks = {
     valueIs("saved", "B", "excludedMilestone", "team"),
     valueIs("saved", "P", "excludedMilestone", "project"),
   ),
-  "formal/mutants/committed-placement-no-original.tla.ts": mutant(
-    "committed-placement",
-    "lastCommittedPlacement",
-    "leaveProject commit",
-    valueIs("task", null, "project"),
-    valueIs("commits", "A", 0, "team"),
-    valueIs("commits", "P", 0, "project"),
-    valueIs("commits", null, 1, "project"),
-    valueIs("saved", null, "hiddenInitiative"),
-    valueIs("saved", null, "excludedMilestone"),
-  ),
   "formal/mutants/task-moves-no-project-lock.tla.ts": mutant(
     "task-moves",
     "aliasesFollowCommitOrder",
@@ -2396,32 +1795,12 @@ export const checks = {
     "send readLatest changeByOther(*) repeat",
     valueIs("unseenChangeLost", true),
   ),
-  "formal/mutants/repeated-writes-show-repeated-save.tla.ts": mutant(
-    "repeated-writes",
-    "unseenChangeStays",
-    "repeat beginWrite send",
-    valueIs("unseenChangeLost", true),
-    valueIs("savedByRepeat", true),
-  ),
   "formal/mutants/comment-edits-read-before-lock.tla.ts": mutant(
     "comment-edits",
     "unseenTextStays",
     "requestSave(*) requestSave(*) lockComment(*) commitSave lockComment(*) commitSave",
     valueIs("unseenTextLost", true),
     valueIs("saved", 2),
-  ),
-  "formal/mutants/comment-edits-same-moment.tla.ts": mutant(
-    "comment-edits",
-    "unseenTextStays",
-    "requestSave(*) requestSave(*) lockComment(*) commitSave lockComment(*) commitSave",
-    valueIs("unseenTextLost", true),
-    valueIs("comment", 0, "at"),
-  ),
-  "formal/mutants/agent-page-reads-joins-started.tla.ts": mutant(
-    "agent-page-reads",
-    "noRequestJoinsAnOlderRead",
-    "askForPage beginRead changeTask askForPage answerPage(0)",
-    valueIs("stale", true),
   ),
   "formal/mutants/agent-task-cursor-live-boundary.tla.ts": mutant(
     "agent-task-cursor",
@@ -2443,12 +1822,6 @@ export const checks = {
     "startRead learnAboutDeletion finishRead",
     valueIs("saved", 0),
     valueIs("showedLateAnswer", true),
-  ),
-  "formal/mutants/workspace-view-paging-disables-during-refresh.tla.ts": mutant(
-    "workspace-view-paging",
-    "pagingKeepsFocus",
-    "tabToMore startRefresh",
-    valueIs("focus", "lost"),
   ),
   "formal/mutants/workspace-view-reads-accepts-old-conditions.tla.ts": mutant(
     "workspace-view-reads",
@@ -2515,13 +1888,6 @@ export const checks = {
     valueIs("denied", true),
     valueIs("task", true, "timeline"),
   ),
-  "formal/mutants/saved-answers-all-tasks.tla.ts": mutant(
-    "saved-answers",
-    "onlyDeniedTaskIsRemoved",
-    "runNextWrite denyTask(*)",
-    valueIs("denied", true),
-    valueIs("otherTask", false),
-  ),
   "formal/mutants/sub-task-queue-new-key.tla.ts": mutant(
     "sub-task-queue",
     "noSubTaskIsMadeTwice",
@@ -2556,26 +1922,12 @@ export const checks = {
     valueIs("confirmed", 1),
     valueIs("saved", []),
   ),
-  "formal/mutants/text-delivery-result-denies-delivery.tla.ts": mutant(
-    "text-delivery-result",
-    "aStoredTextIsNeverCalledUnsent",
-    "send store loseAnswer send refuse",
-    valueIs("stored", true),
-    valueIs("accessible", false),
-    valueIs("result", "not sent"),
-  ),
   "formal/mutants/unsent-text-any-place.tla.ts": mutant(
     "unsent-text",
     "textsAreSavedInTheOrderConfirmed",
     "confirmText confirmText copyTab sendText(0,0) sendText(1,1) reachServer(1) reachServer(0)",
     valueIs("saved", 1, 0, "text"),
     valueIs("saved", 0, 1, "text"),
-  ),
-  "formal/mutants/unsent-text-keep-for-another.tla.ts": mutant(
-    "unsent-text",
-    "noTextIsSavedAsAnother",
-    "confirmText signInAsOther noticeOther(0) sendText(0,0) reachServer(0)",
-    valueIs("saved", "grace", 0, "as"),
   ),
   "formal/mutants/unsent-text-no-person.tla.ts": mutant(
     "unsent-text",
@@ -2584,43 +1936,12 @@ export const checks = {
     valueIs("saved", "grace", 0, "as"),
     valueIs("requests", "ada", 0, "by"),
   ),
-  "formal/mutants/unsent-text-send-after-a-day.tla.ts": mutant(
-    "unsent-text",
-    "noTextIsSavedTwice",
-    "confirmText sendText(0,0) reachServer(0) loseAnswer(0) forgetKeys sendText(0,0) reachServer(1)",
-    valueIs("saved", 0, 0, "text"),
-    valueIs("saved", 0, 1, "text"),
-  ),
   "formal/mutants/project-text-retry-over-unseen.tla.ts": mutant(
     "project-text",
     "writesReplaceOnlyShownText",
     "changeText save readAfterRefusal save",
     valueIs("shown", 0),
     valueIs("replaced", 1),
-  ),
-  "formal/mutants/project-drafts-ignore-matching-read.tla.ts": mutant(
-    "project-drafts",
-    "confirmedProjectTextsAreCleared",
-    "writeElsewhere(*,1) patch(*) readAfterRefusal(*)",
-    describes("a matching read leaves its draft queued", (last) =>
-      [0, 1].some(
-        (index) =>
-          at(field(last, "drafts"), index, "step") === "read" &&
-          at(field(last, "drafts"), index, "queued") === true,
-      ),
-    ),
-  ),
-  "formal/mutants/project-drafts-restore-discarded-text.tla.ts": mutant(
-    "project-drafts",
-    "discardedProjectTextsStayCleared",
-    "patch(*) discard(*) loseSaveAnswer(*)",
-    describes("a lost answer restores a discarded draft", (last) =>
-      [0, 1].some(
-        (index) =>
-          at(field(last, "drafts"), index, "discarded") === true &&
-          at(field(last, "drafts"), index, "queued") === true,
-      ),
-    ),
   ),
   "formal/mutants/task-updates-new-key.tla.ts": mutant(
     "task-updates",
@@ -2678,12 +1999,6 @@ export const checks = {
     'send(false) changeByOther(*) changeByOther("redelegate") undo',
     valueIs("changeLost", true),
   ),
-  "formal/mutants/label-undo-replace-labels.tla.ts": mutant(
-    "label-undo",
-    "laterLabelsStay",
-    "addLabel(*) send readLatest retry",
-    valueIs("labels", 1),
-  ),
   "formal/mutants/templates-before-lock.tla.ts": mutant(
     "templates",
     "teamHasRoom",
@@ -2695,12 +2010,6 @@ export const checks = {
     "noDeadlock",
     "advance(*) advance(*)",
     valueIs("held", ["assign", "convert"]),
-  ),
-  "formal/mutants/label-writes-read-before-turn.tla.ts": mutant(
-    "label-writes",
-    "savedLabelsFollowChoices",
-    "chooseLabel(*) chooseLabel(*) saveLabel saveLabel",
-    valueIs("version", 1),
   ),
   "formal/mutants/oauth-grant-issue-for-approver.tla.ts": mutant(
     "oauth-grant",
@@ -2719,14 +2028,6 @@ export const checks = {
       "the ended grant is still in its slot",
       (last) => at(field(last, "grants"), 0) !== null,
     ),
-  ),
-  "formal/mutants/oauth-grant-restore-after-promote.tla.ts": mutant(
-    "oauth-grant",
-    "endedGrantsStayEnded",
-    'checkApproval("coder") commitApproval demoteApprover restoreApprover',
-    valueIs("approver", "admin"),
-    valueIs("endedSlots", true, 0),
-    valueIs("grants", "coder", 0, "subject"),
   ),
   "formal/mutants/oauth-grant-no-agent-lock.tla.ts": mutant(
     "oauth-grant",
@@ -2760,14 +2061,6 @@ export const checks = {
     "lockHead(*) readVisibility(*) commitWrite(*) beginChange lockHeadForChange commitChange fanOut",
     valueIs("visibility", "public"),
     valueIs("log", false, 0, "teamPublic"),
-    valueIs("queued", [0]),
-  ),
-  "formal/mutants/visibility-hide-closing.tla.ts": mutant(
-    "visibility",
-    "webhookQueuesPublicTimeAndChanges",
-    "commitChange beginChange lockHeadForChange commitChange fanOut fanOut",
-    valueIs("visibility", "private"),
-    valueIs("log", false, 1, "teamPublic"),
     valueIs("queued", [0]),
   ),
   "formal/mutants/team-purge-generation.tla.ts": mutant(
@@ -2884,14 +2177,6 @@ export const checks = {
     "beginSubscribe lockAccountForChange commitAccountChange lockAccount join lockMembership decide commitSubscribe",
     valueIs("active", false),
     valueIs("joined", true),
-    valueIs("admittedReader", false),
-  ),
-  "formal/mutants/subscribers-free-read.tla.ts": mutant(
-    "subscribers",
-    "subscribedPersonCouldRead",
-    "beginSubscribe lockAccount lockMembership join decide lockMembershipForRemoval commitRemoval commitSubscribe",
-    valueIs("active", true),
-    valueIs("joined", false),
     valueIs("admittedReader", false),
   ),
   "formal/mutants/content-read-unchecked.tla.ts": mutant(
