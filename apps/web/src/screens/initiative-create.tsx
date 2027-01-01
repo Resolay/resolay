@@ -153,7 +153,7 @@ export function PlanDialog({
   const [seen, setSeen] = useState(base);
   const current = "rows" in seen ? undefined : seen;
   const now:
-    | Partial<Pick<Initiative, "name" | "goal" | "ownerId" | "targetOn">>
+    | Partial<Omit<Initiative, "id" | "homeOutcomeId" | "etag">>
     | undefined = current;
   const values = { ...emptyDraft, ...current, ...draft };
   const keep = (next: Partial<PlanDraft>) => {
@@ -435,9 +435,9 @@ export function PlanDialog({
           {isProblem(save.error, "precondition-failed") ? (
             <FormAlert>
               {current
-                ? `${save.variables?.unclear ? "Your earlier save may already be applied." : `This ${kind} changed, so nothing was saved.`} Your draft is kept. Look at the current values, then save again.`
+                ? `${save.variables?.unclear ? "Your earlier save may already be applied." : `This ${kind} changed, so nothing was saved.`} Your draft is kept. ${now?.withdrawn ? "This initiative is withdrawn and can be changed again after it is reinstated." : "Look at the current values, then save again."}`
                 : save.variables?.unclear
-                  ? "Your earlier save may be in this list. Your draft is kept. Save again only if it is not."
+                  ? `Your earlier save may be in this list${owned ? ", or withdrawn since" : ""}. Your draft is kept. Save again only if it is ${owned ? "neither" : "not"}.`
                   : `The ${kind}s of this project changed, so yours was not saved. Your draft is kept. Look at the current ones, then save again.`}
               <ul className="mt-1 max-h-32 list-disc overflow-y-auto pl-5">
                 {"rows" in base
