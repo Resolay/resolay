@@ -3086,7 +3086,8 @@ test("initiative withdrawal keeps existing initiatives and older inserts active"
       [owner, home.id],
     );
   const storage = async () =>
-    (await pool.query("select pg_relation_filenode('initiative') as node")).rows;
+    (await pool.query("select pg_relation_filenode('initiative') as node"))
+      .rows;
   await insert();
   const before = (await pool.query("select * from initiative")).rows;
   const files = await storage();
