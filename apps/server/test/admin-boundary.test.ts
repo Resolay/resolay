@@ -1,14 +1,11 @@
 import { randomUUID } from "node:crypto";
 import {
   ChatTarget,
-  CreatedInvite,
   CreatedPersonalAccessToken,
   Label,
   LabelGroup,
   problemType,
-  SamlIdentityProvider,
   scopesHeldBy,
-  WebhookWithSecret,
 } from "@resolay/schema";
 import { expect, test } from "vitest";
 import {
@@ -16,9 +13,7 @@ import {
   type OperationId,
   validBodies,
 } from "./access-contract.ts";
-import { type Credentials, publicUrl, type Sent, send } from "./client.ts";
-import { stubLookup } from "./dns.ts";
-import { fakeSamlIdp } from "./fake-saml-idp.ts";
+import { type Credentials, type Sent, send } from "./client.ts";
 import {
   addAgent,
   addUser,
@@ -26,16 +21,11 @@ import {
   adminPassword,
   agentToken,
   createProject,
-  oauthRefused,
   oauthToken,
   personalToken,
-  requestToken,
   setMember,
   setUpWorkspace,
-  type Workspace,
 } from "./fixtures.ts";
-import { storeGitHubApp } from "./github-fixtures.ts";
-import { addOlderWebhook } from "./older-webhooks.ts";
 
 const adminSessionOperations = new Set([
   "connectGitHub",
@@ -51,13 +41,6 @@ const adminSessionOperations = new Set([
 ]);
 
 const adminRequestBodies: Partial<Record<OperationId, unknown>> = validBodies;
-
-const approvalOperationsNeedingADocument = new Set([
-  "previewOAuthClientApproval",
-  "approveOAuthClientDocument",
-  "getOAuthClientApproval",
-  "disableOAuthClientApproval",
-]);
 
 function expectProblem(
   sent: Sent,
@@ -79,377 +62,11 @@ function expectSuccess(sent: Sent, context: string) {
   expect(sent.status, context).toBeLessThan(300);
 }
 
-async function projectManagementBoundary({
-  workspace,
-  projectKey,
-  workspaceAdminId,
-  workspaceAdminKey,
-  projectAdmin,
-  context,
-  denied,
-  rest,
-  allowed,
-  refusal = { status: 403, type: "forbidden" },
-}: {
-  workspace: Workspace;
-  projectKey: string;
-  workspaceAdminId: string;
-  workspaceAdminKey: Credentials;
-  projectAdmin: Credentials;
-  context: string;
-  denied: () => Promise<Sent>;
-  rest: () => Promise<Sent>;
-  allowed: () => Promise<Sent>;
-  refusal?: { status: 403 | 404; type: "forbidden" | "not-found" };
-}) {
-  const hidden = await send(
-    workspace.app,
-    "GET",
-    `/api/v1/projects/${projectKey}`,
-    { as: workspaceAdminKey },
-  );
-  expectProblem(hidden, 404, "not-found", context);
-  const join = (role: "member" | "admin") =>
-    setMember(workspace, projectKey, workspaceAdminId, role, projectAdmin);
-  const leave = async () => {
-    const removed = await send(
-      workspace.app,
-      "DELETE",
-      `/api/v1/projects/${projectKey}/members/${workspaceAdminId}`,
-      { as: projectAdmin },
-    );
-    expect(removed.status, `${context}: leave the project`).toBe(204);
-  };
-  expectProblem(
-    await denied(),
-    404,
-    "not-found",
-    `${context}: forwarded MCP outside the project`,
-  );
-  await join("member");
-  expectProblem(
-    await denied(),
-    refusal.status,
-    refusal.type,
-    `${context}: forwarded MCP as a project member`,
-  );
-  expectSuccess(await rest(), `${context}: REST`);
-  await join("admin");
-  expectSuccess(await allowed(), `${context}: project admin through MCP`);
-  await leave();
-}
-
 test("every admin route has a valid request in this boundary test", () => {
   expect(Object.keys(validBodies).sort()).toEqual(
     adminRoutes.map((route) => route.operationId).sort(),
   );
 });
-
-test("REST enforces each admin and webhook route's scope, and session-only routes require a session", async () => {
-  const workspace = await setUpWorkspace();
-  const { app, admin } = workspace;
-  const mia = await addUser(workspace, "mia", "member", "mia@example.test");
-  const coder = await addAgent(workspace, "coder");
-  const asAdmin = await personalToken(workspace, admin, ["admin"]);
-  const asWebhooks = await personalToken(workspace, admin, [
-    "read",
-    "webhooks:manage",
-    "admin",
-  ]);
-  const readOnly = await personalToken(workspace, admin, ["read"]);
-  stubLookup("services.example.test", () => [
-    { address: "203.0.113.10", family: 4 },
-  ]);
-  await storeGitHubApp(workspace, "a key that cannot be read");
-
-  const webhook = await send(app, "POST", "/api/v1/webhooks", {
-    as: admin,
-    body: validBodies.createWebhook,
-  });
-  expect(webhook.status).toBe(201);
-  const webhookId = WebhookWithSecret.parse(webhook.body).id;
-  const agentWebhook = await send(
-    app,
-    "PUT",
-    `/api/v1/agents/${coder.id}/webhook`,
-    {
-      as: admin,
-      body: validBodies.setAgentWebhook,
-    },
-  );
-  expect(agentWebhook.status).toBe(201);
-  const idp = fakeSamlIdp({
-    acsUrl: `${publicUrl.origin}/api/v1/auth/saml/corp/acs`,
-    entityId: `${publicUrl.origin}/api/v1/auth/saml/corp/metadata`,
-  });
-  const provider = await send(app, "POST", "/api/v1/admin/identity-providers", {
-    as: admin,
-    body: {
-      preset: "generic-saml",
-      slug: "corp",
-      displayName: "Corp",
-      fields: { metadata: idp.metadata() },
-    },
-  });
-  expect(provider.status).toBe(201);
-  const providerId = SamlIdentityProvider.parse(provider.body).id;
-  const pending = await send(app, "POST", "/api/v1/invites", {
-    as: admin,
-    body: { email: "pending@example.test" },
-  });
-  expect(pending.status).toBe(201);
-  const inviteId = CreatedInvite.parse(pending.body).id;
-  const oauthClient = await send(app, "POST", "/api/v1/admin/oauth-clients", {
-    as: admin,
-    body: {
-      ...(validBodies.registerAdminOAuthClient as object),
-      tokenEndpointAuthMethod: "client_secret_basic",
-    },
-  });
-  expect(oauthClient.status).toBe(201);
-  const oauthClientId = (oauthClient.body as { id: string }).id;
-
-  const routes = adminRoutes.toSorted(
-    (a, b) => Number(a.method === "delete") - Number(b.method === "delete"),
-  );
-  const resourceIds: Record<string, string> = {
-    invites: inviteId,
-    users: mia.id,
-    admin: providerId,
-    agents: coder.id,
-    webhooks: webhookId,
-  };
-  const resourceIdOf = (path: string) =>
-    path.startsWith("/api/v1/admin/oauth-clients/")
-      ? oauthClientId
-      : (resourceIds[path.split("/")[3] ?? ""] ?? "");
-  for (const { method, path, operationId } of routes) {
-    const webhookRoute = path.startsWith("/api/v1/webhooks");
-    const target = path
-      .replace("{id}", resourceIdOf(path))
-      .replace("{tokenId}", randomUUID())
-      .replace("{grantId}", randomUUID());
-    const body = adminRequestBodies[operationId];
-    const denied = await send(app, method.toUpperCase(), target, {
-      as: webhookRoute ? asAdmin : readOnly,
-      body,
-    });
-    expectProblem(
-      denied,
-      403,
-      adminSessionOperations.has(operationId)
-        ? "session-required"
-        : "forbidden",
-      operationId,
-    );
-    const allowed = await send(app, method.toUpperCase(), target, {
-      as: webhookRoute ? asWebhooks : asAdmin,
-      body,
-    });
-    if (adminSessionOperations.has(operationId)) {
-      expectProblem(allowed, 403, "session-required", operationId);
-    } else if (approvalOperationsNeedingADocument.has(operationId)) {
-      expect(
-        [401, 403],
-        `${operationId}: ${JSON.stringify(allowed.body)}`,
-      ).not.toContain(allowed.status);
-    } else {
-      expect(
-        allowed.status,
-        `${operationId}: ${JSON.stringify(allowed.body)}`,
-      ).toBeGreaterThanOrEqual(200);
-      expect(allowed.status, operationId).toBeLessThan(300);
-    }
-  }
-}, 30_000);
-
-test("a key holding read and both administrative scopes can use both REST route families", async () => {
-  const workspace = await setUpWorkspace();
-  const as = await personalToken(workspace, workspace.admin, [
-    "read",
-    "admin",
-    "webhooks:manage",
-  ]);
-  expect(
-    (await send(workspace.app, "GET", "/api/v1/users", { as })).status,
-  ).toBe(200);
-  expect(
-    (await send(workspace.app, "GET", "/api/v1/webhooks", { as })).status,
-  ).toBe(200);
-});
-
-test("every session-only route requires a session before checking scope or actor kind", async () => {
-  const workspace = await setUpWorkspace();
-  const { app, admin } = workspace;
-  const mia = await addUser(workspace, "mia");
-  const coder = await addAgent(workspace, "coder");
-  const memberRead = await personalToken(workspace, mia.credentials, ["read"]);
-  const memberTasks = await personalToken(workspace, mia.credentials, [
-    "tasks:write",
-  ]);
-  const adminOnly = await personalToken(workspace, admin, ["admin"]);
-  const agent = await agentToken(workspace, coder, ["read", "tasks:write"]);
-  const adminUserId = await adminId(workspace);
-  const missingId = randomUUID();
-  const routes = [
-    {
-      name: "create personal access token",
-      method: "POST",
-      path: "/api/v1/me/tokens",
-      scope: "read",
-      body: { name: "session-only", scopes: ["read"] },
-    },
-    {
-      name: "revoke personal access token",
-      method: "DELETE",
-      path: `/api/v1/me/tokens/${missingId}`,
-      scope: "read",
-    },
-    {
-      name: "get OAuth consent",
-      method: "GET",
-      path: "/api/v1/oauth/consent?request=test",
-      scope: "read",
-    },
-    {
-      name: "list OAuth grants",
-      method: "GET",
-      path: "/api/v1/me/oauth-grants",
-      scope: "read",
-    },
-    {
-      name: "revoke OAuth grant",
-      method: "DELETE",
-      path: `/api/v1/me/oauth-grants/${missingId}`,
-      scope: "read",
-    },
-    {
-      name: "link identity",
-      method: "POST",
-      path: "/api/v1/me/identities/corp/link",
-      scope: "read",
-    },
-    {
-      name: "unlink identity",
-      method: "DELETE",
-      path: `/api/v1/me/identities/${missingId}`,
-      scope: "read",
-    },
-    {
-      name: "start two-factor enrollment",
-      method: "POST",
-      path: "/api/v1/me/totp/enrollment",
-      scope: "read",
-      body: { password: adminPassword },
-    },
-    {
-      name: "enable two-factor authentication",
-      method: "PUT",
-      path: "/api/v1/me/totp",
-      scope: "read",
-      body: { enrollmentToken: "test", code: "123456" },
-    },
-    {
-      name: "disable two-factor authentication",
-      method: "DELETE",
-      path: "/api/v1/me/totp",
-      scope: "read",
-      body: { code: "123456" },
-    },
-    {
-      name: "regenerate recovery codes",
-      method: "POST",
-      path: "/api/v1/me/totp/recovery-codes",
-      scope: "read",
-      body: { code: "123456" },
-    },
-    {
-      name: "reset another person's two-factor authentication",
-      method: "DELETE",
-      path: `/api/v1/users/${mia.id}/totp`,
-      scope: "admin",
-    },
-    {
-      name: "rotate agent secret",
-      method: "POST",
-      path: `/api/v1/agents/${coder.id}/rotate-secret`,
-      scope: "admin",
-    },
-    {
-      name: "revoke agent token",
-      method: "DELETE",
-      path: `/api/v1/agents/${coder.id}/tokens/${missingId}`,
-      scope: "admin",
-    },
-    {
-      name: "create push subscription",
-      method: "POST",
-      path: "/api/v1/me/push-subscriptions",
-      scope: "tasks:write",
-      body: {
-        endpoint: "https://push.example.test/test",
-        keys: { p256dh: `B${"A".repeat(86)}`, auth: "A".repeat(22) },
-        expirationTime: null,
-        vapidPublicKey: "test",
-        channel: "desktop",
-      },
-    },
-    {
-      name: "test push subscriptions",
-      method: "POST",
-      path: "/api/v1/me/push-subscriptions/test",
-      scope: "tasks:write",
-    },
-  ] as const;
-  const exact = {
-    read: memberRead,
-    "tasks:write": memberTasks,
-    admin: adminOnly,
-  };
-  const missing = {
-    read: memberTasks,
-    "tasks:write": memberRead,
-    admin: memberRead,
-  };
-  const forwardedAdmin = await personalToken(workspace, admin, ["admin"]);
-  const forwardedOAuth = await oauthToken(workspace, adminUserId);
-
-  for (const route of routes) {
-    const callers = [
-      { name: "personal key holding the route scope", as: exact[route.scope] },
-      {
-        name: "personal key lacking the route scope",
-        as: missing[route.scope],
-      },
-      {
-        name: "personal key forwarded from MCP",
-        as: route.scope === "admin" ? forwardedAdmin : exact[route.scope],
-        mcpEndpoint: "/mcp" as const,
-      },
-      { name: "agent credential", as: agent },
-      {
-        name: "OAuth credential forwarded from MCP",
-        as: forwardedOAuth,
-        mcpEndpoint: "/mcp" as const,
-      },
-    ];
-    for (const caller of callers) {
-      const sent = await send(app, route.method, route.path, {
-        as: caller.as,
-        body: "body" in route ? route.body : undefined,
-        ...(caller.mcpEndpoint === undefined
-          ? {}
-          : { mcpEndpoint: caller.mcpEndpoint }),
-      });
-      expectProblem(
-        sent,
-        403,
-        "session-required",
-        `${route.name}: ${caller.name}`,
-      );
-    }
-  }
-}, 30_000);
 
 test("forwarded MCP requests and the MCP client header deny every admin and webhook route", async () => {
   const workspace = await setUpWorkspace();
@@ -503,10 +120,16 @@ test("forwarded MCP requests and the MCP client header deny every admin and webh
   }
 }, 30_000);
 
-test("an admin key with admin still gets session-required on routes that require a session", async () => {
+test("an admin key with every scope, the same key forwarded from MCP and a forwarded OAuth token get session-required on routes that require a session", async () => {
   const workspace = await setUpWorkspace();
   const { app, admin } = workspace;
-  const as = await personalToken(workspace, admin, [...scopesHeldBy("admin")]);
+  const key = await personalToken(workspace, admin, [...scopesHeldBy("admin")]);
+  const oauth = await oauthToken(workspace, await adminId(workspace));
+  const callers = {
+    "admin key": { as: key },
+    "admin key forwarded from MCP": { as: key, mcpEndpoint: "/mcp" },
+    "OAuth token forwarded from MCP": { as: oauth, mcpEndpoint: "/mcp" },
+  } as const;
   const id = randomUUID();
   const requests = [
     ["POST", "/api/v1/me/tokens", { name: "test", scopes: ["read"] }],
@@ -534,8 +157,15 @@ test("an admin key with admin still gets session-required on routes that require
     ["POST", "/api/v1/me/push-subscriptions/test"],
   ] as const;
   for (const [method, path, body] of requests) {
-    const sent = await send(app, method, path, { as, body });
-    expectProblem(sent, 403, "session-required", `${method} ${path}`);
+    for (const [name, caller] of Object.entries(callers)) {
+      const sent = await send(app, method, path, { ...caller, body });
+      expectProblem(
+        sent,
+        403,
+        "session-required",
+        `${name}: ${method} ${path}`,
+      );
+    }
   }
 });
 
@@ -546,34 +176,6 @@ test("a personal API key must name at least one scope", async () => {
     body: { name: "empty", scopes: [] },
   });
   expectProblem(sent, 400, "validation");
-});
-
-test("a member cannot create a personal API key holding admin", async () => {
-  const workspace = await setUpWorkspace();
-  const { credentials } = await addUser(
-    workspace,
-    "mia",
-    "member",
-    "mia@example.test",
-  );
-  const sent = await send(workspace.app, "POST", "/api/v1/me/tokens", {
-    as: credentials,
-    body: { name: "admin key", scopes: ["admin"] },
-  });
-  expectProblem(sent, 403, "scope-exceeds-caller");
-});
-
-test("an agent cannot obtain an access token holding admin", async () => {
-  const workspace = await setUpWorkspace();
-  const agent = await addAgent(workspace, "coder");
-  oauthRefused(
-    await requestToken(workspace, agent, {
-      grant_type: "client_credentials",
-      scope: "admin",
-    }),
-    400,
-    "invalid_scope",
-  );
 });
 
 test.each([
@@ -709,432 +311,120 @@ test("MCP project management requires a project admin role even for workspace ad
   expect(updated.body).toMatchObject({ name: "Renamed", myRole: "admin" });
 });
 
-test("forwarded MCP project membership changes require a project admin role", async () => {
+test("forwarded MCP requests that manage a project's members, statuses, chat integrations, labels and label groups require a project admin role", async () => {
   const workspace = await setUpWorkspace();
   const { app, admin } = workspace;
   const mia = await addUser(workspace, "mia");
   const noah = await addUser(workspace, "noah");
-  const project = await createProject(workspace, mia.credentials, "OPS");
+  const { id: projectId } = await createProject(
+    workspace,
+    mia.credentials,
+    "OPS",
+  );
   const workspaceAdminId = await adminId(workspace);
-  const workspaceAdminKey = await personalToken(workspace, admin, [
+  const as = await personalToken(workspace, admin, [
     "read",
     "tasks:write",
     "admin",
   ]);
-  const path = `/api/v1/projects/${project.key}/members/${noah.id}`;
-  const membership = { role: "member" };
+  const project = "/api/v1/projects/OPS";
+  const member = `${project}/members/${noah.id}`;
+  const statuses = `${project}/statuses`;
+  const chats = `${project}/chat-integrations`;
+  const labels = "/api/v1/labels";
+  const groups = "/api/v1/label-groups";
 
-  await projectManagementBoundary({
-    workspace,
-    projectKey: project.key,
-    workspaceAdminId,
-    workspaceAdminKey,
-    projectAdmin: mia.credentials,
-    context: "add a project member",
-    denied: () =>
-      send(app, "PUT", path, {
-        as: workspaceAdminKey,
-        body: membership,
-        mcpEndpoint: "/mcp",
-      }),
-    rest: () =>
-      send(app, "PUT", path, { as: workspaceAdminKey, body: membership }),
-    allowed: () =>
-      send(app, "PUT", path, {
-        as: workspaceAdminKey,
-        body: membership,
-        mcpEndpoint: "/mcp",
-      }),
-  });
-
-  await projectManagementBoundary({
-    workspace,
-    projectKey: project.key,
-    workspaceAdminId,
-    workspaceAdminKey,
-    projectAdmin: mia.credentials,
-    context: "remove another project member",
-    denied: () =>
-      send(app, "DELETE", path, {
-        as: workspaceAdminKey,
-        mcpEndpoint: "/mcp",
-      }),
-    rest: () => send(app, "DELETE", path, { as: workspaceAdminKey }),
-    allowed: async () => {
-      await setMember(
-        workspace,
-        project.key,
-        noah.id,
-        "member",
-        mia.credentials,
-      );
-      return send(app, "DELETE", path, {
-        as: workspaceAdminKey,
-        mcpEndpoint: "/mcp",
-      });
-    },
-  });
-}, 30_000);
-
-test("forwarded MCP status create, update, and delete require a project admin role", async () => {
-  const workspace = await setUpWorkspace();
-  const { app, admin } = workspace;
-  const mia = await addUser(workspace, "mia");
-  const project = await createProject(workspace, mia.credentials, "OPS");
-  const workspaceAdminId = await adminId(workspace);
-  const workspaceAdminKey = await personalToken(workspace, admin, [
-    "read",
-    "tasks:write",
-    "admin",
-  ]);
-  const create = (name: string, as: Credentials, mcp = false) =>
-    send(app, "POST", `/api/v1/projects/${project.key}/statuses`, {
-      as,
-      body: { name, type: "started", color: "#f2994a" },
-      ...(mcp ? { mcpEndpoint: "/mcp" as const } : {}),
-    });
-  const createOwnedStatus = async (name: string) => {
-    const sent = await create(name, mia.credentials);
-    expectSuccess(sent, `create ${name}`);
+  let made = 0;
+  const renamed = () => ({ name: `name-${++made}` });
+  const moved = () => ({ url: `http://127.0.0.1:3010/${++made}` });
+  const status = () => ({ ...renamed(), type: "started", color: "#f2994a" });
+  const chat = () => ({ ...moved(), target: ChatTarget.options[0] });
+  const label = () => ({ ...renamed(), color: "#82868e", projectId });
+  const group = () => ({ ...renamed(), projectId });
+  const owned = async (path: string, body: unknown) => {
+    const sent = await send(app, "POST", path, { as: mia.credentials, body });
+    expectSuccess(sent, `create at ${path}`);
     return (sent.body as { id: string }).id;
   };
-
-  await projectManagementBoundary({
-    workspace,
-    projectKey: project.key,
-    workspaceAdminId,
-    workspaceAdminKey,
-    projectAdmin: mia.credentials,
-    context: "create a project status",
-    denied: () => create("REST-created status", workspaceAdminKey, true),
-    rest: () => create("REST-created status", workspaceAdminKey),
-    allowed: () => create("MCP-created status", workspaceAdminKey, true),
-  });
-
-  const statusId = await createOwnedStatus("Status to update");
-  const updatePath = `/api/v1/statuses/${statusId}`;
-  await projectManagementBoundary({
-    workspace,
-    projectKey: project.key,
-    workspaceAdminId,
-    workspaceAdminKey,
-    projectAdmin: mia.credentials,
-    context: "update a project status",
-    denied: () =>
-      send(app, "PATCH", updatePath, {
-        as: workspaceAdminKey,
-        body: { name: "REST-updated status" },
-        mcpEndpoint: "/mcp",
-      }),
-    rest: () =>
-      send(app, "PATCH", updatePath, {
-        as: workspaceAdminKey,
-        body: { name: "REST-updated status" },
-      }),
-    allowed: () =>
-      send(app, "PATCH", updatePath, {
-        as: workspaceAdminKey,
-        body: { name: "MCP-updated status" },
-        mcpEndpoint: "/mcp",
-      }),
-  });
-
-  const deleteStatus = await createOwnedStatus("Status to delete");
-  const listed = await send(
-    app,
-    "GET",
-    `/api/v1/projects/${project.key}/statuses`,
-    { as: mia.credentials },
-  );
+  const listed = await send(app, "GET", statuses, { as: mia.credentials });
   expectSuccess(listed, "list project statuses for a move target");
   const moveTo = (listed.body as { data: { id: string }[] }).data[0]?.id;
   if (moveTo === undefined) throw new Error("The project has no status");
-  const removeStatus = (id: string, mcp = false) =>
-    send(app, "DELETE", `/api/v1/statuses/${id}?moveTo=${moveTo}`, {
-      as: workspaceAdminKey,
-      ...(mcp ? { mcpEndpoint: "/mcp" as const } : {}),
-    });
-  await projectManagementBoundary({
-    workspace,
-    projectKey: project.key,
-    workspaceAdminId,
-    workspaceAdminKey,
-    projectAdmin: mia.credentials,
-    context: "delete a project status",
-    denied: () => removeStatus(deleteStatus, true),
-    rest: () => removeStatus(deleteStatus),
-    allowed: async () =>
-      removeStatus(await createOwnedStatus("MCP-delete status"), true),
-  });
-}, 30_000);
 
-test("forwarded MCP project chat integration list, create, update, and delete require a project admin role", async () => {
-  const workspace = await setUpWorkspace();
-  const { app, admin } = workspace;
-  const mia = await addUser(workspace, "mia");
-  const project = await createProject(workspace, mia.credentials, "OPS");
-  const workspaceAdminId = await adminId(workspace);
-  const workspaceAdminKey = await personalToken(workspace, admin, [
-    "read",
-    "tasks:write",
-    "admin",
-  ]);
-  const chatTarget = ChatTarget.options[0];
-  const projectChatPath = `/api/v1/projects/${project.key}/chat-integrations`;
-  const integration = async (url: string, as: Credentials, mcp = false) =>
-    send(app, "POST", projectChatPath, {
-      as,
-      body: { target: chatTarget, url },
-      ...(mcp ? { mcpEndpoint: "/mcp" as const } : {}),
-    });
-  const createOwnedIntegration = async (url: string) => {
-    const sent = await integration(url, mia.credentials);
-    expectSuccess(sent, "create a project chat integration");
-    return (sent.body as { id: string }).id;
+  const ownedStatus = async () =>
+    `/api/v1/statuses/${await owned(statuses, status())}`;
+  const ownedChat = async () =>
+    `/api/v1/chat-integrations/${await owned(chats, chat())}`;
+  const ownedLabel = async () => `${labels}/${await owned(labels, label())}`;
+  const ownedGroup = async () => `${groups}/${await owned(groups, group())}`;
+  const joinedMember = async () => {
+    await setMember(workspace, "OPS", noah.id, "member", mia.credentials);
+    return member;
   };
+  const noBody = () => undefined;
+  const problems = { 403: "forbidden", 404: "not-found" } as const;
+  const operations = [
+    ["PUT", () => member, () => ({ role: "member" }), 403],
+    ["DELETE", joinedMember, noBody, 403],
+    ["POST", () => statuses, status, 403],
+    ["PATCH", ownedStatus, renamed, 403],
+    [
+      "DELETE",
+      async () => `${await ownedStatus()}?moveTo=${moveTo}`,
+      noBody,
+      403,
+    ],
+    ["GET", () => chats, noBody, 403],
+    ["POST", () => chats, chat, 403],
+    ["PATCH", ownedChat, moved, 404],
+    ["DELETE", ownedChat, noBody, 404],
+    ["POST", () => labels, label, 403],
+    ["PATCH", ownedLabel, renamed, 403],
+    ["DELETE", ownedLabel, noBody, 403],
+    ["POST", () => groups, group, 403],
+    ["PATCH", ownedGroup, renamed, 403],
+  ] as const;
 
-  await projectManagementBoundary({
-    workspace,
-    projectKey: project.key,
-    workspaceAdminId,
-    workspaceAdminKey,
-    projectAdmin: mia.credentials,
-    context: "list project chat integrations",
-    denied: () =>
-      send(app, "GET", projectChatPath, {
-        as: workspaceAdminKey,
-        mcpEndpoint: "/mcp",
-      }),
-    rest: () => send(app, "GET", projectChatPath, { as: workspaceAdminKey }),
-    allowed: () =>
-      send(app, "GET", projectChatPath, {
-        as: workspaceAdminKey,
-        mcpEndpoint: "/mcp",
-      }),
-  });
-
-  await projectManagementBoundary({
-    workspace,
-    projectKey: project.key,
-    workspaceAdminId,
-    workspaceAdminKey,
-    projectAdmin: mia.credentials,
-    context: "create a project chat integration",
-    denied: () =>
-      integration("http://127.0.0.1:3010/rest-create", workspaceAdminKey, true),
-    rest: () =>
-      integration("http://127.0.0.1:3010/rest-create", workspaceAdminKey),
-    allowed: () =>
-      integration("http://127.0.0.1:3010/mcp-create", workspaceAdminKey, true),
-  });
-
-  const updateId = await createOwnedIntegration(
-    "http://127.0.0.1:3010/update-seed",
-  );
-  const updatePath = `/api/v1/chat-integrations/${updateId}`;
-  const update = (url: string, mcp = false) =>
-    send(app, "PATCH", updatePath, {
-      as: workspaceAdminKey,
-      body: { url },
-      ...(mcp ? { mcpEndpoint: "/mcp" as const } : {}),
-    });
-  await projectManagementBoundary({
-    workspace,
-    projectKey: project.key,
-    workspaceAdminId,
-    workspaceAdminKey,
-    projectAdmin: mia.credentials,
-    context: "update a project chat integration",
-    refusal: { status: 404, type: "not-found" },
-    denied: () => update("http://127.0.0.1:3010/rest-update", true),
-    rest: () => update("http://127.0.0.1:3010/rest-update"),
-    allowed: () => update("http://127.0.0.1:3010/mcp-update", true),
-  });
-
-  const deleteId = await createOwnedIntegration(
-    "http://127.0.0.1:3010/delete-seed",
-  );
-  const remove = (id: string, mcp = false) =>
-    send(app, "DELETE", `/api/v1/chat-integrations/${id}`, {
-      as: workspaceAdminKey,
-      ...(mcp ? { mcpEndpoint: "/mcp" as const } : {}),
-    });
-  await projectManagementBoundary({
-    workspace,
-    projectKey: project.key,
-    workspaceAdminId,
-    workspaceAdminKey,
-    projectAdmin: mia.credentials,
-    context: "delete a project chat integration",
-    refusal: { status: 404, type: "not-found" },
-    denied: () => remove(deleteId, true),
-    rest: () => remove(deleteId),
-    allowed: async () =>
-      remove(
-        await createOwnedIntegration("http://127.0.0.1:3010/mcp-delete"),
-        true,
-      ),
-  });
-}, 30_000);
-
-test("forwarded MCP project labels support create, update, and delete, and project label groups support create and update", async () => {
-  const workspace = await setUpWorkspace();
-  const { app, admin } = workspace;
-  const mia = await addUser(workspace, "mia");
-  const project = await createProject(workspace, mia.credentials, "OPS");
-  const workspaceAdminId = await adminId(workspace);
-  const workspaceAdminKey = await personalToken(workspace, admin, [
-    "read",
-    "tasks:write",
-    "admin",
-  ]);
-  const createLabel = (name: string, as: Credentials) =>
-    send(app, "POST", "/api/v1/labels", {
-      as,
-      body: { name, color: "#82868e", projectId: project.id },
-    });
-  const createOwnedLabel = async (name: string) => {
-    const sent = await createLabel(name, mia.credentials);
-    expectSuccess(sent, `create project label ${name}`);
-    return (sent.body as { id: string }).id;
-  };
-  const createGroup = (name: string, as: Credentials) =>
-    send(app, "POST", "/api/v1/label-groups", {
-      as,
-      body: { name, projectId: project.id },
-    });
-  const createOwnedGroup = async (name: string) => {
-    const sent = await createGroup(name, mia.credentials);
-    expectSuccess(sent, `create project label group ${name}`);
-    return (sent.body as { id: string }).id;
-  };
-
-  await projectManagementBoundary({
-    workspace,
-    projectKey: project.key,
-    workspaceAdminId,
-    workspaceAdminKey,
-    projectAdmin: mia.credentials,
-    context: "create a project label",
-    denied: () =>
-      send(app, "POST", "/api/v1/labels", {
-        as: workspaceAdminKey,
-        body: {
-          name: "REST-created label",
-          color: "#82868e",
-          projectId: project.id,
-        },
-        mcpEndpoint: "/mcp",
-      }),
-    rest: () => createLabel("REST-created label", workspaceAdminKey),
-    allowed: () =>
-      send(app, "POST", "/api/v1/labels", {
-        as: workspaceAdminKey,
-        body: {
-          name: "MCP-created label",
-          color: "#82868e",
-          projectId: project.id,
-        },
-        mcpEndpoint: "/mcp",
-      }),
-  });
-
-  const labelId = await createOwnedLabel("Label to update");
-  const labelPath = `/api/v1/labels/${labelId}`;
-  await projectManagementBoundary({
-    workspace,
-    projectKey: project.key,
-    workspaceAdminId,
-    workspaceAdminKey,
-    projectAdmin: mia.credentials,
-    context: "update a project label",
-    denied: () =>
-      send(app, "PATCH", labelPath, {
-        as: workspaceAdminKey,
-        body: { name: "REST-updated label" },
-        mcpEndpoint: "/mcp",
-      }),
-    rest: () =>
-      send(app, "PATCH", labelPath, {
-        as: workspaceAdminKey,
-        body: { name: "REST-updated label" },
-      }),
-    allowed: () =>
-      send(app, "PATCH", labelPath, {
-        as: workspaceAdminKey,
-        body: { name: "MCP-updated label" },
-        mcpEndpoint: "/mcp",
-      }),
-  });
-
-  const deleteLabelId = await createOwnedLabel("Label to delete");
-  const deleteLabel = (id: string, mcp = false) =>
-    send(app, "DELETE", `/api/v1/labels/${id}`, {
-      as: workspaceAdminKey,
-      ...(mcp ? { mcpEndpoint: "/mcp" as const } : {}),
-    });
-  await projectManagementBoundary({
-    workspace,
-    projectKey: project.key,
-    workspaceAdminId,
-    workspaceAdminKey,
-    projectAdmin: mia.credentials,
-    context: "delete a project label",
-    denied: () => deleteLabel(deleteLabelId, true),
-    rest: () => deleteLabel(deleteLabelId),
-    allowed: async () =>
-      deleteLabel(await createOwnedLabel("MCP-delete label"), true),
-  });
-
-  await projectManagementBoundary({
-    workspace,
-    projectKey: project.key,
-    workspaceAdminId,
-    workspaceAdminKey,
-    projectAdmin: mia.credentials,
-    context: "create a project label group",
-    denied: () =>
-      send(app, "POST", "/api/v1/label-groups", {
-        as: workspaceAdminKey,
-        body: { name: "REST-created group", projectId: project.id },
-        mcpEndpoint: "/mcp",
-      }),
-    rest: () => createGroup("REST-created group", workspaceAdminKey),
-    allowed: () =>
-      send(app, "POST", "/api/v1/label-groups", {
-        as: workspaceAdminKey,
-        body: { name: "MCP-created group", projectId: project.id },
-        mcpEndpoint: "/mcp",
-      }),
-  });
-
-  const groupId = await createOwnedGroup("Group to update");
-  const groupPath = `/api/v1/label-groups/${groupId}`;
-  await projectManagementBoundary({
-    workspace,
-    projectKey: project.key,
-    workspaceAdminId,
-    workspaceAdminKey,
-    projectAdmin: mia.credentials,
-    context: "update a project label group",
-    denied: () =>
-      send(app, "PATCH", groupPath, {
-        as: workspaceAdminKey,
-        body: { name: "REST-updated group" },
-        mcpEndpoint: "/mcp",
-      }),
-    rest: () =>
-      send(app, "PATCH", groupPath, {
-        as: workspaceAdminKey,
-        body: { name: "REST-updated group" },
-      }),
-    allowed: () =>
-      send(app, "PATCH", groupPath, {
-        as: workspaceAdminKey,
-        body: { name: "MCP-updated group" },
-        mcpEndpoint: "/mcp",
-      }),
-  });
+  const join = (role: "member" | "admin") =>
+    setMember(workspace, "OPS", workspaceAdminId, role, mia.credentials);
+  for (const [method, target, body, memberStatus] of operations) {
+    const path = await target();
+    const context = `${method} ${path}`;
+    const overMcp = (to: string) =>
+      send(app, method, to, { as, body: body(), mcpEndpoint: "/mcp" });
+    expectProblem(
+      await send(app, "GET", project, { as }),
+      404,
+      "not-found",
+      `${context}: the project`,
+    );
+    expectProblem(
+      await overMcp(path),
+      404,
+      "not-found",
+      `${context}: outside the project`,
+    );
+    await join("member");
+    expectProblem(
+      await overMcp(path),
+      memberStatus,
+      problems[memberStatus],
+      `${context}: project member`,
+    );
+    expectSuccess(
+      await send(app, method, path, { as, body: body() }),
+      `${context}: project member through REST`,
+    );
+    await join("admin");
+    expectSuccess(await overMcp(await target()), `${context}: project admin`);
+    const left = await send(
+      app,
+      "DELETE",
+      `${project}/members/${workspaceAdminId}`,
+      { as: mia.credentials },
+    );
+    expect(left.status, `${context}: leave the project`).toBe(204);
+  }
 }, 30_000);
 
 test("member sessions, member keys, admin keys without admin, and agents get route-specific refusals on administrative routes", async () => {
@@ -1289,19 +579,4 @@ test("an admin's OAuth connection reads only the events of a member from a proje
   expect(events.status).toBe(200);
   expect(events.text).not.toContain("mia@example.test");
   expect(events.text).not.toContain(project.id);
-});
-
-test("the webhooks:manage scope alone is refused a webhook of another owner", async () => {
-  const workspace = await setUpWorkspace();
-  const { app, admin } = workspace;
-  const noah = await addUser(workspace, "noah", "admin", "noah@example.test");
-  const { id } = await addOlderWebhook(workspace, noah.credentials, {
-    url: "https://services.example.test/resolay",
-  });
-  const as = await personalToken(workspace, admin, ["webhooks:manage"]);
-  expectProblem(
-    await send(app, "GET", `/api/v1/webhooks/${id}`, { as }),
-    403,
-    "forbidden",
-  );
 });

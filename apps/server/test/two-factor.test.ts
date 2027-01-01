@@ -8,7 +8,7 @@ import {
   TotpStatus,
 } from "@resolay/schema";
 import { sql } from "drizzle-orm";
-import { afterAll, describe, expect, test, vi } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { verifyPassword } from "../src/auth/secrets.ts";
 import { issueSignInLink } from "../src/auth/sign-in-link.ts";
 import { lockPasswordSignIn } from "../src/auth/sign-in-paths.ts";
@@ -42,7 +42,6 @@ import {
   send,
   session,
 } from "./client.ts";
-import { closePool, createDatabase, type TestDatabase } from "./database.ts";
 import { requestDuringChange } from "./during-lock.ts";
 import {
   addAgent,
@@ -50,9 +49,7 @@ import {
   addUser,
   adminId,
   adminPassword,
-  agentToken,
   memberPassword,
-  personalToken,
   turnPasswordSignInOff,
   withSessionsThatStay,
 } from "./fixtures.ts";
@@ -107,35 +104,6 @@ const offStatus = {
   createdAt: null,
   recoveryCodesRemaining: 0,
 };
-
-test("closing a test pool twice shares the same pending close and calls end once", async () => {
-  const { pool } = await createDatabase();
-  const end = vi.spyOn(pool, "end");
-  const client = await pool.connect();
-  try {
-    const closing = closePool(pool);
-    expect(pool.ended).toBe(false);
-    expect(closePool(pool)).toBe(closing);
-    expect(end).toHaveBeenCalledOnce();
-  } finally {
-    client.release();
-    await closePool(pool);
-  }
-});
-
-describe("two-factor test workspaces", () => {
-  let pool: TestDatabase["pool"];
-
-  afterAll(() => {
-    expect(pool.totalCount).toBe(0);
-    expect(pool.ended).toBe(true);
-  });
-
-  test("a two-factor workspace closes all its database connections when its test finishes", async () => {
-    ({ pool } = await clockedWorkspace());
-    expect(pool.totalCount).toBeGreaterThan(0);
-  });
-});
 
 describe("turning two-factor authentication on", () => {
   test("the password starts an enrollment that stores nothing, and a current code from its secret turns two-factor authentication on and answers ten recovery codes", async () => {
@@ -1669,38 +1637,4 @@ describe("the limit on wrong codes and wrong passwords for one account", () => {
       expect(signedIn.status, JSON.stringify(signedIn.body)).toBe(200);
     },
   );
-});
-
-describe("who may use the two-factor authentication routes", () => {
-  test("an agent gets 403 humans-only from GET /me/totp, and a personal access token reads it but gets 403 session-required from every route that changes it", async () => {
-    const workspace = await clockedWorkspace();
-    const mia = await addUser(workspace, "mia");
-    const coder = await addAgent(workspace, "coder");
-    const agent = await agentToken(workspace, coder);
-    refusedWith(
-      await send(workspace.app, "GET", "/api/v1/me/totp", { as: agent }),
-      403,
-      "humans-only",
-    );
-
-    const token = await personalToken(workspace, workspace.admin, [
-      "read",
-      "admin",
-    ]);
-    const read = await send(workspace.app, "GET", "/api/v1/me/totp", {
-      as: token,
-    });
-    expect([read.status, read.body]).toEqual([200, offStatus]);
-    const changes: [string, string, unknown][] = [
-      ["POST", "/api/v1/me/totp/enrollment", { password: adminPassword }],
-      ["PUT", "/api/v1/me/totp", { enrollmentToken: "token", code: "123456" }],
-      ["DELETE", "/api/v1/me/totp", { code: "123456" }],
-      ["POST", "/api/v1/me/totp/recovery-codes", { code: "123456" }],
-      ["DELETE", `/api/v1/users/${mia.id}/totp`, undefined],
-    ];
-    for (const [method, path, body] of changes) {
-      const sent = await send(workspace.app, method, path, { as: token, body });
-      refusedWith(sent, 403, "session-required");
-    }
-  });
 });

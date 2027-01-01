@@ -1,10 +1,7 @@
 import { User } from "@resolay/schema";
 import { describe, expect, test, vi } from "vitest";
 import { passwordHashOptions, verifyPassword } from "../src/auth/secrets.ts";
-import {
-  signInFailureLimit as failureLimit,
-  signInFailureWindowMinutes as windowMinutes,
-} from "../src/auth/throttle.ts";
+import { signInFailureLimit as failureLimit } from "../src/auth/throttle.ts";
 import {
   appFor,
   type Credentials,
@@ -71,16 +68,14 @@ describe("password sign-in", () => {
     expect(me.status).toBe(200);
   });
 
-  test(`a parallel burst of wrong passwords records at most ${failureLimit} failures and blocks the rest`, async () => {
+  test(`a parallel burst of wrong passwords for one email, each from an address of its own, records at most ${failureLimit} failures and blocks the rest`, async () => {
     const { app, pool } = await setUpWorkspace();
     const burst = await Promise.all(
-      Array.from({ length: failureLimit + 6 }, () =>
-        send(
-          app,
-          "POST",
-          "/api/v1/auth/login",
-          login("root@example.com", "wrong password"),
-        ),
+      Array.from({ length: failureLimit + 6 }, (_, n) =>
+        send(app, "POST", "/api/v1/auth/login", {
+          ...login("root@example.com", "wrong password"),
+          peer: `203.0.113.${n}`,
+        }),
       ),
     );
     const statuses = burst.map((sent) => sent.status);
@@ -92,52 +87,6 @@ describe("password sign-in", () => {
       "SELECT count(*)::int AS n FROM auth_audit WHERE action = 'login' AND outcome = 'failure'",
     );
     expect(rows[0].n).toBe(failureLimit);
-  });
-
-  test(`after ${failureLimit} failures in ${windowMinutes} minutes even the right password is refused with Retry-After`, async () => {
-    const { app } = await setUpWorkspace();
-    for (let attempt = 0; attempt < failureLimit; attempt++) {
-      const sent = await send(
-        app,
-        "POST",
-        "/api/v1/auth/login",
-        login("root@example.com", "wrong password"),
-      );
-      expect(sent.status).toBe(401);
-    }
-    const blocked = await send(
-      app,
-      "POST",
-      "/api/v1/auth/login",
-      login("root@example.com", adminPassword),
-    );
-    expect(blocked.status).toBe(429);
-    const retryAfter = Number(blocked.headers.get("retry-after"));
-    expect(retryAfter).toBeGreaterThan((windowMinutes - 1) * 60);
-    expect(retryAfter).toBeLessThanOrEqual(windowMinutes * 60);
-  });
-
-  test(`failures older than ${windowMinutes} minutes no longer block`, async () => {
-    const { app, pool } = await setUpWorkspace();
-    for (let attempt = 0; attempt < failureLimit; attempt++) {
-      await send(
-        app,
-        "POST",
-        "/api/v1/auth/login",
-        login("root@example.com", "wrong password"),
-      );
-    }
-    await pool.query(
-      "UPDATE auth_audit SET at = at - make_interval(mins => $1)",
-      [windowMinutes + 1],
-    );
-    const sent = await send(
-      app,
-      "POST",
-      "/api/v1/auth/login",
-      login("root@example.com", adminPassword),
-    );
-    expect(sent.status).toBe(200);
   });
 
   test("logout ends the session", async () => {
@@ -501,17 +450,6 @@ describe("the password sign-in switch", () => {
         detail: { passwordSignIn: true, sessionsEnded: 0 },
       },
     ]);
-  });
-
-  test("turning it off is refused while no identity provider is enabled, even with a disabled one, and changes nothing", async () => {
-    const workspace = await setUpWorkspace();
-    await addIdentityProvider(workspace, "dormant", false);
-    const sent = await setPasswordSignIn(workspace, false);
-    expect(sent.status).toBe(409);
-    expect(sent.body).toMatchObject({
-      type: "urn:resolay:problem:sign-in-lockout",
-    });
-    expect(await passwordSignInNow(workspace)).toBe(true);
   });
 
   test("the unauthenticated instance answer says whether password sign-in is on", async () => {

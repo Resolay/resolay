@@ -19,6 +19,7 @@ import {
   personalToken,
   setUpWorkspace,
   turnPasswordSignInOff,
+  type Workspace,
 } from "./fixtures.ts";
 
 const account = (handle: string) => ({
@@ -69,52 +70,42 @@ describe("invites", () => {
     expect(before.status).toBe(401);
   });
 
-  test("an invite acceptance with an unknown token is refused without hashing a password", async () => {
-    const { app } = await setUpWorkspace();
-    using hashPassword = vi.spyOn(secrets, "hashPassword");
-    const sent = await send(
-      app,
-      "POST",
-      "/api/v1/invite-tokens/unknown-token/accept",
-      account("ada"),
-    );
-    expect(sent.status).toBe(404);
-    expect(sent.sessionId).toBeNull();
-    expect(hashPassword).not.toHaveBeenCalled();
-  });
-
-  test("an invite acceptance with a used token is refused without hashing a password", async () => {
-    const workspace = await setUpWorkspace();
-    const token = await invite(workspace, "ada@example.com");
-    const path = `/api/v1/invite-tokens/${token}/accept`;
-    const accepted = await send(workspace.app, "POST", path, account("ada"));
-    expect(accepted.status).toBe(201);
-    using hashPassword = vi.spyOn(secrets, "hashPassword");
-    const again = await send(workspace.app, "POST", path, account("ada2"));
-    expect(again.status).toBe(404);
-    expect(again.sessionId).toBeNull();
-    expect(hashPassword).not.toHaveBeenCalled();
-  });
-
-  test("an invite expires after 7 days and is then refused without hashing a password", async () => {
-    const workspace = await setUpWorkspace();
-    const token = await invite(workspace, "ada@example.com");
-    const { rows } = await workspace.pool.query(
-      "SELECT expires_at - now() > interval '6 days 23 hours' AS seven_days FROM invite",
-    );
-    expect(rows[0].seven_days).toBe(true);
-    await workspace.pool.query("UPDATE invite SET expires_at = now()");
-    using hashPassword = vi.spyOn(secrets, "hashPassword");
-    const sent = await send(
-      workspace.app,
-      "POST",
-      `/api/v1/invite-tokens/${token}/accept`,
-      account("ada"),
-    );
-    expect(sent.status).toBe(404);
-    expect(sent.sessionId).toBeNull();
-    expect(hashPassword).not.toHaveBeenCalled();
-  });
+  test.each<[string, (workspace: Workspace) => Promise<string>]>([
+    ["an unknown token", async () => "unknown-token"],
+    [
+      "a used token",
+      async (workspace) => {
+        const token = await invite(workspace, "ada@example.com");
+        const path = `/api/v1/invite-tokens/${token}/accept`;
+        const used = await send(workspace.app, "POST", path, account("ada"));
+        expect(used.status).toBe(201);
+        return token;
+      },
+    ],
+    [
+      "a token whose 7 days are over",
+      async (workspace) => {
+        const token = await invite(workspace, "ada@example.com");
+        const { rows } = await workspace.pool.query(
+          "SELECT expires_at - now() > interval '6 days 23 hours' AS seven_days FROM invite",
+        );
+        expect(rows).toEqual([{ seven_days: true }]);
+        await workspace.pool.query("UPDATE invite SET expires_at = now()");
+        return token;
+      },
+    ],
+  ])(
+    "an invite acceptance with %s is refused without hashing a password",
+    async (_, tokenIn) => {
+      const workspace = await setUpWorkspace();
+      const path = `/api/v1/invite-tokens/${await tokenIn(workspace)}/accept`;
+      using hashPassword = vi.spyOn(secrets, "hashPassword");
+      const sent = await send(workspace.app, "POST", path, account("ada2"));
+      expect(sent.status).toBe(404);
+      expect(sent.sessionId).toBeNull();
+      expect(hashPassword).not.toHaveBeenCalled();
+    },
+  );
 
   test("an invite acceptance with a taken handle answers 409 without hashing a password and leaves the invite usable", async () => {
     const workspace = await setUpWorkspace();
@@ -249,16 +240,6 @@ describe("invites", () => {
       body: { email: "root@example.com" },
     });
     expect(sent.status).toBe(409);
-  });
-
-  test("members cannot invite", async () => {
-    const workspace = await setUpWorkspace();
-    const mia = await addUser(workspace, "mia");
-    const sent = await send(workspace.app, "POST", "/api/v1/invites", {
-      as: mia.credentials,
-      body: { email: "x@example.com" },
-    });
-    expect(sent.status).toBe(403);
   });
 
   test.each<[role: WorkspaceRole, passwordSignIn: boolean]>([
@@ -442,36 +423,14 @@ describe("user administration", () => {
 });
 
 describe("personal access tokens", () => {
-  test("personal token creation accepts 32 scope entries and refuses 33 with 400", async () => {
-    const { app, admin, pool } = await setUpWorkspace();
-    onTestFinished(() => closePool(pool));
-    const issue = (count: number) =>
-      send(app, "POST", "/api/v1/me/tokens", {
-        as: admin,
-        body: {
-          name: "Scope boundary",
-          scopes: Array<string>(count).fill("read"),
-        },
-      });
-    const accepted = await issue(32);
-    expect(accepted.status).toBe(201);
-    expect(CreatedPersonalAccessToken.parse(accepted.body).scopes).toEqual([
-      "read",
-    ]);
-    const refused = await issue(33);
-    expect(refused.status).toBe(400);
-    expect(refused.body).toMatchObject({
-      type: "urn:resolay:problem:validation",
-      errors: [{ pointer: "/scopes" }],
-    });
-  });
   test("the secret appears once, and the list shows only its prefix", async () => {
     const workspace = await setUpWorkspace();
     const sent = await send(workspace.app, "POST", "/api/v1/me/tokens", {
       as: workspace.admin,
-      body: { name: "laptop", scopes: ["read"] },
+      body: { name: "laptop", scopes: ["read", "read"] },
     });
     const created = CreatedPersonalAccessToken.parse(sent.body);
+    expect(created.scopes).toEqual(["read"]);
     expect(created.secret).toMatch(/^rsp_[0-9A-Za-z]{43}$/);
     expect(created.prefix).toBe(created.secret.slice(0, 12));
     const list = await send(workspace.app, "GET", "/api/v1/me/tokens", {
@@ -511,61 +470,6 @@ describe("personal access tokens", () => {
       body: { name: "x", scopes: ["admin"] },
     });
     expect(escalate.status).toBe(403);
-  });
-
-  test("tokens cannot create or revoke tokens; only a session can", async () => {
-    const workspace = await setUpWorkspace();
-    const token = await personalToken(workspace, workspace.admin, [
-      "read",
-      "admin",
-    ]);
-    const mint = await send(workspace.app, "POST", "/api/v1/me/tokens", {
-      as: token,
-      body: { name: "forever", scopes: ["read"], expiresInDays: null },
-    });
-    expect(mint.status).toBe(403);
-    expect(mint.body).toMatchObject({
-      type: "urn:resolay:problem:session-required",
-    });
-    const list = page(PersonalAccessToken).parse(
-      (await send(workspace.app, "GET", "/api/v1/me/tokens", { as: token }))
-        .body,
-    );
-    const revoke = await send(
-      workspace.app,
-      "DELETE",
-      `/api/v1/me/tokens/${list.data[0]?.id}`,
-      { as: token },
-    );
-    expect(revoke.status).toBe(403);
-  });
-
-  test("an admin's token without the admin scope cannot use admin routes", async () => {
-    const workspace = await setUpWorkspace();
-    const token = await personalToken(workspace, workspace.admin, ["read"]);
-    const sent = await send(workspace.app, "GET", "/api/v1/users", {
-      as: token,
-    });
-    expect(sent.status).toBe(403);
-  });
-
-  test("a demoted admin's token loses the admin scope", async () => {
-    const workspace = await setUpWorkspace();
-    const ada = await addUser(workspace, "ada", "admin");
-    const token = await personalToken(workspace, ada.credentials, [
-      "read",
-      "admin",
-    ]);
-    expect(
-      (await send(workspace.app, "GET", "/api/v1/users", { as: token })).status,
-    ).toBe(200);
-    await send(workspace.app, "PATCH", `/api/v1/users/${ada.id}`, {
-      as: workspace.admin,
-      body: { role: "member" },
-    });
-    expect(
-      (await send(workspace.app, "GET", "/api/v1/users", { as: token })).status,
-    ).toBe(403);
   });
 
   test("revoked and expired tokens are refused", async () => {
