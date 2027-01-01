@@ -21,6 +21,7 @@ import {
   LabelScopeInput,
   listActorsRoute,
   listCommentsRoute,
+  listInitiativeOutcomesRoute,
   listInitiativesRoute,
   listInitiativeTasksRoute,
   listMilestonesRoute,
@@ -143,6 +144,14 @@ const toolFields = {
     "ifMatch",
     ...fieldsOf(CreateInitiative),
     "withdrawn",
+  ],
+  list_initiative_outcomes: [
+    "initiativeId",
+    ...fieldsOf(listInitiativeOutcomesRoute.request.query),
+  ],
+  get_initiative_outcome: ["initiativeId", "outcomeId"],
+  save_initiative_outcome: [
+    ...["initiativeId", "outcomeId", "linked", "idempotencyKey", "ifMatch"],
   ],
   list_milestones: [
     "outcomeId",
@@ -295,6 +304,9 @@ describe("the MCP server", () => {
         "list_initiative_tasks",
         "get_initiative_task",
         "save_initiative_task",
+        "list_initiative_outcomes",
+        "get_initiative_outcome",
+        "save_initiative_outcome",
         "list_milestones",
         "get_milestone",
         "save_milestone",
