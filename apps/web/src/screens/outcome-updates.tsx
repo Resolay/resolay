@@ -28,7 +28,7 @@ import { calendarDay } from "../due.ts";
 import { useCommandHost } from "../shell/command-host.tsx";
 import { uniqueById } from "../task-list.ts";
 import { md } from "../task-report.ts";
-import { ActorName } from "../ui/actor-name.tsx";
+import { ActorLink } from "../ui/actor-name.tsx";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogContent } from "../ui/dialog.tsx";
 import { MarkdownField, SelectField } from "../ui/fields.tsx";
@@ -309,7 +309,7 @@ function UpdateRow({
       <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
         <strong id={`${id}-health`}>{healthLabels[update.health]}</strong>
         <span className="wrap-anywhere text-sm">
-          <ActorName id={update.authorId} />
+          <ActorLink id={update.authorId} />
         </span>
         <When at={update.createdAt} />
         {update.editedAt && <small>Edited</small>}

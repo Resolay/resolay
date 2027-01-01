@@ -13,7 +13,7 @@ import { joinByInvite, workspace } from "./people.ts";
 import { openSignedIn } from "./sign-in.ts";
 import { expect, test } from "./test.ts";
 
-test("delegate dialog groups people before agents, marks agents with their owner, and omits headings when only one group exists", async ({
+test("delegate dialog groups people before agents, names agents without their owner, and omits headings when only one group exists", async ({
   page,
 }) => {
   const { api } = await workspace();
@@ -55,7 +55,7 @@ test("delegate dialog groups people before agents, marks agents with their owner
     },
   });
 
-  const agentLabel = `${agent.displayName} · agent of ${me.displayName}`;
+  const agentLabel = agent.displayName;
   await openSignedIn(page, api, `/tasks/${task.identifier}`);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
 

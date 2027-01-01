@@ -79,7 +79,7 @@ test("a person receives the hand-off and note in their Inbox from New task", asy
   await expect(draft.delegate.locator("option")).toHaveText([
     "Delegate to…",
     `Delegate: ${reader.user.displayName}`,
-    `Delegate: ${helper.displayName} · agent of ${me.displayName}`,
+    `Delegate: ${helper.displayName}`,
   ]);
   for (const person of [me, outside.user, suspended.user]) {
     await expect(

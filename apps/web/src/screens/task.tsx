@@ -118,7 +118,7 @@ import {
   sliceActivity,
   type TimelineRow,
 } from "../timeline.ts";
-import { ActorName, useActorText } from "../ui/actor-name.tsx";
+import { ActorLink, useActorLookup } from "../ui/actor-name.tsx";
 import { ActorChoices, DelegateOptions } from "../ui/actor-picker.tsx";
 import { useAgentMentions } from "../ui/agent-mention.tsx";
 import { Button } from "../ui/button.tsx";
@@ -139,6 +139,7 @@ import {
 import { MarkdownField, SelectField } from "../ui/fields.tsx";
 import { FindComments } from "../ui/find-comments.tsx";
 import { DraftWarning, ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
+import { AgentsIcon } from "../ui/icons.tsx";
 import { LabelChoices, toggledLabel } from "../ui/label-choices.tsx";
 import {
   AfterMarkdown,
@@ -815,12 +816,14 @@ function Properties({
     if (choice) openPicker(choice[0], true, event);
     else if (canTake) take();
   });
-  const actorText = useActorText();
+  const lookup = useActorLookup();
   const row = { task, status: status ?? null };
   const holderTime = <HolderTime row={row} inWords className="px-2" />;
   const dueProblem = errorAt(fieldErrors(write.error), "/dueOn");
-  const assignee =
-    task.assigneeId === null ? "Unassigned" : actorText(task.assigneeId);
+  const { actor: assigned, name: assignee } = lookup(
+    task.assigneeId,
+    task.assigneeId === null ? "Unassigned" : undefined,
+  );
   return (
     <DetailDisclosure
       label="Properties"
@@ -905,33 +908,42 @@ function Properties({
         underTitle={underTitle}
         time={task.delegateId === null && holderTime}
       >
-        <Menu write {...pickerState("assignee")}>
-          <MenuTrigger
-            {...trigger("assignee")}
-            aria-label={`Assignee: ${assignee}`}
-          >
-            <span dir="auto" className="truncate" title={assignee}>
-              {task.assigneeId === null ? (
-                assignee
-              ) : (
-                <ActorName id={task.assigneeId} nameIsIsolated />
-              )}
-            </span>
-          </MenuTrigger>
-          <MenuContent
-            align="start"
-            className="max-w-[min(22rem,calc(100vw-2rem))]"
-          >
-            <ActorChoices
-              groupAgents
-              actors={assigneeGroups.members}
-              others={assigneeGroups.others}
-              current={task.assigneeId}
-              emptyMessage="No active people can be assigned here."
-              onChoose={(assigneeId) => set("assignee", { assigneeId })}
-            />
-          </MenuContent>
-        </Menu>
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center">
+          <Menu write {...pickerState("assignee")}>
+            <MenuTrigger
+              {...trigger("assignee")}
+              aria-label={`Assignee: ${assignee}`}
+            >
+              <span dir="auto" className="truncate" title={assignee}>
+                {assignee}
+              </span>
+            </MenuTrigger>
+            <MenuContent
+              align="start"
+              className="max-w-[min(22rem,calc(100vw-2rem))]"
+            >
+              <ActorChoices
+                groupAgents
+                actors={assigneeGroups.members}
+                others={assigneeGroups.others}
+                current={task.assigneeId}
+                emptyMessage="No active people can be assigned here."
+                onChoose={(assigneeId) => set("assignee", { assigneeId })}
+              />
+            </MenuContent>
+          </Menu>
+          {assigned?.kind === "agent" && (
+            <Link
+              to="/agents"
+              search={{ agent: assigned.id }}
+              aria-label={`View ${assignee}`}
+              title={`${assignee} @${assigned.handle}`}
+              className="grid size-6 place-items-center rounded text-ink-muted hover:bg-hover hover:text-ink any-pointer-coarse:size-11"
+            >
+              <AgentsIcon />
+            </Link>
+          )}
+        </div>
       </Property>
       {underTitle &&
         createPortal(
@@ -950,12 +962,12 @@ function Properties({
           <span
             dir="auto"
             className="truncate px-2 text-[13px]"
-            title={task.delegateId ? actorText(task.delegateId) : undefined}
+            title={task.delegateId ? lookup(task.delegateId).name : undefined}
           >
             {task.delegateId === null ? (
               "None"
             ) : (
-              <ActorName id={task.delegateId} nameIsIsolated />
+              <ActorLink id={task.delegateId} nameIsIsolated truncated />
             )}
           </span>
           {task.delegateId === null ? null : (

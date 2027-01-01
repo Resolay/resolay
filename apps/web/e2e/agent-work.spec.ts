@@ -8,6 +8,7 @@ import {
   setProjectMemberRoute,
   updateAgentRoute,
   updateTaskRoute,
+  updateUserRoute,
 } from "@resolay/schema";
 import {
   agentApi,
@@ -18,7 +19,12 @@ import {
 } from "./api.ts";
 import { test } from "./empty-workspace.ts";
 import { ownAddress, uniqueSuffix } from "./instance.ts";
-import { expectNoHorizontalScroll, resizeApp } from "./layout.ts";
+import {
+  boxesOf,
+  expectNoHorizontalScroll,
+  resizeApp,
+  showIn,
+} from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, workspace } from "./people.ts";
 import { openSignedIn } from "./sign-in.ts";
@@ -235,6 +241,86 @@ test("people can inspect an agent's visible work and retry its list", async ({
   await expect(rows.first()).toBeFocused();
   await page.keyboard.press("x");
   await expect(page.getByRole("checkbox", { checked: true })).toHaveCount(1);
+});
+
+test("a member sees the handle and owner of one agent without tasks, and no owner for a missing agent", async ({
+  page,
+}) => {
+  const { api, project } = await workspace();
+  const tag = uniqueSuffix();
+  const reader = await newReader(api, project);
+  const keeper = `Keeper ${tag} ${"Lighthouse ".repeat(7).trim()}`;
+  const owner = await newReader(api, project, keeper);
+  await api.request(updateUserRoute, {
+    params: { id: owner.user.id },
+    body: { role: "admin" },
+  });
+  const short = await api.request(createAgentRoute, {
+    body: { displayName: `Elm ${tag}`, handle: `elm-${tag}` },
+  });
+  const long = await owner.api.request(createAgentRoute, {
+    body: {
+      displayName: `Beacon ${tag} ${"Northharbor".repeat(7)}`,
+      handle: `beacon-${tag}`,
+    },
+  });
+  const adminReads: string[] = [];
+  page.on("request", (request) => {
+    const { pathname } = new URL(request.url());
+    if (pathname.startsWith("/api/v1/agents")) adminReads.push(pathname);
+  });
+  const main = page.getByRole("main");
+  const profile = main.getByText("Owner: ");
+  await openSignedIn(page, reader.api, `/agents?agent=${short.id}`);
+  await showIn(page, {
+    viewport: { width: 1321, height: 979 },
+    colorScheme: "dark",
+  });
+  await expect(profile).toHaveText(`@${short.handle} · Owner: Ada Admin`);
+  await expect(main.getByText("No visible open tasks")).toBeVisible();
+  await expectNoHorizontalScroll(page);
+
+  await page.goto(`/agents?agent=${long.id}`);
+  await expect(profile).toHaveText(`@${long.handle} · Owner: ${keeper}`);
+  await expectNoHorizontalScroll(page);
+  const [area, title, line] = await boxesOf(
+    main,
+    page.getByRole("heading", { level: 1, name: long.displayName }),
+    profile,
+  );
+  for (const box of [title, line]) {
+    expect(box?.x).toBeGreaterThanOrEqual(area.x);
+    expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(
+      area.x + area.width,
+    );
+  }
+
+  await api.request(updateAgentRoute, {
+    params: { id: long.id },
+    body: { deactivated: true },
+  });
+  await api.request(updateUserRoute, {
+    params: { id: owner.user.id },
+    body: { deactivated: true },
+  });
+  await page.reload();
+  await expect(profile).toHaveText(
+    `@${long.handle} · Owner: ${keeper} (suspended)`,
+  );
+
+  await page.route("**/api/v1/actors?*", async (route) => {
+    const response = await route.fetch();
+    const { data, ...rest } = await response.json();
+    const known = data.filter(({ id }: { id: string }) => id !== owner.user.id);
+    await route.fulfill({ response, json: { ...rest, data: known } });
+  });
+  await page.reload();
+  await expect(profile).toHaveText(`@${long.handle} · Owner: A former member`);
+
+  await page.goto(`/agents?agent=${reader.user.id}`);
+  await expect(main.getByText("Agent not found")).toBeVisible();
+  await expect(profile).toHaveCount(0);
+  expect(adminReads).toEqual([]);
 });
 
 test("changes refresh agents with work and bring in new agents", async ({

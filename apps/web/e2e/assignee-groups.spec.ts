@@ -9,6 +9,7 @@ import {
   setProjectMemberRoute,
 } from "@resolay/schema";
 import { uniqueSuffix } from "./instance.ts";
+import { expectNoHorizontalScroll, showIn } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, workspace } from "./people.ts";
 import { chooseFromChip, propertyChip } from "./property-chips.ts";
@@ -103,7 +104,7 @@ function filledHeadings({ reader, bea, gil, coder }: Team) {
   return [
     headingText(reader.user.displayName, 1),
     headingText(bea.displayName, 2),
-    headingText(`${coder.displayName} · agent of Ada Admin`, 1),
+    headingText(coder.displayName, 1),
     headingText(gil.displayName, 1),
     headingText("Unassigned", 1),
   ];
@@ -314,6 +315,37 @@ test("on the board grouped by assignee a drop sets or clears the assignee, a for
   await expect.poll(() => assigneeOf(identifier)).toBe(bea.id);
 });
 
+test("an agent's group heading links to its page in the list and on the board, and a person's does not", async ({
+  page,
+}) => {
+  const { project, reader, coder, tasks, assigneeOf } = await setupTeam();
+  const owner = page.getByText(`@${coder.handle} · Owner: Ada Admin`);
+  const link = { name: coder.displayName, exact: true };
+  await openSignedIn(page, reader.api, `/teams/${project.key}`);
+  await showIn(page, {
+    viewport: { width: 1321, height: 979 },
+    colorScheme: "dark",
+  });
+  await groupByAssignee(page);
+  await expect(headings(page).getByRole("link")).toHaveText([
+    coder.displayName,
+  ]);
+  await headings(page).getByRole("link", link).focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(`/agents?agent=${coder.id}`);
+  await expect(owner).toBeVisible();
+
+  await page.goBack();
+  await page.getByRole("button", { name: "Board", exact: true }).click();
+  const lane = column(page, coder.displayName);
+  await expect(card(page, lane, tasks.coders.identifier)).toBeVisible();
+  await expectNoHorizontalScroll(page);
+  await lane.getByRole("link", link).click();
+  await expect(page).toHaveURL(`/agents?agent=${coder.id}`);
+  await expect(owner).toBeVisible();
+  expect(await assigneeOf(tasks.coders.identifier)).toBe(coder.id);
+});
+
 test("Holder groups and filters follow delegated work across team layouts and saved views", async ({
   page,
 }) => {
@@ -325,7 +357,7 @@ test("Holder groups and filters follow delegated work across team layouts and sa
       delegateId: coder.id,
     },
   );
-  const agent = `${coder.displayName} · agent of Ada Admin`;
+  const agent = coder.displayName;
   await openSignedIn(page, reader.api, `/teams/${project.key}?view=board`);
   await grouping(await openDisplay(page), "Holder").click();
   await page.keyboard.press("Escape");

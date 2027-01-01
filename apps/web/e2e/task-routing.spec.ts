@@ -10,7 +10,7 @@ import {
   setProjectMemberRoute,
 } from "@resolay/schema";
 import { test } from "./empty-workspace.ts";
-import { admin, serverUrl, uniqueSuffix } from "./instance.ts";
+import { serverUrl, uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { chooseFromChip, openChip, propertyChip } from "./property-chips.ts";
 import { installApiSession } from "./sign-in.ts";
@@ -132,9 +132,7 @@ test("delegation keeps the writer and agent through reload and Create more", asy
   await expect(title).toHaveValue("Check page numbers");
   await expect
     .soft(delegate.locator("option:checked"))
-    .toHaveText(
-      `Delegate: ${agent.displayName} · agent of ${admin.displayName}`,
-    );
+    .toHaveText(`Delegate: ${agent.displayName}`);
   await expect(
     dialog.getByRole("textbox", { name: "Description" }),
   ).toContainText("Review the print proof.");
