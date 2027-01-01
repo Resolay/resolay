@@ -1,53 +1,67 @@
 type Team = "A" | "B";
 type Project = "P" | "Q";
 type Pair = { team: Team; project: Project };
-type Snapshot = { team: Team; project: Project | null; linkedQ: boolean };
-type Placements = { hiddenInitiative: Pair; excludedMilestone: Pair };
+type Snapshot = {
+  team: Team;
+  project: Project | null;
+  linkedQ: boolean;
+  moved: boolean;
+};
+type Placements = {
+  hiddenInitiative: Pair | null;
+  excludedMilestone: Pair | null;
+};
 
 const mutation = {};
-const options = { eager: false, ...mutation };
+const options = { eager: false, original: true, ...mutation };
 
-const selected: Pair = { team: "A", project: "P" };
-let task: Snapshot = { ...selected, linkedQ: true };
-let saved: Placements = {
-  hiddenInitiative: selected,
-  excludedMilestone: selected,
-};
-const commits: Snapshot[] = [task];
+let task: Snapshot = { team: "A", project: "P", linkedQ: true, moved: false };
+let saved: Placements = { hiddenInitiative: null, excludedMilestone: null };
+const commits: Snapshot[] = [];
 let draft: Snapshot | null = null;
 let staged: Placements | null = null;
 let writes = 0;
 
-function capture(previous: Placements, { team, project, linkedQ }: Snapshot) {
-  if (!project) return previous;
-  const pair = { team, project };
+function pick(seen: Snapshot[], initiative: boolean, prior: Pair | null) {
+  const row = seen.find(
+    ({ project, linkedQ }) =>
+      project === "P" || (initiative && project === "Q" && linkedQ),
+  );
+  return row?.project ? { team: row.team, project: row.project } : prior;
+}
+
+function capture(previous: Placements, from: Snapshot, to: Snapshot) {
+  const origin = { ...from, linkedQ: to.linkedQ };
+  const seen = options.original ? [to, origin] : [to];
   return {
-    hiddenInitiative:
-      project === "P" || linkedQ ? pair : previous.hiddenInitiative,
-    excludedMilestone: project === "P" ? pair : previous.excludedMilestone,
+    hiddenInitiative: pick(seen, true, previous.hiddenInitiative),
+    excludedMilestone: pick(seen, false, previous.excludedMilestone),
   };
 }
 
 function write(next: Snapshot) {
-  if (writes === 2 || commits.length === 4) return;
+  if (writes === 2 || commits.length > 5) return;
+  const current = draft ?? task;
   writes += 1;
   draft = next;
-  if (options.eager) staged = capture(staged ?? saved, next);
+  if (options.eager && next.moved)
+    staged = capture(staged ?? saved, current, next);
 }
 
 export const moveTeam = () => {
   const current = draft ?? task;
-  write({ ...current, team: current.team === "A" ? "B" : "A" });
+  const team = current.team === "A" ? "B" : "A";
+  write({ ...current, team, moved: true });
 };
 
 export const leaveProject = () => {
   const current = draft ?? task;
-  if (current.project) write({ ...current, project: null });
+  if (current.project) write({ ...current, project: null, moved: true });
 };
 
 export const returnToProject = (project: Project) => {
   const current = draft ?? task;
-  if (!current.project) write({ ...current, project });
+  if (!current.project) write({ ...current, project, moved: true });
 };
 
 export const changeLink = () => {
@@ -67,21 +81,26 @@ export const rollback = () => {
 
 export const commit = () => {
   if (!draft) return;
-  task = draft;
-  saved = staged ?? capture(saved, task);
-  commits.push(task);
+  if (draft.moved) {
+    saved = staged ?? capture(saved, task, draft);
+    commits.push({ ...task, linkedQ: draft.linkedQ, moved: true });
+  }
+  commits.push(draft);
+  task = { ...draft, moved: false };
   finish();
 };
 
-function matches(pair: Pair, expected: Snapshot | undefined) {
-  return pair.team === expected?.team && pair.project === expected.project;
+function matches(pair: Pair | null, expected: Snapshot | undefined) {
+  return pair?.team === expected?.team && pair?.project === expected?.project;
 }
 
 export const lastCommittedPlacement = () => {
   const initiative = commits.findLast(
-    (row) => row.project === "P" || (row.project === "Q" && row.linkedQ),
+    (row) =>
+      row.moved &&
+      (row.project === "P" || (row.project === "Q" && row.linkedQ)),
   );
-  const milestone = commits.findLast((row) => row.project === "P");
+  const milestone = commits.findLast((row) => row.moved && row.project === "P");
   return (
     matches(saved.hiddenInitiative, initiative) &&
     matches(saved.excludedMilestone, milestone)
