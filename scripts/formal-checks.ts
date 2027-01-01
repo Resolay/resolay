@@ -166,6 +166,10 @@ export const inventory = {
     ],
     invariants: ["latestUpdateFocus"],
   },
+  "inbox-pager-focus": {
+    actions: ["moveFocus", "archiveNeighbor", "receiveList", "activate"],
+    invariants: ["pagerRespectsFocusAndDestination"],
+  },
   "comment-visit": {
     actions: ["chooseResult", "receiveLiveComment", "receiveDeletion"],
     invariants: ["onlyCurrentVisitFocuses"],
@@ -240,6 +244,21 @@ export const inventory = {
   "inbox-pending-read": {
     actions: ["markRead", "refresh", "settle"],
     invariants: ["pendingReadStays"],
+  },
+  "inbox-write-burst": {
+    actions: [
+      "enqueue",
+      "settle",
+      "requestUndo",
+      "finishUndo",
+      "startRead",
+      "answerRead",
+    ],
+    invariants: [
+      "visibleRowsMatchWrites",
+      "oneRefreshPerDrain",
+      "undoWaitsForArchive",
+    ],
   },
   "notification-poll": {
     actions: ["publish", "fanOut", "look", "read"],
@@ -970,6 +989,11 @@ export const checks = {
     minimumStates: 28,
     singleWorker: true,
   },
+  "formal/inbox-pager-focus.tla.ts": {
+    inventory: inventory["inbox-pager-focus"],
+    minimumStates: 51,
+    singleWorker: true,
+  },
   "formal/comment-visit.tla.ts": {
     inventory: inventory["comment-visit"],
     minimumStates: 7,
@@ -1008,6 +1032,11 @@ export const checks = {
   "formal/inbox-pending-read.tla.ts": {
     inventory: inventory["inbox-pending-read"],
     minimumStates: 4,
+    singleWorker: true,
+  },
+  "formal/inbox-write-burst.tla.ts": {
+    inventory: inventory["inbox-write-burst"],
+    minimumStates: 40,
     singleWorker: true,
   },
   "formal/notification-poll.tla.ts": {
@@ -1577,6 +1606,18 @@ export const checks = {
     valueIs("open", true),
     valueIs("focus", "preview"),
   ),
+  "formal/mutants/inbox-pager-focus-native-disabled.tla.ts": mutant(
+    "inbox-pager-focus",
+    "pagerRespectsFocusAndDestination",
+    'archiveNeighbor("next") receiveList',
+    describes("Next had focus before the refresh", (_, before) => {
+      return field(before, "focus") === "next" && !field(before, "received");
+    }),
+    valueIs("visible", ["first", "middle"]),
+    valueIs("route", "middle"),
+    valueIs("attempt", "none"),
+    valueIs("focus", "body"),
+  ),
   "formal/mutants/comment-visit-stale-answer.tla.ts": mutant(
     "comment-visit",
     "onlyCurrentVisitFocuses",
@@ -1643,6 +1684,24 @@ export const checks = {
     "pendingReadStays",
     "markRead refresh",
     valueIs("shownRead", false),
+  ),
+  "formal/mutants/inbox-write-burst-early-refresh.tla.ts": mutant(
+    "inbox-write-burst",
+    "oneRefreshPerDrain",
+    "enqueue(*) enqueue(*) settle(*,*)",
+    valueIs("refreshes", 1),
+  ),
+  "formal/mutants/inbox-write-burst-stale-answer.tla.ts": mutant(
+    "inbox-write-burst",
+    "visibleRowsMatchWrites",
+    "startRead settle(*,true) answerRead",
+    valueIs("shown", 3),
+  ),
+  "formal/mutants/inbox-write-burst-undo-races-archive.tla.ts": mutant(
+    "inbox-write-burst",
+    "undoWaitsForArchive",
+    "enqueue(*) requestUndo(*)",
+    valueIs("undoRaced", true),
   ),
   "formal/mutants/notification-poll-uncapped.tla.ts": mutant(
     "notification-poll",
