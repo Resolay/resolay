@@ -330,6 +330,7 @@ An initiative is a goal with an owner, a target date and the tasks it requires. 
 | `GET /outcomes/{id}/initiatives`  | A page of the project's initiatives, newest first, and an `etag` that covers all of them.                                                                                     |
 | `POST /outcomes/{id}/initiatives` | Creates an initiative from `name`, `goal` (Markdown), `ownerId`, `targetOn` and `taskIds`, with status `201`. Name 1 to 1,000 unarchived tasks of the project by their UUIDs. |
 | `GET /initiatives/{id}`           | One initiative.                                                                                                                                                               |
+| `GET /initiatives/{id}/tasks`     | The counts of the tasks that the initiative requires, and a page of these tasks. See [Remaining work](#remaining-work).                                                       |
 
 Reads need `read`. Creation needs `read` and `tasks:write`, and these two headers:
 
@@ -337,6 +338,28 @@ Reads need `read`. Creation needs `read` and `tasks:write`, and these two header
 - `Idempotency-Key` is a new key for each decision. Within 24 hours, the same request with the same key answers the initiative as it is now, with `Idempotency-Replayed: true`, or `404 not-found` when you can no longer open it.
 
 The owner must be an active member of a participating team you can see, or an active person when such a team is public. `ownerNeedsReassignment` is `true` when that no longer holds.
+
+#### Remaining work
+
+`GET /initiatives/{id}/tasks` answers the nine `counts` of the whole initiative, `completion`, and a page of tasks, newest first. Only work visible to you is counted, as the `notice` in each answer says.
+
+| Count         | Tasks                                                                                                                                                             |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `initial`     | Named when the initiative was created, excluded ones included.                                                                                                    |
+| `added`       | Added later, excluded ones included.                                                                                                                              |
+| `excluded`    | Taken out of the initiative.                                                                                                                                      |
+| `required`    | `initial` + `added` - `excluded`, which is also `eligible` + `needsReview`.                                                                                       |
+| `eligible`    | `completed` + `remaining` + `canceled`.                                                                                                                           |
+| `needsReview` | Required tasks outside the initiative's linked projects, and archived ones that are neither completed nor canceled. `reviewReasons` of the task says which it is. |
+| `completed`   | Eligible and completed.                                                                                                                                           |
+| `remaining`   | Eligible and neither completed nor canceled.                                                                                                                      |
+| `canceled`    | Eligible and canceled.                                                                                                                                            |
+
+`completion` is `completed` / (`completed` + `remaining`), or `null` when both are zero.
+
+`bucket` names the count whose tasks are listed and is `required` by default. `teamId` and `outcomeId` list only tasks that are now in that team or that linked project. These filters never change the counts. An initiative, team or project that is unknown or hidden answers `404 not-found`, and so does a project that is not linked to the initiative.
+
+A list read in one page is complete for that moment. Over several pages a task can be missed even when no count changes, so never report such a list as all the remaining work.
 
 ### Tasks in a project
 

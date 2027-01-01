@@ -22,6 +22,7 @@ import {
 import { type Client, isProblem, ProblemError } from "@resolay/sdk";
 import type { z } from "zod";
 import { initiativeTemplates } from "./initiatives.ts";
+import { requiredWorkTemplate } from "./required-work.ts";
 
 const mimeType = "application/json";
 const resourceNotFound = -32002;
@@ -107,7 +108,11 @@ export function registerResources(
   signal: AbortSignal,
 ): void {
   const sources = sourcesOf(client);
-  const templates: Template[] = [...sources, ...initiativeTemplates(client)];
+  const templates: Template[] = [
+    ...sources,
+    ...initiativeTemplates(client),
+    requiredWorkTemplate(client),
+  ];
   server.registerCapabilities({ resources: {} });
 
   server.setRequestHandler(ListResourceTemplatesRequestSchema, (request) => {

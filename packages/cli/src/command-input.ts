@@ -1,6 +1,6 @@
 import { buffer } from "node:stream/consumers";
 import { type ParseArgsConfig, parseArgs } from "node:util";
-import type { Client } from "@resolay/sdk";
+import type { Client, ContractRoute, RequestOptions } from "@resolay/sdk";
 import { z } from "zod";
 
 export class UsageError extends Error {}
@@ -51,4 +51,15 @@ export async function inputAs<Schema extends z.ZodType>(schema: {
     throw new UsageError("Pass one JSON value on standard input.");
   }
   return checked(schema.content["application/json"].schema, input);
+}
+
+export async function pageOf<R extends ContractRoute>(
+  client: Client,
+  route: R,
+  options: RequestOptions<R>,
+) {
+  let unreadableCount = 0;
+  const onUnreadable = () => unreadableCount++;
+  const page = await client.request(route, { ...options, onUnreadable });
+  return unreadableCount ? Object.assign({}, page, { unreadableCount }) : page;
 }

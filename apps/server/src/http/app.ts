@@ -54,6 +54,7 @@ import { registerOAuthClientRoutes } from "./routes/oauth-clients.ts";
 import { registerOutcomeRoutes } from "./routes/outcomes.ts";
 import { registerProjectRoutes } from "./routes/projects.ts";
 import { registerPushSubscriptionRoutes } from "./routes/push-subscriptions.ts";
+import { registerRequiredWorkRoutes } from "./routes/required-work.ts";
 import { registerSamlRoutes } from "./routes/saml.ts";
 import { registerSsoRoutes } from "./routes/sso.ts";
 import { registerStatusRoutes } from "./routes/statuses.ts";
@@ -181,6 +182,7 @@ export function createApp(dependencies: AppDependencies) {
   registerProjectRoutes(app, dependencies);
   registerOutcomeRoutes(app, dependencies);
   registerInitiativeRoutes(app, dependencies);
+  registerRequiredWorkRoutes(app, dependencies);
   registerStatusRoutes(app, dependencies);
   registerLabelRoutes(app, dependencies);
   registerTaskRoutes(app, dependencies);
