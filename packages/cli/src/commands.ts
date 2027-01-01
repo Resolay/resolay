@@ -26,6 +26,10 @@ import {
 } from "@resolay/sdk";
 import { z } from "zod";
 import { mcpClientOptionsFromEnv } from "./mcp-client.ts";
+import { taskCommands, taskUsage } from "./task-commands.ts";
+
+export type { Call };
+export { argumentsOf, checked, only, pageOf, paging, text };
 
 export const commandUsage = `  resolay view list [--workspace | --team KEY] [--limit N] [--cursor CURSOR]
   resolay view get ID [--workspace]
@@ -35,7 +39,8 @@ export const commandUsage = `  resolay view list [--workspace | --team KEY] [--l
                        [--time-zone ZONE] [--limit N] [--cursor CURSOR]
   resolay project get ID [--time-zone ZONE]
   resolay team list [--limit N] [--cursor CURSOR]
-  resolay team get KEY`;
+  resolay team get KEY
+${taskUsage}`;
 
 export class UsageError extends Error {}
 
@@ -219,6 +224,7 @@ const commands = new Map<string, (args: string[]) => Call | Promise<Call>>([
   ["project get", getProject],
   ["team list", listTeams],
   ["team get", getTeam],
+  ...taskCommands,
 ]);
 
 function jsonLine(value: unknown): string {

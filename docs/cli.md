@@ -22,12 +22,16 @@ printf '%s\n' \
   | jq -e 'select(.id == 2) | (.error == null and .result.isError != true)'
 ```
 
-## Views, projects and teams
+## Tasks, views, projects and teams
 
 These commands call the API with the same variables as [`resolay mcp`](mcp.md#over-stdio). `--help` after any of them prints the usage.
 
 | Command                                     | Does                                                                                     |
 | ------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `resolay whoami`                            | Prints the calling person or agent.                                                      |
+| `resolay task list`                         | Lists tasks. The options below narrow the list.                                          |
+| `resolay task get TASK`                     | Prints one task. `--include relay,graph,comments,pullRequests` adds the parts you name.  |
+| `resolay comment list TASK`                 | Lists a task's comments, oldest first. `--type TYPE` keeps one type.                     |
 | `resolay view list`                         | Lists team views. `--team KEY` picks one team.                                           |
 | `resolay view get ID`                       | Prints one view.                                                                         |
 | `resolay view create --idempotency-key KEY` | Creates a view from JSON on standard input.                                              |
@@ -36,6 +40,12 @@ These commands call the API with the same variables as [`resolay mcp`](mcp.md#ov
 | `resolay project get ID`                    | Prints one project.                                                                      |
 | `resolay team list`                         | Lists the teams you have joined.                                                         |
 | `resolay team get KEY`                      | Prints one team. A key it used before also works.                                        |
+
+`TASK` is an identifier such as `ENG-42` or a task ID. `task list` takes the query parameters of `GET /api/v1/tasks` in the [OpenAPI document](api.md#openapi-document), written like `--updated-after`. `--team KEY` picks a team and `--project ID` a project, or `none` for tasks without one. Repeat `--status-type` for several types. `--open`, `--blocked` and `--waiting` also have a negative form such as `--no-open`. This lists the open tasks that are with the caller:
+
+```sh
+resolay task list --holder me --open
+```
 
 Add `--workspace` to a `view` command for [workspace views](api.md#workspace-views), which take no `--team`. Repeat `--state` for several states. `--archived` lists only archived projects. `--time-zone ZONE` sets the zone in which both `project` commands count overdue tasks.
 

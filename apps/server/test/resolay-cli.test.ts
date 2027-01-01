@@ -34,7 +34,14 @@ import {
   setMember,
   setUpWorkspace,
 } from "./fixtures.ts";
-import { person, postTask } from "./task-fixtures.ts";
+import {
+  act,
+  commentOn,
+  newTask,
+  person,
+  postTask,
+  statusIdOf,
+} from "./task-fixtures.ts";
 
 const cliPackage = new URL("../../../packages/cli/", import.meta.url);
 const resolay = [
@@ -659,6 +666,139 @@ describe("reading teams", { timeout: 60_000 }, () => {
   });
 });
 
+describe("reading tasks", { timeout: 60_000 }, () => {
+  async function taskReaders() {
+    const at = await readers();
+    const { workspace, admin, team, hidden, zoe, miaId } = at;
+    const inTeam = { projectId: team.id };
+    const project = { name: "Launch", leadTeamId: team.id };
+    const { id: projectId } = await at.create(admin, "outcomes", project);
+    const statusId = await statusIdOf(workspace, "ENG", "started");
+    const doneId = await statusIdOf(workspace, "ENG", "completed");
+    const parent = await newTask(workspace, admin, {
+      ...inTeam,
+      title: "Parent",
+      statusId,
+      assigneeId: miaId,
+      outcomeId: projectId,
+    });
+    await newTask(workspace, admin, {
+      ...inTeam,
+      title: "Child",
+      parentId: parent.id,
+      priority: 1,
+    });
+    await newTask(workspace, admin, {
+      ...inTeam,
+      title: "Done",
+      statusId: doneId,
+    });
+    await newTask(workspace, zoe, { projectId: hidden.id, title: "Hidden" });
+    for (const body of ["First", "Needle", "Last"])
+      await commentOn(workspace, admin, "ENG-1", body);
+    return { ...at, parent, projectId, statusId };
+  }
+
+  test("whoami, task get and comment list print what the API answers a person and an agent", async () => {
+    const { mia, coder, parent, api } = await taskReaders();
+    for (const { as, env } of [mia, coder])
+      for (const [args, path] of [
+        [["whoami"], "me"],
+        [["task", "get", "ENG-1"], "tasks/ENG-1"],
+        [
+          ["task", "get", parent.id, "--include", "comments,graph"],
+          `tasks/${parent.id}?include=comments,graph`,
+        ],
+        [["comment", "list", "ENG-1"], "tasks/ENG-1/comments"],
+      ] as const)
+        expect(await read([...args], env)).toEqual(await api(as, path));
+  });
+
+  test("task list prints the tasks that the API answers for each kind of filter", async () => {
+    const { mia, projectId, statusId, api } = await taskReaders();
+    for (const [args, query, titles] of [
+      [[], "", ["Child", "Done", "Parent"]],
+      [["--team", "ENG", "--sort", "manual"], "team=ENG&sort=manual", null],
+      [["--project", projectId], `outcome=${projectId}`, ["Parent"]],
+      [["--project", "none"], "outcome=none", ["Child", "Done"]],
+      [["--status", statusId], `status=${statusId}`, ["Parent"]],
+      [
+        ["--status-type", "started", "--status-type", "completed"],
+        "statusType=started&statusType=completed",
+        ["Done", "Parent"],
+      ],
+      [["--holder", "me", "--open"], "holder=me&open=true", ["Parent"]],
+      [["--no-open"], "open=false", ["Done"]],
+      [["--parent", "ENG-1"], "parent=ENG-1", ["Child"]],
+      [["--priority", "1"], "priority=1", ["Child"]],
+      [
+        ["--updated-after", "2020-01-01T00:00:00+09:00", "--row-context"],
+        "updatedAfter=2020-01-01T00:00:00%2B09:00&rowContext=true",
+        ["Child", "Done", "Parent"],
+      ],
+      [["--q", "needle", "--comments"], "q=needle&comments=true", ["Parent"]],
+      [["--archived"], "archived=true", []],
+    ] as const) {
+      const listed = await read(["task", "list", ...args], mia.env);
+      expect(listed, query).toEqual(await api(mia.as, `tasks?${query}`));
+      const found = listed.data.map((task) => Reflect.get(task, "title"));
+      if (titles) expect(found.sort(), query).toEqual(titles);
+      else expect(found).toHaveLength(3);
+    }
+  });
+
+  test.each([
+    [["task", "list"], "tasks"],
+    [["comment", "list", "ENG-1"], "tasks/ENG-1/comments"],
+  ])("%j leads through two pages with its cursor", async (list, path) => {
+    const { mia, api } = await taskReaders();
+    const paged = [...list, "--limit", "2"];
+    const first = await read(paged, mia.env);
+    const cursor = ["--cursor", `${first.nextCursor}`];
+    const last = await read([...paged, ...cursor], mia.env);
+    expect([first.data.length, last.data.length]).toEqual([2, 1]);
+    expect(last.nextCursor).toBeNull();
+    const all = await api(mia.as, path);
+    expect([...first.data, ...last.data]).toEqual(all.data);
+  });
+
+  test("a hidden task fails like an unknown one, and a revoked token like in the API", async () => {
+    const { workspace, mia, zoe, create, api } = await taskReaders();
+    const token = { name: "Old", scopes: ["read"] };
+    const made = await create(zoe, "me/tokens", token);
+    const revoked = { kind: "token", secret: `${Reflect.get(made, "secret")}` };
+    await act(workspace, zoe, "DELETE", `/api/v1/me/tokens/${made.id}`);
+    const old = {
+      as: revoked as Credentials,
+      env: { ...mia.env, RESOLAY_TOKEN: revoked.secret },
+    };
+    for (const [args, path, { as, env }, status] of [
+      [["task", "get", "HID-1"], "tasks/HID-99", mia, 404],
+      [["comment", "list", "HID-1"], "tasks/HID-99/comments", mia, 404],
+      [["task", "list", "--team", "HID"], "tasks?team=GONE", mia, 404],
+      [["whoami"], "me", old, 401],
+      [["task", "list"], "tasks", old, 401],
+      [["task", "get", "ENG-1"], "tasks/ENG-1", old, 401],
+      [["comment", "list", "ENG-1"], "tasks/ENG-1/comments", old, 401],
+    ] as const) {
+      const ran = await runAsync([...args], env);
+      expect(ran, args.join(" ")).toMatchObject({ status: 1, stdout: "" });
+      expect(JSON.parse(ran.stderr)).toEqual(await api(as, path, status));
+    }
+  });
+
+  test.each([
+    [["task", "get"], "one task"],
+    [["comment", "list", ".."], "at ref"],
+    [["task", "list", "--team", "eng"], "at team"],
+    [["whoami", "extra"], "whoami extra"],
+  ])("%j is refused before any request and names %s", (args, named) => {
+    const ran = run(args);
+    expect(ran).toMatchObject({ status: 2, stdout: "" });
+    expect(ran.stderr).toContain(named);
+  });
+});
+
 const priority = (value: string) => ({
   field: "priority",
   operator: "is",
@@ -909,6 +1049,10 @@ const commandSteps: [operationId: string, args: string[], input?: string][] = [
   ["getOutcome", ["project", "get", someId]],
   ["listTeams", ["team", "list"]],
   ["getTeam", ["team", "get", "ENG"]],
+  ["getMe", ["whoami"]],
+  ["listTasks", ["task", "list"]],
+  ["getTask", ["task", "get", "ENG-1"]],
+  ["listComments", ["comment", "list", "ENG-1"]],
 ];
 
 const operationsWithoutCommand = {
@@ -917,7 +1061,6 @@ const operationsWithoutCommand = {
     "getProject",
   ],
   "no command yet": [
-    "getMe",
     "getWorkspace",
     "listActors",
     "getActor",
@@ -931,12 +1074,9 @@ const operationsWithoutCommand = {
     "createOutcomeUpdate",
     "editOutcomeUpdate",
     "setOutcomeUpdateReaction",
-    "listTasks",
     "createTask",
-    "getTask",
     "updateTask",
     "reorderTask",
-    "listComments",
     "createComment",
     "updateComment",
     "deleteComment",
