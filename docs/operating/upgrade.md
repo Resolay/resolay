@@ -86,6 +86,50 @@ Before you upgrade to 0.7.0, check that `SHOW server_encoding;` prints `UTF8`, b
 
 The server applies pending migrations on start, under a Postgres advisory lock, so several replicas can start at once.
 
+## Test an upgrade on a disposable copy
+
+The image brings a check that its server starts on a database and that basic work succeeds: it creates, edits and reads a project and a task through the API. Run it only on a copy that you delete afterwards. It applies pending migrations and leaves a new workspace owner, a team, a project and a task behind.
+
+Run the blocks in one shell, from the `docker` directory. The server can keep running. Every command names the copy through `scratch` and refuses to run while `scratch` is empty.
+
+1. [Back up](backup-and-restore.md#back-up) in the same shell, so that `dump` names the dump file. Then restore it into a scratch database and mark that copy:
+
+   ```sh
+   scratch="rehearsal_$(date -u +%Y%m%d_%H%M%S)_$$"
+   docker compose exec -T db createdb -U resolay "$scratch" || scratch=
+   docker compose exec -T db pg_restore -U resolay --exit-on-error --single-transaction -d "${scratch:?}" < "$dump" &&
+     docker compose exec -T db psql -U resolay -d "${scratch:?}" -v ON_ERROR_STOP=1 --single-transaction \
+       -c 'CREATE SCHEMA rehearsal' \
+       -c 'CREATE TABLE rehearsal.marker (run_id text NOT NULL)' \
+       -c "INSERT INTO rehearsal.marker VALUES ('$scratch')" &&
+     echo "Marked $scratch"
+   ```
+
+   Go on only when it prints `Marked` and the name. The check compares the mark with `RESOLAY_REHEARSAL_RUN`. Without the same value it changes nothing and fails, and Resolay never creates this table itself.
+
+2. Run the check with the new version in place of `X.Y.Z`:
+
+   ```sh
+   image=ghcr.io/resolay/resolay:X.Y.Z
+   docker run --rm --network "container:$(docker compose ps --quiet db)" \
+     --env DATABASE_URL="postgres://resolay@127.0.0.1:5432/${scratch:?}" \
+     --env RESOLAY_REHEARSAL_RUN="${scratch:?}" \
+     --entrypoint node "$image" dist/rehearsal/smoke.js write &&
+     echo "The check passed"
+   ```
+
+   The container shares the network of `db`, where the Postgres image accepts local connections without a password. With another Postgres, use its address and a user that can read `rehearsal.marker`, and keep the name of the copy at the end.
+
+3. Run the same block with `carried` in place of `write`, and with `image` set to this or another version that has the check. It finds the project and the task of the runs before, checks their values, changes them and reads them back. You can repeat both. After a stage that failed or was stopped, `carried` can fail because of what that stage left. Run `write` again before the next `carried`, or start with a new copy.
+
+4. Delete the copy. Do this also after a failure, a failed restore included, and before you run step 1 again. Step 1 gives `scratch` a new name, and the old copy would stay with all the live data:
+
+   ```sh
+   docker compose exec -T db dropdb -U resolay "${scratch:?}" && scratch=
+   ```
+
+On a failure the check prints only the name of the step. It stops after 10 minutes. Its server runs with `RESOLAY_ROLE=api`, so it sends no webhook, chat message, push notification or email. A pass with the earlier version covers this basic work alone, and [going back with the image alone](#never-go-back-with-the-image-alone) stays unsupported.
+
 ## Password sign-in after 0.7.0
 
 The upgrade signs nobody out. From 0.7.0, two requests that earlier versions accepted answer `409 sign-in-lockout`:
