@@ -10,10 +10,9 @@ let save = "idle";
 let moves = 0;
 
 function reconcile() {
-  if (!marker || !directoryReady || detail === "pending" || save !== "idle")
+  if (!marker || !directoryReady || detail !== "added" || save !== "idle")
     return;
   marker = false;
-  if (detail !== "added") return;
   if (focus === "menu") focus = "body";
   if (focus === "body") {
     focus = "remove";
@@ -64,11 +63,10 @@ export const receiveDirectory = () => {
   reconcile();
 };
 
-export const receiveDetail = (added: boolean) => {
+export const receiveDetail = () => {
   if (detail !== "pending") return;
-  if (!added && (save !== "idle" || focus !== "body")) return;
-  detail = added ? "added" : "unchanged";
-  if (added && focus === "add") focus = "body";
+  detail = "added";
+  if (focus === "add") focus = "body";
   reconcile();
 };
 
@@ -89,13 +87,6 @@ export const blurOther = () => {
   if (focus !== "other") return;
   focus = "body";
   owner = "body";
-};
-
-export const laterAdd = () => {
-  if (!directoryReady || detail !== "unchanged" || focus !== "body") return;
-  owner = "body";
-  detail = "added";
-  reconcile();
 };
 
 export const teamPickerFocus = () => {

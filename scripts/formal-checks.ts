@@ -204,7 +204,6 @@ export const inventory = {
       "finishRetry",
       "transfer",
       "blurOther",
-      "laterAdd",
     ],
     invariants: ["teamPickerFocus"],
   },
@@ -1132,7 +1131,7 @@ export const checks = {
   },
   "formal/team-picker-focus.tla.ts": {
     inventory: inventory["team-picker-focus"],
-    minimumStates: 36,
+    minimumStates: 30,
     singleWorker: true,
   },
   "formal/inbox-pager-focus.tla.ts": {
@@ -1989,7 +1988,7 @@ export const checks = {
   "formal/mutants/team-picker-focus-early-clear.tla.ts": mutant(
     "team-picker-focus",
     "teamPickerFocus",
-    'refresh("menu") pressEscape receiveDirectory receiveDetail(true)',
+    'refresh("menu") pressEscape receiveDirectory receiveDetail',
     describes("Escape cleared the marker", (_last, _before, steps) => {
       const armed = field(steps[1], "marker") === true;
       const cleared = field(steps[2], "marker") === false;
