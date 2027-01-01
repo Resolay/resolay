@@ -163,6 +163,18 @@ test("a task that leaves every Project keeps the place it left", async () => {
   expect(await saved(member)).toEqual([[a, x]]);
 });
 
+test("a Team move that drops the Project keeps the Team and Project it left", async () => {
+  const { workspace, a, x, add, require, saved, patch } = await setup();
+  const c = (await createProject(workspace, workspace.admin, "CTEAM")).id;
+  const task = await add("Leave both");
+  const member = await require(task.id);
+  expect(task).toMatchObject({ projectId: a, outcomeId: x });
+  expect(await saved(member)).toEqual([nowhere]);
+  const moved = written(await patch(task.id, { projectId: c })).task;
+  expect(moved).toMatchObject({ projectId: c, outcomeId: null });
+  expect(await saved(member)).toEqual([[a, x]]);
+});
+
 test("excluded, withdrawn and hidden memberships save a move without a new decision", async () => {
   const at = await setup();
   const { workspace, pool, owner, a, y, plan, add, require, saved } = at;
