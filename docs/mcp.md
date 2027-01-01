@@ -25,6 +25,9 @@ Each valid tool call makes one API call, except [`update_tasks`](#many-tasks-in-
 | `save_outcome`         | `POST /api/v1/outcomes` without `id`. `PATCH /api/v1/outcomes/{id}` with `id` and the `version` read from the Project.                                                                                                                                                                                                                          |
 | `list_outcome_updates` | `GET /api/v1/outcomes/{id}/updates`, with the Project ID in `outcomeId` and optional `cursor` and `limit`.                                                                                                                                                                                                                                      |
 | `save_outcome_update`  | `POST /api/v1/outcomes/{id}/updates` to post, `PATCH /api/v1/outcomes/{id}/updates/{updateId}` to edit your own update, or `PUT /api/v1/outcomes/{id}/updates/{updateId}/reactions` with `addReaction` or `removeReaction`. Pass the Project ID in `outcomeId`. See [Project updates](api.md#project-updates).                                  |
+| `list_initiatives`     | `GET /api/v1/outcomes/{id}/initiatives`, with the Project ID in `outcomeId` and optional `cursor` and `limit`. See [Initiatives](#initiatives).                                                                                                                                                                                                 |
+| `get_initiative`       | `GET /api/v1/initiatives/{id}`.                                                                                                                                                                                                                                                                                                                 |
+| `save_initiative`      | `POST /api/v1/outcomes/{id}/initiatives`, with the Project ID in `outcomeId` and the required `idempotencyKey` and `ifMatch`.                                                                                                                                                                                                                   |
 | `list_templates`       | Pass the Team key as `team` to find [task templates](api.md#task-templates). Copy the text you want into `save_task`.                                                                                                                                                                                                                           |
 | `list_views`           | `GET /api/v1/views` with optional `team`, or `GET /api/v1/workspace-views` with `scope: "workspace"` and no `team`. Both take `cursor` and `limit`.                                                                                                                                                                                             |
 | `save_view`            | `POST /api/v1/views` without `id`. `PATCH /api/v1/views/{id}` with `id` and the `version` read from the view.                                                                                                                                                                                                                                   |
@@ -123,22 +126,30 @@ Projects are named outcomes in API version 1. A Project can include several Team
 
 A successful `delete_comment` returns empty `content`. The API answers `204` with no body.
 
+### Initiatives
+
+Planning is not available yet, so the [initiative](api.md#initiatives) tools and resources return a `503 planning-suspended` error.
+
+To create an initiative, call `list_initiatives` and pass its `etag` as `ifMatch` to `save_initiative`, with a new `idempotencyKey`. After a lost answer or a `5xx`, repeat the same call with the same key. An answer with a `notice` was saved by an earlier call and may have changed since. After a `412`, list again before you decide.
+
 ## Resources
 
-Saved views, Projects, and Teams are also MCP resources:
+Saved views, Projects, Teams, and initiatives are also MCP resources:
 
-| URI                              | API call                            |
-| -------------------------------- | ----------------------------------- |
-| `resolay://views/{id}`           | `GET /api/v1/views/{id}`.           |
-| `resolay://workspace-views/{id}` | `GET /api/v1/workspace-views/{id}`. |
-| `resolay://outcomes/{id}`        | `GET /api/v1/outcomes/{id}`.        |
-| `resolay://teams/{key}`          | `GET /api/v1/teams/{key}`.          |
+| URI                                   | API call                                           |
+| ------------------------------------- | -------------------------------------------------- |
+| `resolay://views/{id}`                | `GET /api/v1/views/{id}`.                          |
+| `resolay://workspace-views/{id}`      | `GET /api/v1/workspace-views/{id}`.                |
+| `resolay://outcomes/{id}`             | `GET /api/v1/outcomes/{id}`.                       |
+| `resolay://outcomes/{id}/initiatives` | `GET /api/v1/outcomes/{id}/initiatives?limit=200`. |
+| `resolay://initiatives/{id}`          | `GET /api/v1/initiatives/{id}`.                    |
+| `resolay://teams/{key}`               | `GET /api/v1/teams/{key}`.                         |
 
 Projects use `outcomes`, their name in API version 1. The older tools `list_projects` and `get_project` return Teams. A key the Team used before still reads the Team, and the answer carries the current `key`. The Team's `id` never changes.
 
-`resources/templates/list` returns these four URIs. `resources/list` lists team views, then workspace views, then Projects, then Teams, with up to 50 on a page. Pass each `nextCursor` as the next `cursor` until an answer has none. A page can be empty and still have a `nextCursor`. Items that the MCP server cannot read are left out, and `_meta["resolay/unreadableCount"]` counts those on the page.
+`resources/templates/list` returns these URIs. `resources/list` lists team views, then workspace views, then Projects, then Teams, with up to 50 on a page. Pass each `nextCursor` as the next `cursor` until an answer has none. A page can be empty and still have a `nextCursor`. Items that the MCP server cannot read are left out, and `_meta["resolay/unreadableCount"]` counts those on the page.
 
-`resources/read` returns the API's JSON as text. The `overdueCount` of a Project uses UTC; for another time zone, call `get_outcome` with `timeZone`. Archived Projects are not listed, but you can read one by its ID.
+`resources/read` returns the API's JSON as text. The `overdueCount` of a Project uses UTC; for another time zone, call `get_outcome` with `timeZone`. Archived Projects and initiatives are not listed, but you can read one by its ID.
 
 Resources work on `/mcp`, `/mcp/readonly`, and stdio. They need the `read` scope and show only what the caller can see through the tools. Each page and each read makes one API call. A resource that does not exist, one hidden from the caller, and a malformed URI all return the JSON-RPC error `-32002`. An invalid cursor returns `-32602`. Any other API problem, such as a missing scope, returns `-32603` with the problem document in `data`.
 
@@ -314,7 +325,7 @@ Each tool call that reaches the API is made with the token. On `/mcp`, a tool th
 
 `POST /mcp/readonly` serves the [resources](#resources) and only the tools that read:
 
-`get_task`, `get_task_report`, `list_tasks`, `list_comments`, `list_events`, `list_teams`, `get_team`, `list_projects`, `get_project`, `list_outcomes`, `get_outcome`, `list_outcome_updates`, `list_templates`, `list_views`, `list_task_statuses`, `get_task_status`, `list_task_labels`, `list_users`, `get_user`, `whoami`, `get_workspace`, and, for people, `get_notifications`.
+`get_task`, `get_task_report`, `list_tasks`, `list_comments`, `list_events`, `list_teams`, `get_team`, `list_projects`, `get_project`, `list_outcomes`, `get_outcome`, `list_outcome_updates`, `list_initiatives`, `get_initiative`, `list_templates`, `list_views`, `list_task_statuses`, `get_task_status`, `list_task_labels`, `list_users`, `get_user`, `whoami`, `get_workspace`, and, for people, `get_notifications`.
 
 A client connected there cannot change workspace content, whatever its token's scopes. Authentication still updates the token's `lastUsedAt` at most once a minute.
 
@@ -342,7 +353,7 @@ WWW-Authenticate: Bearer realm="resolay", resource_metadata="<public url>/.well-
 
 On `/mcp/readonly` it names `<public url>/.well-known/oauth-protected-resource/mcp/readonly` and `scope="read"`. When the request sent a credential, the header adds `error="invalid_token"`. With a [public URL](#public-url) that does not offer OAuth sign-in, the header is `Bearer realm="resolay"`, with the same `error`.
 
-The tools that write are `save_task`, `reorder_task`, `save_outcome`, `save_outcome_update`, `save_view`, `save_workspace_view`, `save_task_label`, and `mark_notification`, which need `tasks:write`, and `save_comment` and `delete_comment`, which need `comments:write`: the scope that each tool's API call checks. `update_tasks` needs `tasks:write` for a status and `comments:write` for a comment. With only one of two needed scopes it runs, and the other steps are `refused`. On `/mcp`, a `tools/call` of one of them by a token without the scope it needs, or of `update_tasks` with none of them, gets `403` before the tool runs, with this header:
+The tools that write are `save_task`, `reorder_task`, `save_outcome`, `save_outcome_update`, `save_initiative`, `save_view`, `save_workspace_view`, `save_task_label`, and `mark_notification`, which need `tasks:write`, and `save_comment` and `delete_comment`, which need `comments:write`: the scope that each tool's API call checks. `update_tasks` needs `tasks:write` for a status and `comments:write` for a comment. With only one of two needed scopes it runs, and the other steps are `refused`. On `/mcp`, a `tools/call` of one of them by a token without the scope it needs, or of `update_tasks` with none of them, gets `403` before the tool runs, with this header:
 
 ```
 WWW-Authenticate: Bearer error="insufficient_scope", scope="read write", resource_metadata="<public url>/.well-known/oauth-protected-resource/mcp"

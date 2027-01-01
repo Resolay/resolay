@@ -101,7 +101,7 @@ An error answer carries a problem document with the media type `application/prob
 - `type` is `urn:resolay:problem:` followed by the name of the problem. Branch on `type`, not on `title`.
 - `status` repeats the HTTP status.
 - `detail` is an optional sentence about this occurrence.
-- Some problems add fields. `validation` adds `errors`, a list of objects with `in`, `pointer`, and `detail`. `in` is `body`, `query`, `path`, `header`, or `cookie`, and `pointer` is a JSON Pointer to the refused value. `migrations-pending` adds `pendingMigrations`, `events-pruned` adds `oldestSeq`, `sso-denied` adds `reason`, `scope-exceeds-caller` adds `missing`, `precondition-failed` adds `version`, or `comment` for an edit of a comment, and `dependency-cycle` adds `cycle`. The OpenAPI document gives a schema for some of these fields and not for all of them, so read an added field that it does not describe as it comes.
+- Some problems add fields. `validation` adds `errors`, a list of objects with `in`, `pointer`, and `detail`. `in` is `body`, `query`, `path`, `header`, or `cookie`, and `pointer` is a JSON Pointer to the refused value. `migrations-pending` adds `pendingMigrations`, `events-pruned` adds `oldestSeq`, `sso-denied` adds `reason`, `scope-exceeds-caller` adds `missing`, `precondition-failed` adds `version`, or `comment` for an edit of a comment, and nothing for an [initiative](#initiatives), and `dependency-cycle` adds `cycle`. The OpenAPI document gives a schema for some of these fields and not for all of them, so read an added field that it does not describe as it comes.
 
 An unknown path under `/api/` answers `404 not-found`. `POST /oauth/token`, `POST /oauth/revoke`, and `POST /oauth/register` answer OAuth 2.0 errors instead, a JSON object with `error`, such as `invalid_client`. `GET /oauth/authorize` and `POST /oauth/authorize` answer a page for the person in the browser, or redirect to the MCP client with `error`.
 
@@ -177,6 +177,7 @@ The server defines these problems in [`packages/schema/src/problem.ts`](https://
 | `github-unavailable`         | 502    | GitHub could not be reached                                                  |
 | `database-unavailable`       | 503    | Database unavailable                                                         |
 | `migrations-pending`         | 503    | Database migrations pending                                                  |
+| `planning-suspended`         | 503    | Planning is not available                                                    |
 
 ## Pagination
 
@@ -317,6 +318,25 @@ All writes require permission to edit the project. Archived projects return `422
 For edits and deletions, send the update's `ETag` as `If-Match`, or quote its `version` from the list, for example `"2"`. A stale version returns `412 precondition-failed` with the current version.
 
 The project list and detail include `latestUpdate` with the newest update's `id`, `health`, and `createdAt`, or `null` if none remain. Editing an update keeps its place in the list. Updates leave the project's version unchanged.
+
+### Initiatives
+
+Planning is not available yet. Until it is, each of these requests answers `503 planning-suspended` to a caller with the scopes it needs.
+
+An initiative is a goal with an owner, a target date and the tasks it requires. Everyone who can open its home project, now or later, sees its name, goal, owner and target date.
+
+| Request under `/api/v1`           | Result                                                                                                                                                                        |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /outcomes/{id}/initiatives`  | A page of the project's initiatives, newest first, and an `etag` that covers all of them.                                                                                     |
+| `POST /outcomes/{id}/initiatives` | Creates an initiative from `name`, `goal` (Markdown), `ownerId`, `targetOn` and `taskIds`, with status `201`. Name 1 to 1,000 unarchived tasks of the project by their UUIDs. |
+| `GET /initiatives/{id}`           | One initiative.                                                                                                                                                               |
+
+Reads need `read`. Creation needs `read` and `tasks:write`, and these two headers:
+
+- `If-Match` is the `etag` of the list, unchanged, with its quotes. When another initiative was added since, the answer is `412 precondition-failed`. List again before you decide. A database restore also makes every earlier `etag` stale.
+- `Idempotency-Key` is a new key for each decision. Within 24 hours, the same request with the same key answers the initiative as it is now, with `Idempotency-Replayed: true`, or `404 not-found` when you can no longer open it.
+
+The owner must be an active member of a participating team you can see, or an active person when such a team is public. `ownerNeedsReassignment` is `true` when that no longer holds.
 
 ### Tasks in a project
 

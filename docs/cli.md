@@ -22,7 +22,7 @@ printf '%s\n' \
   | jq -e 'select(.id == 2) | (.error == null and .result.isError != true)'
 ```
 
-## Views, projects and teams
+## Views, projects, teams and initiatives
 
 These commands call the API with the same variables as [`resolay mcp`](mcp.md#over-stdio). `--help` after any of them prints the usage.
 
@@ -36,8 +36,13 @@ These commands call the API with the same variables as [`resolay mcp`](mcp.md#ov
 | `resolay project get ID`                    | Prints one project.                                                                      |
 | `resolay team list`                         | Lists the teams you have joined.                                                         |
 | `resolay team get KEY`                      | Prints one team. A key it used before also works.                                        |
+| `resolay initiative list --project ID`      | Lists a project's initiatives.                                                           |
+| `resolay initiative get ID`                 | Prints one initiative.                                                                   |
+| `resolay initiative create --project ID`    | Creates an initiative from JSON on standard input.                                       |
 
 Add `--workspace` to a `view` command for [workspace views](api.md#workspace-views), which take no `--team`. Repeat `--state` for several states. `--archived` lists only archived projects. `--time-zone ZONE` sets the zone in which both `project` commands count overdue tasks.
+
+Planning is not available yet, so the `initiative` commands print a `503 planning-suspended` problem. `initiative create` needs `--idempotency-key KEY` and `--if-match ETAG`, with the `etag` that `initiative list` prints, quotes included. Its JSON has the fields of an [initiative](api.md#initiatives), which everyone who can open the project sees. A `notice` in the answer means that an earlier request with the same key saved it, and it may have changed since.
 
 Here `project` is a [project that teams share](api.md#projects-outcomes), which API version 1 names `outcome`. That version names a Team `project`, but the CLI names it `team`.
 
@@ -62,4 +67,4 @@ Reading needs the `read` scope and saving needs `tasks:write`. As [over MCP](mcp
 | 1    | Nothing          | One line of JSON with a `title`. A server's refusal prints its [problem](api.md#errors). |
 | 2    | Nothing          | Text that says what to fix. The CLI sent no request.                                     |
 
-`"result":"unknown"` in an error means the view may have been saved, and the CLI does not try again. This follows a lost answer, a `408`, a `5xx`, or `409 idempotency-key-in-use` while an earlier create with that key still runs. Repeat a create with the same key and JSON within 24 hours, and it is saved only once. Before you repeat an update, get the view again. A `412` error carries the current `version`, and `retryAfterSeconds` says how long to wait when the server gives a time.
+`"result":"unknown"` in an error means the change may have been saved, and the CLI does not try again. This follows a lost answer, a `408`, a `5xx`, or `409 idempotency-key-in-use` while an earlier create with that key still runs. Repeat a create with the same key and JSON within 24 hours, and it is saved only once. Before you repeat an update, get the view again. A `412` error for a view carries the current `version`, and `retryAfterSeconds` says how long to wait when the server gives a time.
