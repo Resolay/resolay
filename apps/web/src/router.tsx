@@ -403,6 +403,9 @@ const outcomeRoute = createRoute({
 const initiativeRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/initiative/$id",
+  validateSearch: ({ show }: Record<string, unknown>): { show?: unknown } => ({
+    show,
+  }),
   component: lazyRouteComponent(
     () => import("./screens/initiative.tsx"),
     "InitiativeScreen",

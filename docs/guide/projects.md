@@ -30,6 +30,8 @@ An initiative is a goal with an owner, a target date and the tasks it requires. 
 
 If the form says that it is unclear whether the initiative was saved, save again. It is not created twice. If someone else added an initiative in the meantime, the form shows the current ones and keeps your draft. The draft stays in this browser tab until you save it, discard it or sign out.
 
+The page of an initiative shows how much is left. **Completion** is the share of completed tasks among the completed and remaining ones. Choose a number to list its tasks; the address keeps your choice, so you can share it. **Needs review** holds required tasks that are outside the initiative's Projects or were archived before they were finished, so it can still hold open work. Only work visible to you is counted.
+
 ## Share a Project update
 
 Choose **Write update**, set the Project's health, and say what changed and what you need from others. Everyone who can open the Project can read its updates, including people who join later.
