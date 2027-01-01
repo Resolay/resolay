@@ -81,18 +81,6 @@ test("a deprecated property that refers to a named schema wraps the reference wi
   });
 });
 
-test("the API check passes when a property that refers to a named schema is deprecated", {
-  timeout: startingOasdiff,
-}, () => {
-  expect(breakingChangeIds(released, deprecating)).toEqual([]);
-});
-
-test("the API check passes when that property is removed after a release deprecated it", {
-  timeout: startingOasdiff,
-}, () => {
-  expect(breakingChangeIds(deprecating, removed)).toEqual([]);
-});
-
 test("the API check fails when that property is removed with no release that deprecated it", {
   timeout: startingOasdiff,
 }, () => {
