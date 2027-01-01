@@ -1438,15 +1438,15 @@ test("every registered command has a step and every step names a registered comm
   expect([...new Set(stepped)].sort()).toEqual(commandNames.toSorted());
 });
 
-test("each refused command sends one request, for the operation it names", async () => {
-  const { sent, env } = await refusingApi();
-  const requests: unknown[] = [];
-  for (const [operationId, args, input] of commandSteps) {
+test.each(commandSteps)(
+  "a refused %s from %j sends that one request",
+  async (operationId, args, input) => {
+    const { sent, env } = await refusingApi();
     const { status } = await runAsync(args, env, input);
-    requests.push([operationId, status, sent.splice(0)]);
-  }
-  expect(requests).toEqual(commandSteps.map(([id]) => [id, 1, [id]]));
-}, 60_000);
+    expect({ status, sent }).toEqual({ status: 1, sent: [operationId] });
+  },
+  20_000,
+);
 
 test("every operation that MCP requests has a command or is named without one", async () => {
   const { sent, env } = await refusingApi();

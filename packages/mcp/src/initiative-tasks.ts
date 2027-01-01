@@ -23,9 +23,7 @@ const target = {
   initiativeId: InitiativeId.describe(
     "An initiative ID from list_initiatives.",
   ),
-  taskId: TaskId.describe(
-    "A task UUID from list_initiative_tasks or a full list_tasks row (compact: false).",
-  ),
+  taskId: TaskId,
 };
 
 export function registerInitiativeTaskTools(

@@ -249,6 +249,10 @@ const fieldNotes = new Map(
     "Team IDs from list_teams.": "teamIds",
     "A task UUID from a full list_tasks row (compact: false).":
       "reorder_task:taskId reorder_task:before reorder_task:after",
+    "A task UUID from list_initiative_tasks or a full list_tasks row (compact: false).":
+      "get_initiative_task:taskId save_initiative_task:taskId",
+    "A task UUID from list_milestone_tasks or a full list_tasks row (compact: false).":
+      "get_milestone_task:taskId save_milestone_task:taskId",
     "A task ID, or an identifier such as ENG-42.":
       "get_task:id save_task:id taskId parent parentId ancestor",
     "Send the original task ID or identifier alone to cancel a copy, or null to undo.":
