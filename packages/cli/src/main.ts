@@ -13,12 +13,14 @@ ${commandUsage}
   resolay --help     Show this help.
   resolay --version  Show the version.
 
-The view, project, team, initiative and milestone commands print JSON.
+Every command except mcp prints one page or item as JSON.
 "unreadableCount" in a page counts items that this version cannot read.
-The create and update commands read the fields to save as JSON from standard input.
+The view, initiative and milestone create and update commands read the fields to
+save as JSON from standard input.
+FILE is a path, or - for standard input. An omitted option changes nothing.
 An error with "result":"unknown" means the change may have been saved. Repeat a
-create, an initiative update, include or exclude with the same key and input
-within 24 hours. Before you repeat a view update, get the view again.
+create, a task or initiative update, include or exclude with the same key and
+input within 24 hours. Before you repeat a view update, get the view again.
 
 Commands that contact the server read RESOLAY_URL, and RESOLAY_TOKEN or the
 agent's client pair:
@@ -46,6 +48,18 @@ async function serveMcp(env: NodeJS.ProcessEnv): Promise<void> {
   await createMcpServer(client, { agent }).connect(new StdioServerTransport());
 }
 
+const resources = [
+  "view",
+  "project",
+  "team",
+  "initiative",
+  "milestone",
+  "task",
+  "comment",
+  "status",
+  "whoami",
+];
+
 const isHelp = (arg: string | undefined) => arg === "--help" || arg === "-h";
 
 async function main(argv: readonly string[]): Promise<void> {
@@ -58,7 +72,7 @@ async function main(argv: readonly string[]): Promise<void> {
     process.stdout.write(usage);
     return;
   }
-  if (["view", "project", "team", "initiative", "milestone"].includes(first)) {
+  if (resources.includes(first)) {
     if (!argv.some(isHelp)) return runCommand(argv, process.env);
     process.stdout.write(usage);
     return;
