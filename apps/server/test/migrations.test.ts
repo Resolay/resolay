@@ -3349,3 +3349,31 @@ test("the task placement migration bounds lock waits and restores the lock timeo
     ]);
   });
 });
+
+test.each(["actor", "outcome"])(
+  "the Project decision migration bounds its wait for %s and restores the lock timeout",
+  async (table) => {
+    const { pool } = await createDatabase("empty");
+    const db = drizzle({ client: pool });
+    await migrate(db, {
+      migrationsFolder: migrationsUpTo("0084_required_task_placement"),
+    });
+    const migration = readFileSync(
+      join(migrationsFolder, "0085_outcome_decision.sql"),
+      "utf8",
+    );
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`SET LOCAL lock_timeout = '4s'`);
+      await tx.execute(
+        sql`LOCK TABLE ${sql.identifier(table)} IN ROW EXCLUSIVE MODE`,
+      );
+      const blocked = pool.query(migration);
+      await expect(blocked).rejects.toMatchObject({ code: "55P03" });
+      await tx.execute(sql.raw(migration));
+      expect((await tx.execute(sql`SHOW lock_timeout`)).rows).toEqual([
+        { lock_timeout: "4s" },
+      ]);
+    });
+  },
+  15_000,
+);
