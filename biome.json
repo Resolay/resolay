@@ -33,6 +33,81 @@
           }
         }
       }
+    },
+    {
+      "includes": ["apps/server/src/{domain,chat,push}/**/*.ts"],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noExcessiveCognitiveComplexity": {
+              "level": "error",
+              "options": {
+                "maxAllowedComplexity": 15
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["apps/server/src/domain/excerpt.ts"],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noExcessiveCognitiveComplexity": {
+              "level": "error",
+              "options": {
+                "maxAllowedComplexity": 18
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["apps/server/src/domain/task-ids-in-pull-request.ts"],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noExcessiveCognitiveComplexity": {
+              "level": "error",
+              "options": {
+                "maxAllowedComplexity": 19
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["apps/server/src/domain/task-spans.ts"],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noExcessiveCognitiveComplexity": {
+              "level": "error",
+              "options": {
+                "maxAllowedComplexity": 33
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["apps/server/src/domain/tasks.ts"],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noExcessiveCognitiveComplexity": {
+              "level": "error",
+              "options": {
+                "maxAllowedComplexity": 69
+              }
+            }
+          }
+        }
+      }
     }
   ]
 }
