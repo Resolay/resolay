@@ -1,17 +1,18 @@
 import type { ActorId, OutcomeId, ProjectId, TaskId } from "@resolay/schema";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, inArray, sql } from "drizzle-orm";
 import type { Transaction } from "./client.ts";
 import { requiredTask, scopeDecision, task } from "./schema.ts";
 
 type SelectedTask = {
   taskId: TaskId;
   lastTeamId: ProjectId;
+  lastOutcomeId: OutcomeId;
   archivedAt: Date | null;
 };
 
 export async function holdSelectedTasks(
   tx: Transaction,
-  outcomeId: OutcomeId,
+  outcomeIds: readonly OutcomeId[],
   teams: ReadonlySet<ProjectId>,
   taskIds: readonly TaskId[],
 ): Promise<SelectedTask[] | null> {
@@ -20,13 +21,14 @@ export async function holdSelectedTasks(
     .select({
       taskId: task.id,
       lastTeamId: task.projectId,
+      lastOutcomeId: sql<OutcomeId>`${task.outcomeId}`,
       archivedAt: task.archivedAt,
     })
     .from(task)
     .where(
       and(
         inArray(task.id, selected),
-        eq(task.outcomeId, outcomeId),
+        inArray(task.outcomeId, [...outcomeIds]),
         inArray(task.projectId, [...teams]),
       ),
     )
@@ -37,21 +39,21 @@ export async function holdSelectedTasks(
 
 export async function requireSelectedTasks(
   tx: Transaction,
-  parent: { initiativeId: string } | { milestoneId: string },
-  outcomeId: OutcomeId,
+  parent:
+    | { initiativeId: string }
+    | { milestoneId: string; outcomeId: OutcomeId },
   tasks: readonly SelectedTask[],
   actorId: ActorId,
 ): Promise<void> {
   const required = await tx
     .insert(requiredTask)
     .values(
-      tasks.map(({ taskId, lastTeamId }) => ({
+      tasks.map(({ taskId, lastTeamId, lastOutcomeId }) => ({
         ...parent,
-        outcomeId: "milestoneId" in parent ? outcomeId : null,
         taskId,
         origin: "initial" as const,
         lastTeamId,
-        lastOutcomeId: outcomeId,
+        lastOutcomeId,
       })),
     )
     .returning({ requiredTaskId: requiredTask.id });

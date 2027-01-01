@@ -20,7 +20,8 @@ let writes = 0;
 function pick(seen: Snapshot[], initiative: boolean, prior: Pair | null) {
   const row = seen.find(
     ({ project, linkedQ }) =>
-      project === "P" || (initiative && project === "Q" && linkedQ),
+      project === "P" ||
+      (initiative && project === "Q" && (linkedQ || prior?.project === "Q")),
   );
   return row?.project ? { team: row.team, project: row.project } : prior;
 }
@@ -86,8 +87,11 @@ function matches(pair: Pair | null, expected: Snapshot | undefined) {
 export const lastCommittedPlacement = () => {
   if (commits.length === 1)
     return !saved.hiddenInitiative && !saved.excludedMilestone;
-  const initiative = commits.findLast(
+  const inScope = commits.findLast(
     (row) => row.project === "P" || (row.project === "Q" && row.linkedQ),
+  );
+  const initiative = commits.findLast(
+    (row) => row.project === inScope?.project,
   );
   const milestone = commits.findLast((row) => row.project === "P");
   return (

@@ -47,7 +47,7 @@ export async function saveRequiredTaskPlaces(
           (1, task.project_id, task.outcome_id),
           (2, original.team_id, original.outcome_id)
         ) as seen(choice, team_id, outcome_id)
-        where seen.outcome_id = required_task.outcome_id or exists (
+        where seen.outcome_id in (required_task.outcome_id, required_task.last_outcome_id) or exists (
           select from ${initiativeOutcome} link
           where link.initiative_id = required_task.initiative_id
             and link.outcome_id = seen.outcome_id and link.linked

@@ -118,7 +118,7 @@ export async function createMilestone(
   const access = await lockOutcomeWrite(tx, authenticated, { id: outcomeId });
   if (!access?.row) return { refusal: { problem: "not-found" } };
   const teams = access.current;
-  const tasks = await holdSelectedTasks(tx, outcomeId, teams, taskIds);
+  const tasks = await holdSelectedTasks(tx, [outcomeId], teams, taskIds);
   if (!tasks) return { refusal: { problem: "not-found" } };
   if (expectedTag !== (await setTag(tx, outcomeId)))
     return { refusal: staleMilestones };
@@ -140,7 +140,8 @@ export async function createMilestone(
       .returning({ id: milestone.id }),
   );
   const actorId = access.caller.actor.id;
-  await requireSelectedTasks(tx, { milestoneId }, outcomeId, tasks, actorId);
+  const parent = { milestoneId, outcomeId };
+  await requireSelectedTasks(tx, parent, tasks, actorId);
   return { result: { id: MilestoneId.parse(milestoneId) }, events: [] };
 }
 

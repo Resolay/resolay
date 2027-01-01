@@ -38,6 +38,7 @@ import {
 } from "./client.ts";
 import { holdTeams } from "./held-teams.ts";
 import { holdCallerRole, lockActor, lockTaskGraph } from "./locks.ts";
+import { canReadOutcome } from "./outcome-visibility.ts";
 import { projectFor, projectKeyIs, readsTeam } from "./projects.ts";
 import {
   outcome,
@@ -441,11 +442,13 @@ export async function lockOutcomeWrite(
   authenticated: Caller,
   {
     id,
+    linkedIds = [],
     requested,
     leadTeamId,
     leadId,
   }: {
     id?: OutcomeId;
+    linkedIds?: readonly OutcomeId[];
     requested?: Set<ProjectId> | undefined;
     leadTeamId?: ProjectId | undefined;
     leadId?: ActorId | null | undefined;
@@ -463,15 +466,23 @@ export async function lockOutcomeWrite(
 
   const participating = id && (await participatingTeams(tx, caller, id));
   if (participating && !participating.size) return null;
+  const readable = and(
+    inArray(outcome.id, [...linkedIds]),
+    canReadOutcome(caller, outcome.id),
+  );
+  if (
+    linkedIds.length &&
+    (await tx.$count(outcome, readable)) !== linkedIds.length
+  )
+    return null;
   const original = requested && participating;
   await lockTaskGraph(tx);
 
-  const linked = id
-    ? await tx
-        .select({ id: outcomeTeam.teamId })
-        .from(outcomeTeam)
-        .where(eq(outcomeTeam.outcomeId, id))
-    : [];
+  const outcomeIds = id ? [id, ...linkedIds] : [];
+  const linked = await tx
+    .select({ id: outcomeTeam.teamId, outcomeId: outcomeTeam.outcomeId })
+    .from(outcomeTeam)
+    .where(inArray(outcomeTeam.outcomeId, outcomeIds));
   const wanted = requested ?? new Set<ProjectId>();
   const teams = new Set([...linked.map(({ id }) => id), ...wanted]);
   if (original) for (const team of original) teams.add(team);
@@ -495,8 +506,12 @@ export async function lockOutcomeWrite(
     );
     if (await tx.$count(project, deleted)) return null;
   }
-  const current = held.reached.intersection(new Set(linked.map((at) => at.id)));
-  if (id && !current.size) return null;
+  const reachedIn = (at: OutcomeId | undefined) => {
+    const teamsIn = linked.filter(({ outcomeId }) => outcomeId === at);
+    return held.reached.intersection(new Set(teamsIn.map((team) => team.id)));
+  };
+  const current = reachedIn(id);
+  if (outcomeIds.some((at) => !reachedIn(at).size)) return null;
   const canNameRequested = wanted.isSubsetOf(held.reached);
   const canNameLeadTeam = !leadTeamId || held.reached.has(leadTeamId);
   const leadTeams = new Set(
@@ -507,9 +522,12 @@ export async function lockOutcomeWrite(
     ),
   );
 
-  const [row] = id
-    ? await tx.select().from(outcome).where(eq(outcome.id, id)).for("update")
-    : [];
+  const rows = await tx
+    .select()
+    .from(outcome)
+    .where(inArray(outcome.id, outcomeIds))
+    .orderBy(asc(outcome.id))
+    .for("update");
   return {
     caller,
     original,
@@ -517,7 +535,9 @@ export async function lockOutcomeWrite(
     canNameRequested,
     canNameLeadTeam,
     leadTeams,
-    row,
+    reached: held.reached,
+    rows,
+    row: rows.find((row) => row.id === id),
   };
 }
 

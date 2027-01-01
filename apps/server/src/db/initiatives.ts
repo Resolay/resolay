@@ -178,11 +178,14 @@ export async function createInitiative(
   tx: Transaction,
   authenticated: Caller,
   home: OutcomeId,
-  { taskIds, ownerId, ...fields }: CreateInitiative,
+  { taskIds, linkedOutcomeIds, ownerId, ...fields }: CreateInitiative,
   expectedTag: string,
 ): Promise<Refusable<{ id: InitiativeId }, Refusal>> {
+  const linked = new Set(linkedOutcomeIds);
+  linked.delete(home);
   const access = await lockOutcomeWrite(tx, authenticated, {
     id: home,
+    linkedIds: [...linked],
     leadId: ownerId,
   });
   const [owner] = await tx
@@ -191,11 +194,12 @@ export async function createInitiative(
     .where(eq(actor.id, ownerId));
   if (!access?.row || !owner || owner.kind === "system")
     return { refusal: { problem: "not-found" } };
-  const teams = access.current;
-  const tasks = await holdSelectedTasks(tx, home, teams, taskIds);
+  const outcomeIds = [home, ...linked];
+  const teams = access.reached;
+  const tasks = await holdSelectedTasks(tx, outcomeIds, teams, taskIds);
   if (!tasks) return { refusal: { problem: "not-found" } };
   if (expectedTag !== (await setTag(tx, home))) return { refusal: staleSet };
-  if (access.row.archivedAt)
+  if (access.rows.some(({ archivedAt }) => archivedAt))
     return { refusal: { problem: "outcome-archived" } };
   if (tasks.some(({ archivedAt }) => archivedAt))
     return { refusal: { problem: "task-archived" } };
@@ -213,9 +217,11 @@ export async function createInitiative(
       .returning({ id: initiative.id }),
   );
   const initiativeId = created.id;
-  await tx.insert(initiativeOutcome).values({ initiativeId, outcomeId: home });
+  await tx
+    .insert(initiativeOutcome)
+    .values(outcomeIds.map((outcomeId) => ({ initiativeId, outcomeId })));
   const actorId = access.caller.actor.id;
-  await requireSelectedTasks(tx, { initiativeId }, home, tasks, actorId);
+  await requireSelectedTasks(tx, { initiativeId }, tasks, actorId);
   return { result: { id: InitiativeId.parse(initiativeId) }, events: [] };
 }
 
