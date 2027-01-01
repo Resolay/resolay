@@ -111,7 +111,7 @@ describe("the resolay CLI", { timeout: 20_000 }, () => {
     onTestFinished(() => mcp.close());
 
     const { tools } = await mcp.listTools();
-    expect(tools).toHaveLength(31);
+    expect(tools).toHaveLength(37);
     expect(tools.map(({ name }) => name)).toEqual(
       expect.arrayContaining([
         "list_events",
@@ -1309,6 +1309,8 @@ test.each([
   expect(ran.stderr).not.toContain("hush");
 });
 
+const initiative = ["--idempotency-key", "k", "--if-match", '"1"'];
+const planned = `{"name":"Open","goal":"Ship","ownerId":"${someId}","targetOn":"2027-02-01","taskIds":["${someId}"]}`;
 const commandSteps: [operationId: string, args: string[], input?: string][] = [
   ["listViews", ["view", "list"]],
   ["getView", ["view", "get", someId]],
@@ -1330,6 +1332,24 @@ const commandSteps: [operationId: string, args: string[], input?: string][] = [
   ["createTask", ["task", "create", "--team", "OPS", "--title", "New"]],
   ["updateTask", ["task", "update", "ENG-1", "--status", someId]],
   ["createComment", ["comment", "create", "ENG-1", "--body-file", "-"], "Hi"],
+  ["listInitiatives", ["initiative", "list", "--project", someId]],
+  ["getInitiative", ["initiative", "get", someId]],
+  [
+    "createInitiative",
+    ["initiative", "create", "--project", someId, ...initiative],
+    planned,
+  ],
+  ["updateInitiative", ["initiative", "update", someId, ...initiative], named],
+  ["listInitiativeTasks", ["initiative", "tasks", someId]],
+  ["getInitiativeTask", ["initiative", "task", someId, someId]],
+  [
+    "saveInitiativeTask",
+    ["initiative", "include", someId, someId, ...initiative],
+  ],
+  [
+    "saveInitiativeTask",
+    ["initiative", "exclude", someId, someId, ...initiative],
+  ],
 ];
 
 const operationsWithoutCommand = [
@@ -1418,13 +1438,21 @@ test("every operation that MCP requests has a command or is named without one", 
     new StdioClientTransport({ command: process.execPath, args, env }),
   );
   const { resourceTemplates } = await client.listResourceTemplates();
+  const kinds = new Set<string>();
   for (const { uriTemplate } of resourceTemplates) {
     const uri = uriTemplate.replace("{id}", someId).replace("{key}", "ENG");
-    const cursor = `${new URL(uri).host}.`;
+    kinds.add(new URL(uri).host);
     await expect(client.readResource({ uri })).rejects.toThrow();
-    await expect(client.listResources({ cursor })).rejects.toThrow();
   }
-  expect(sent).toHaveLength(resourceTemplates.length * 2);
+  expect(sent).toHaveLength(resourceTemplates.length);
+  const readOnly = ["initiatives"];
+  for (const kind of kinds)
+    await expect(
+      client.listResources({ cursor: `${kind}.` }),
+    ).rejects.toThrow();
+  expect(sent).toHaveLength(
+    resourceTemplates.length + kinds.size - readOnly.length,
+  );
   const withCommand = new Set(commandSteps.map(([id]) => id));
   const withoutCommand = contractRoutes
     .map(({ operationId }) => operationId)

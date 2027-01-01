@@ -144,6 +144,7 @@ export async function startServerWithGitHub({
     emailConfigured: false,
     oauthSignIn: offersOAuthSignIn(publicUrl),
     oauthClientRegistration: false,
+    planning: "open",
   });
   return Object.assign(server, {
     app,

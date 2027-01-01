@@ -166,6 +166,14 @@ The steps restore the dump into a second database first. The working database st
 
    The last two commands must print `api` and `127.0.0.1:3000`. `--no-build` makes Compose run the image that `compose.yaml` names and never build one from the checkout.
 
+   Then mark the database as restored, so that the server refuses planning changes that were prepared before the restore:
+
+   ```sh
+   docker compose exec resolay resolay-server admin mark-restored
+   ```
+
+   Skip this command when the version you run answers with a usage text that does not list it.
+
 8. Redo what was done after the backup, as [What a restore rewinds](#what-a-restore-rewinds) describes. Do not go on before this is finished, for personal chat channels too.
 
 9. Start the server in its normal role, then open Resolay again: start the reverse proxy, or remove its limit. If you changed a `RESOLAY_ROLE` in a file for step 7, change it back first. Check the role before and after the start:

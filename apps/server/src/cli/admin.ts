@@ -25,6 +25,7 @@ import type { Config } from "../config.ts";
 import { type Database, database, type Transaction } from "../db/client.ts";
 import { deactivateActor } from "../db/deactivation.ts";
 import { lockUserAccount, lockUserAccounts } from "../db/locks.ts";
+import { renewRestoreGeneration } from "../db/planning-tag.ts";
 import { actor, appUser, userIdentity } from "../db/schema.ts";
 import {
   type CreateUserResult,
@@ -47,6 +48,7 @@ export const adminCommands = [
   "resolay-server admin transfer-break-glass --to <email>",
   "resolay-server admin deactivate --email <email>",
   rotateVapidKeyCommand,
+  "resolay-server admin mark-restored",
 ];
 
 const generatedPasswordLength = 24;
@@ -122,6 +124,8 @@ export async function runAdmin(
         return await deactivate(db, values);
       case "rotate-vapid-key":
         return await rotateVapidKey(db, config.secretKey);
+      case "mark-restored":
+        return await markRestored(db);
       default:
         throw new UsageError(`Usage:\n  ${adminCommands.join("\n  ")}`);
     }
@@ -462,5 +466,13 @@ async function rotateVapidKey(
     deletedSubscriptions === 1 ? "subscription" : "subscriptions";
   report([
     `Replaced the VAPID key pair and deleted ${deletedSubscriptions} push ${subscriptions}. Each browser registers again the next time it opens Resolay.`,
+  ]);
+}
+
+async function markRestored(db: Database): Promise<void> {
+  if (!(await renewRestoreGeneration(db)))
+    throw new UsageError("There is no workspace yet.");
+  report([
+    "Marked the database as restored. Planning changes prepared before this are refused.",
   ]);
 }

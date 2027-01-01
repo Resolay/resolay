@@ -219,6 +219,17 @@ async function databaseOfThePreviousReleaseServedByThisOne(lastTag: string) {
   return previous;
 }
 
+async function setUpOlderWorkspace(older: TestDatabase) {
+  await older.pool.query(
+    "ALTER TABLE workspace ADD COLUMN restore_generation uuid",
+  );
+  const workspace = await setUpWorkspace(older);
+  await older.pool.query(
+    "ALTER TABLE workspace DROP COLUMN restore_generation",
+  );
+  return workspace;
+}
+
 async function dropTheColumnsOfLaterReleases({ pool }: TestDatabase) {
   await pool.query("DROP TABLE rate_limit_bucket");
   await pool.query("DROP TABLE task_pull_request, pull_request");
@@ -536,7 +547,7 @@ test("the task list filters migration indexes tasks by creator and assignee, and
   const previous =
     await databaseOfThePreviousReleaseServedByThisOne("0015_web_push");
   await acceptAuditRowsOfThisRelease(previous);
-  const workspace = await setUpWorkspace(previous);
+  const workspace = await setUpOlderWorkspace(previous);
   const ada = await person(workspace, "ada");
   const eng = await createProject(workspace, workspace.admin, "ENG");
   await setMember(workspace, "ENG", ada.id);
@@ -614,7 +625,7 @@ test("the view preferences migration adds an empty table to a database written b
     "0016_task_list_filters",
   );
   await acceptAuditRowsOfThisRelease(previous);
-  const workspace = await setUpWorkspace(previous);
+  const workspace = await setUpOlderWorkspace(previous);
   const ada = await person(workspace, "ada");
   const eng = await createProject(workspace, workspace.admin, "ENG");
   await setMember(workspace, "ENG", ada.id);
@@ -1255,7 +1266,7 @@ test("the audit log migration succeeds on a by that is not a UUID, a by that nam
 test("the two-factor authentication migration adds empty tables, and a preexisting account still signs in with its password alone", async () => {
   const previous =
     await databaseOfThePreviousReleaseServedByThisOne("0023_audit_log");
-  const workspace = await setUpWorkspace(previous);
+  const workspace = await setUpOlderWorkspace(previous);
 
   await migrateToThisRelease(previous);
 
@@ -1522,7 +1533,7 @@ test("the approval migration backfills redirect URIs from unspent codes and pres
 test("the outcomes migration preserves every stored row and leaves every task without a project", async () => {
   const previous =
     await databaseOfThePreviousReleaseServedByThisOne("0023_audit_log");
-  const workspace = await setUpWorkspace(previous);
+  const workspace = await setUpOlderWorkspace(previous);
   const { pool, admin } = workspace;
   const team = await createProject(workspace, admin, "ENG");
   const member = await person(workspace, "sam");
@@ -1571,7 +1582,7 @@ test("the outcomes migration preserves every stored row and leaves every task wi
     for (const { name } of tables.rows) {
       const addition = before && added[name] ? ` || ${added[name]}` : "";
       const { rows } = await pool.query<{ value: string }>(
-        `SELECT (to_jsonb(t)${addition})::text AS value FROM ${name} t ORDER BY value`,
+        `SELECT ((to_jsonb(t)${addition}) - 'restore_generation')::text AS value FROM ${name} t ORDER BY value`,
       );
       result.set(
         name,
@@ -1887,7 +1898,7 @@ test("the workspace roles migration keeps the owner flag of every account, and t
   const previous =
     await databaseOfThePreviousReleaseServedByThisOne("0015_web_push");
   await acceptAuditRowsOfThisRelease(previous);
-  const workspace = await setUpWorkspace(previous);
+  const workspace = await setUpOlderWorkspace(previous);
   const { app, pool } = workspace;
   const ada = await addUser(workspace, "ada", "admin");
   const cy = await addUser(workspace, "cy", "admin");
@@ -3068,7 +3079,7 @@ test("initiative withdrawal keeps existing initiatives and older inserts active"
   await migrate(db, {
     migrationsFolder: migrationsUpTo("0082_initiative_storage"),
   });
-  const w = await setUpWorkspace(blank);
+  const w = await setUpOlderWorkspace(blank);
   const owner = await adminId(w);
   const team = await createProject(w, w.admin, "ENG");
   const home = result(
@@ -3104,16 +3115,14 @@ test("initiative withdrawal keeps existing initiatives and older inserts active"
   ]);
 });
 
-test("the initiative withdrawal migration restores the lock timeout", async () => {
+test.each([
+  ["0083_initiative_withdrawal", "0082_initiative_storage"],
+  ["0086_restore_generation", "0085_outcome_decision"],
+])("migration %s restores the lock timeout", async (name, before) => {
   const { pool } = await createDatabase("empty");
   const db = drizzle({ client: pool });
-  await migrate(db, {
-    migrationsFolder: migrationsUpTo("0082_initiative_storage"),
-  });
-  const migration = readFileSync(
-    join(migrationsFolder, "0083_initiative_withdrawal.sql"),
-    "utf8",
-  );
+  await migrate(db, { migrationsFolder: migrationsUpTo(before) });
+  const migration = readFileSync(join(migrationsFolder, `${name}.sql`), "utf8");
   await db.transaction(async (tx) => {
     await tx.execute(sql`SET LOCAL lock_timeout = '4s'`);
     await tx.execute(sql.raw(migration));
@@ -3123,6 +3132,20 @@ test("the initiative withdrawal migration restores the lock timeout", async () =
   });
 });
 
+test("the restore generation migration gives an existing workspace an ID", async () => {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0084_required_task_placement"),
+  });
+  await pool.query("insert into workspace (name) values ('Acme')");
+  await migrate(db, { migrationsFolder });
+  const { rows } = await pool.query("select restore_generation from workspace");
+  expect(rows).toEqual([
+    { restore_generation: expect.stringMatching(/^[0-9a-f-]{36}$/) },
+  ]);
+});
+
 test("workspace views keep team rows and indexes in place and accept team writes", async () => {
   const blank = await createDatabase("empty");
   const { pool } = blank;
@@ -3130,7 +3153,7 @@ test("workspace views keep team rows and indexes in place and accept team writes
   await migrate(db, {
     migrationsFolder: migrationsUpTo("0080_task_status_priority"),
   });
-  const w = await setUpWorkspace(blank);
+  const w = await setUpOlderWorkspace(blank);
   const team = await createProject(w, w.admin, "ENG");
   const create = () =>
     send(w.app, "POST", "/api/v1/views", {
@@ -3251,7 +3274,7 @@ test("existing task memberships keep their decisions and have unknown placement 
   await migrate(db, {
     migrationsFolder: migrationsUpTo("0083_initiative_withdrawal"),
   });
-  const w = await setUpWorkspace(blank);
+  const w = await setUpOlderWorkspace(blank);
   const owner = await adminId(w);
   const team = await createProject(w, w.admin, "ENG");
   const home = result(
@@ -3349,3 +3372,31 @@ test("the task placement migration bounds lock waits and restores the lock timeo
     ]);
   });
 });
+
+test.each(["actor", "outcome"])(
+  "the Project decision migration bounds its wait for %s and restores the lock timeout",
+  async (table) => {
+    const { pool } = await createDatabase("empty");
+    const db = drizzle({ client: pool });
+    await migrate(db, {
+      migrationsFolder: migrationsUpTo("0084_required_task_placement"),
+    });
+    const migration = readFileSync(
+      join(migrationsFolder, "0085_outcome_decision.sql"),
+      "utf8",
+    );
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`SET LOCAL lock_timeout = '4s'`);
+      await tx.execute(
+        sql`LOCK TABLE ${sql.identifier(table)} IN ROW EXCLUSIVE MODE`,
+      );
+      const blocked = pool.query(migration);
+      await expect(blocked).rejects.toMatchObject({ code: "55P03" });
+      await tx.execute(sql.raw(migration));
+      expect((await tx.execute(sql`SHOW lock_timeout`)).rows).toEqual([
+        { lock_timeout: "4s" },
+      ]);
+    });
+  },
+  15_000,
+);

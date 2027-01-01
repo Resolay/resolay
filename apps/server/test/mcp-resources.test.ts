@@ -3,7 +3,11 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { McpError } from "@modelcontextprotocol/sdk/types.js";
-import { scopesHeldBy } from "@resolay/schema";
+import {
+  planningNotice,
+  requiredWorkPagesNotice,
+  scopesHeldBy,
+} from "@resolay/schema";
 import { expect, onTestFinished, test } from "vitest";
 import { type Credentials, listen, send } from "./client.ts";
 import {
@@ -184,7 +188,23 @@ test.each(transports)(
           ["Workspace view", "resolay://workspace-views/{id}"],
           ["Project", "resolay://outcomes/{id}"],
           ["Team", "resolay://teams/{key}"],
-        ].map(([name, uriTemplate]) => ({ name, uriTemplate, mimeType })),
+          [
+            "Initiatives of a Project",
+            "resolay://outcomes/{id}/initiatives",
+            planningNotice,
+          ],
+          ["Initiative", "resolay://initiatives/{id}", planningNotice],
+          [
+            "Tasks of an initiative",
+            "resolay://initiatives/{id}/tasks",
+            expect.stringContaining(requiredWorkPagesNotice),
+          ],
+        ].map(([name, uriTemplate, description]) => ({
+          name,
+          uriTemplate,
+          mimeType,
+          ...(description && { description }),
+        })),
       });
 
       const listed = (await walk(mcp)).flat();

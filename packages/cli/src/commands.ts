@@ -1,5 +1,3 @@
-import { buffer } from "node:stream/consumers";
-import { type ParseArgsConfig, parseArgs } from "node:util";
 import {
   createViewRoute,
   createWorkspaceViewRoute,
@@ -7,7 +5,6 @@ import {
   getTeamRoute,
   getViewRoute,
   getWorkspaceViewRoute,
-  IdempotencyKey,
   listOutcomesRoute,
   listTeamsRoute,
   listViewsRoute,
@@ -18,20 +15,38 @@ import {
 import {
   type Client,
   type ClientOptions,
-  type ContractRoute,
   createClient,
   isProblem,
   OAuthTokenError,
   ProblemError,
-  type RequestOptions,
 } from "@resolay/sdk";
 import { z } from "zod";
+import {
+  argumentsOf,
+  type Call,
+  checked,
+  flag,
+  inputAs,
+  only,
+  onlyId,
+  pageOf,
+  paging,
+  printableKey,
+  text,
+  UsageError,
+} from "./command-input.ts";
+import { initiativeCommands, initiativeUsage } from "./initiative-commands.ts";
+import {
+  initiativeTaskCommands,
+  initiativeTaskUsage,
+} from "./initiative-task-commands.ts";
 import { mcpClientOptionsFromEnv } from "./mcp-client.ts";
+import {
+  requiredWorkCommands,
+  requiredWorkUsage,
+} from "./required-work-command.ts";
 import { taskCommands, taskUsage } from "./task-commands.ts";
 import { writeCommands, writeUsage } from "./write-commands.ts";
-
-export type { Call };
-export { argumentsOf, checked, flag, only, pageOf, paging, printableKey, text };
 
 export const commandUsage = `  resolay view list [--workspace | --team KEY] [--limit N] [--cursor CURSOR]
   resolay view get ID [--workspace]
@@ -43,79 +58,12 @@ export const commandUsage = `  resolay view list [--workspace | --team KEY] [--l
   resolay team list [--limit N] [--cursor CURSOR]
   resolay team get KEY
 ${taskUsage}
-${writeUsage}`;
+${writeUsage}
+${initiativeUsage}
+${requiredWorkUsage}
+${initiativeTaskUsage}`;
 
-export class UsageError extends Error {}
-
-type Call = (client: Client) => Promise<unknown>;
-
-const text = { type: "string" } as const;
-const flag = { type: "boolean" } as const;
-const paging = { limit: text, cursor: text };
-
-function argumentsOf<const Config extends ParseArgsConfig>(config: Config) {
-  try {
-    const given = new Set<string>();
-    const { tokens = [] } = parseArgs({ ...config, tokens: true });
-    for (const token of tokens) {
-      if (token.kind !== "option") continue;
-      const { name } = token;
-      if (given.has(name) && !config.options?.[name]?.multiple)
-        throw new UsageError(`Pass --${name} once.`);
-      given.add(name);
-    }
-    return parseArgs(config);
-  } catch (error) {
-    if (!(error instanceof TypeError)) throw error;
-    throw new UsageError(error.message);
-  }
-}
-
-function checked<Schema extends z.ZodType>(
-  schema: Schema,
-  value: unknown,
-): z.output<Schema> {
-  const parsed = schema.safeParse(value);
-  if (!parsed.success) throw new UsageError(z.prettifyError(parsed.error));
-  return parsed.data;
-}
-
-function only(name: string, positionals: string[]) {
-  if (positionals.length !== 1) throw new UsageError(`Pass one ${name}.`);
-  return positionals[0];
-}
-
-const onlyId = (positionals: string[]) => ({ id: only("ID", positionals) });
-
-async function inputAs<Schema extends z.ZodType>(schema: {
-  content: { "application/json": { schema: Schema } };
-}) {
-  let input: unknown;
-  try {
-    const utf8 = new TextDecoder("utf-8", { fatal: true });
-    input = JSON.parse(utf8.decode(await buffer(process.stdin)));
-  } catch {
-    throw new UsageError("Pass one JSON value on standard input.");
-  }
-  return checked(schema.content["application/json"].schema, input);
-}
-
-const printableKey = IdempotencyKey.refine(
-  (key) => !/[^\x20-\x7e]/.test(key),
-  "Use printable ASCII characters in the idempotency key.",
-);
 const createHeaders = z.object({ "idempotency-key": printableKey });
-
-async function pageOf<R extends ContractRoute>(
-  client: Client,
-  route: R,
-  options: RequestOptions<R>,
-) {
-  let unreadableCount = 0;
-  const onUnreadable = () => unreadableCount++;
-  const page = await client.request(route, { ...options, onUnreadable });
-  return unreadableCount ? Object.assign({}, page, { unreadableCount }) : page;
-}
 
 function listViews(args: string[]): Call {
   const { values } = argumentsOf({
@@ -237,6 +185,9 @@ const commands = new Map<string, (args: string[]) => Call | Promise<Call>>([
   ["team get", getTeam],
   ...taskCommands,
   ...writeCommands,
+  ...initiativeCommands,
+  ...requiredWorkCommands,
+  ...initiativeTaskCommands,
 ]);
 
 export const commandNames = [...commands.keys()];
@@ -264,7 +215,7 @@ function failureOf(error: unknown): object {
 function mayHaveSaved(error: unknown): boolean {
   if (error instanceof ProblemError)
     return (
-      error.status >= 500 ||
+      (error.status >= 500 && !isProblem(error, "planning-suspended")) ||
       error.status === 408 ||
       isProblem(error, "idempotency-key-in-use")
     );

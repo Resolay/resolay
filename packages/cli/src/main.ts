@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { createMcpServer } from "@resolay/mcp";
 import { createClient, EnvironmentError } from "@resolay/sdk";
-import { commandUsage, runCommand, UsageError } from "./commands.ts";
+import { UsageError } from "./command-input.ts";
+import { commandUsage, runCommand } from "./commands.ts";
 import { mcpClientOptionsFromEnv } from "./mcp-client.ts";
 
 const usage = `Usage:
@@ -14,11 +15,12 @@ ${commandUsage}
 
 Every command except mcp prints one page or item as JSON.
 "unreadableCount" in a page counts items that this version cannot read.
-view create and view update read the fields to save as JSON from standard input.
+The view and initiative create and update commands read the fields to save as
+JSON from standard input.
 FILE is a path, or - for standard input. An omitted option changes nothing.
-An error with "result":"unknown" means the write may have been saved. Repeat a
-create or a task update with the same key and input within 24 hours. Before you
-repeat a view update, get the view again.
+An error with "result":"unknown" means the change may have been saved. Repeat a
+create, a task or initiative update, include or exclude with the same key and
+input within 24 hours. Before you repeat a view update, get the view again.
 
 Commands that contact the server read RESOLAY_URL, and RESOLAY_TOKEN or the
 agent's client pair:
@@ -50,6 +52,7 @@ const resources = [
   "view",
   "project",
   "team",
+  "initiative",
   "task",
   "comment",
   "status",

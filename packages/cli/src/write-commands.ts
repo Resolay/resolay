@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { buffer } from "node:stream/consumers";
 import type { ParseArgsConfig } from "node:util";
 import {
   CreateComment,
@@ -26,8 +24,9 @@ import {
   pageOf,
   printableKey,
   text,
+  textIn,
   UsageError,
-} from "./commands.ts";
+} from "./command-input.ts";
 import { optionOf } from "./task-commands.ts";
 
 export const writeUsage = `  resolay status list --team KEY
@@ -85,16 +84,6 @@ function parsed(field: string, schema: z.ZodType, given: unknown) {
     const [url, ...title] = link.split(" ");
     return { url, title: title.join(" ") || undefined };
   });
-}
-
-async function textIn(path: string) {
-  try {
-    const utf8 = new TextDecoder("utf-8", { fatal: true });
-    const bytes = path === "-" ? buffer(process.stdin) : readFileSync(path);
-    const content = utf8.decode(await bytes);
-    if (content) return content;
-  } catch {}
-  throw new UsageError(`There is no UTF-8 text to read in ${path}.`);
 }
 
 async function inputOf<Body>(

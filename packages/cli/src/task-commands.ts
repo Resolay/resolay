@@ -16,7 +16,7 @@ import {
   pageOf,
   paging,
   text,
-} from "./commands.ts";
+} from "./command-input.ts";
 
 export const taskUsage = `  resolay whoami
   resolay task list [--team KEY] [--project ID|none] [--view|--label|--status ID]

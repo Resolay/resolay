@@ -14,6 +14,14 @@ const task = "ENG-1";
 const text = "Checked.";
 const since = "2026-12-01T00:00:00Z";
 const update = { outcomeId: id, updateId: id };
+const write = { idempotencyKey: "retry", ifMatch: '"1"' };
+const initiative = {
+  name: text,
+  goal: text,
+  ownerId: id,
+  targetOn: "2027-02-01",
+};
+const requirement = { initiativeId: id, taskId: id };
 const bulk = (item: Record<string, unknown>) => ({
   idempotencyKey: "retry",
   items: [{ identifier: task, ...item }],
@@ -57,6 +65,20 @@ const stepsByTool: Record<string, Step[]> = {
     ["createOutcomeUpdate", { outcomeId: id, health: "onTrack", body: text }],
     ["editOutcomeUpdate", { ...update, version: 1, body: text }],
     ["setOutcomeUpdateReaction", { ...update, addReaction: "👍" }],
+  ],
+  list_initiatives: [["listInitiatives", { outcomeId: id }]],
+  get_initiative: [["getInitiative", { id }]],
+  save_initiative: [
+    [
+      "createInitiative",
+      { ...write, ...initiative, outcomeId: id, taskIds: [id] },
+    ],
+    ["updateInitiative", { ...write, id, name: text }],
+  ],
+  list_initiative_tasks: [["listInitiativeTasks", { initiativeId: id }]],
+  get_initiative_task: [["getInitiativeTask", requirement]],
+  save_initiative_task: [
+    ["saveInitiativeTask", { ...write, ...requirement, included: true }],
   ],
   list_templates: [["listTemplates", { team: key }]],
   list_views: [
