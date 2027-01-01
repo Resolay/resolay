@@ -90,14 +90,25 @@ test("a page whose session ended asks the same person to sign in with a password
   const detail = `/api/v1${path}?include=graph%2CpullRequests`;
   const reads = watchReads(page, (request) => request.url().endsWith(detail));
   const initial = reads.next();
-  const background = page.waitForResponse(
-    async (response) =>
-      response.request().method() === "GET" &&
-      response.url().endsWith(detail) &&
-      response.request() !== (await initial).request(),
-  );
-  await openAndType(page, path);
+  const releasePoll = Promise.withResolvers<void>();
+  let poll: Promise<Awaited<typeof initial> | null> | undefined;
+  await page.route(/\/api\/v1\/events\?.*changesOnly=true/, async (route) => {
+    if (!poll && route.request().headers().referer?.endsWith(path)) {
+      poll = route.request().response();
+      await releasePoll.promise;
+    }
+    await route.fallback();
+  });
+  const background = initial.then(() => reads.next());
+  try {
+    await openAndType(page, path);
+    expect((await initial).status()).toBe(200);
+    await reads.settled(initial);
+  } finally {
+    releasePoll.resolve();
+  }
   await reads.settled(background);
+  expect((await poll)?.status()).toBe(200);
   expect((await background).status()).toBe(200);
   const loads = loadsOf(page);
 
