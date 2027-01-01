@@ -388,7 +388,7 @@ function OutcomeRow({ outcome }: { outcome: Outcome }) {
       </td>
       <td className="p-2">
         {outcome.leadId ? (
-          <span className="inline-flex items-center gap-2">
+          <span className="inline-flex max-w-40 items-center gap-2 break-keep *:min-w-0 *:wrap-break-word">
             <span
               aria-hidden
               className="grid size-6 shrink-0 place-items-center rounded-full bg-tint text-xs"
@@ -402,7 +402,7 @@ function OutcomeRow({ outcome }: { outcome: Outcome }) {
         )}
       </td>
       <td className="p-2">{outcome.targetOn ?? "—"}</td>
-      <td className="p-2">
+      <td className="p-2 max-lg:*:min-w-0 max-lg:[&_progress]:w-10">
         <Progress name={outcome.name} value={outcome.progress} />
         {outcome.overdueCount || outcome.blockedCount ? (
           <div className="mt-0.5 text-xs lg:hidden">

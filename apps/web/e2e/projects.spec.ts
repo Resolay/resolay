@@ -15,7 +15,12 @@ import { answered, returnToWindow, stopFollowingChanges } from "./api.ts";
 import { test } from "./empty-workspace.ts";
 import { confirmConversion } from "./input-method.ts";
 import { uniqueSuffix } from "./instance.ts";
-import { boxesOf, expectNoHorizontalScroll, showIn } from "./layout.ts";
+import {
+  boxesOf,
+  expectNoHorizontalScroll,
+  resizeApp,
+  showIn,
+} from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { openSignedIn, openWithoutChanges } from "./sign-in.ts";
 import {
@@ -251,6 +256,74 @@ test("Projects names an agent lead without its owner and links to the agent's pa
   await longLink.focus();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(`/agents?agent=${long.id}`);
+});
+
+test("Projects keeps each word of a lead on one line in a narrower window", async ({
+  page,
+}) => {
+  const { api, project } = await workspace();
+  const tag = uniqueSuffix();
+  const agent = await api.request(createAgentRoute, {
+    body: { displayName: "Check agent", handle: `check-${tag}` },
+  });
+  await api.request(setProjectMemberRoute, {
+    params: { key: project.key, actorId: agent.id },
+    body: { role: "member" },
+  });
+  const person = await newReader(api, project, "Robin Evergreen");
+  const long = await newReader(api, project, "Evergreenfield".repeat(5));
+  for (const [title, leadId] of [
+    ["Pier", agent.id],
+    ["Reef", person.user.id],
+  ] as const)
+    await api.request(createOutcomeRoute, {
+      body: { name: `${title} ${tag}`, leadTeamId: project.id, leadId },
+    });
+  const wide = await api.request(createOutcomeRoute, {
+    body: {
+      name: `Quay ${tag}`,
+      leadTeamId: project.id,
+      leadId: long.user.id,
+    },
+  });
+  await api.request(archiveOutcomeRoute, { params: { id: wide.id } });
+  await openSignedIn(page, api, "/projects");
+  for (const [title, name] of [
+    ["Pier", "Check agent"],
+    ["Reef", "Robin Evergreen"],
+  ] as const) {
+    await page.goto(`/projects?q=${title} ${tag}`);
+    const lead = page.getByRole("table").getByText(name, { exact: true });
+    for (const width of [900, 768, 1280]) {
+      await resizeApp(page, { width, height: 900 });
+      await expect(lead).toBeVisible();
+      expect(
+        await lead.evaluate((element) => {
+          const text = element.firstChild;
+          if (!text) throw new Error("Expected the name of the lead");
+          return [...(text.textContent ?? "").matchAll(/\S+/g)].map(
+            ({ 0: word, index }) => {
+              const range = document.createRange();
+              range.setStart(text, index);
+              range.setEnd(text, index + word.length);
+              const tops = [...range.getClientRects()].map(({ top }) => top);
+              return { word, lines: new Set(tops).size };
+            },
+          );
+        }),
+        `${name} at ${width} pixels`,
+      ).toEqual(name.split(" ").map((word) => ({ word, lines: 1 })));
+    }
+  }
+  await page.goto(`/projects?archived=true&q=Quay ${tag}`);
+  await expect(
+    page.getByRole("table").getByText(long.user.displayName),
+  ).toBeVisible();
+  const [main, table] = await boxesOf(
+    page.getByRole("main"),
+    page.getByRole("table"),
+  );
+  expect(table.x + table.width).toBeLessThanOrEqual(main.x + main.width);
 });
 
 test("create, filter, edit, remove a team with tasks, archive and restore", async ({
