@@ -176,6 +176,18 @@ export const inventory = {
     actions: ["openMenu", "pressArrow", "arrivePeople", "closeMenu"],
     invariants: ["currentLeadFocus"],
   },
+  "latest-update-focus": {
+    actions: [
+      "pressEscape",
+      "focusSearch",
+      "blurTrigger",
+      "removeLastUpdate",
+      "focusAnotherProject",
+      "finishRemoval",
+      "postAgain",
+    ],
+    invariants: ["latestUpdateFocus"],
+  },
   "inbox-action-focus": {
     actions: ["receiveAnswer", "loadMarkdown", "focusTitle"],
     invariants: ["focusFollowsTheLatestAction"],
@@ -183,6 +195,10 @@ export const inventory = {
   "undo-after-archive-focus": {
     actions: ["startUndo", "finishArchive", "finishUndo"],
     invariants: ["undoRestoresFocus"],
+  },
+  "inbox-return-focus": {
+    actions: ["notify", "openLast", "confirmArchive", "goBack", "finishRead"],
+    invariants: ["keepsNeighborFocused"],
   },
   "inbox-return-scroll": {
     actions: ["scrollInbox", "noticeScroll", "openTask", "returnToInbox"],
@@ -528,6 +544,17 @@ export const inventory = {
       "loseAnswer",
     ],
     invariants: ["noStepIsSavedTwice", "commentFollowsStatus"],
+  },
+  "committed-placement": {
+    actions: [
+      "moveTeam",
+      "leaveProject",
+      "returnToProject",
+      "changeLink",
+      "rollback",
+      "commit",
+    ],
+    invariants: ["lastCommittedPlacement"],
   },
   "task-moves": {
     actions: ["reserve", "commit", "rollback"],
@@ -1059,6 +1086,11 @@ export const checks = {
     minimumStates: 6,
     singleWorker: true,
   },
+  "formal/latest-update-focus.tla.ts": {
+    inventory: inventory["latest-update-focus"],
+    minimumStates: 28,
+    singleWorker: true,
+  },
   "formal/inbox-action-focus.tla.ts": {
     inventory: inventory["inbox-action-focus"],
     minimumStates: 8,
@@ -1067,6 +1099,11 @@ export const checks = {
   "formal/undo-after-archive-focus.tla.ts": {
     inventory: inventory["undo-after-archive-focus"],
     minimumStates: 5,
+    singleWorker: true,
+  },
+  "formal/inbox-return-focus.tla.ts": {
+    inventory: inventory["inbox-return-focus"],
+    minimumStates: 52,
     singleWorker: true,
   },
   "formal/inbox-return-scroll.tla.ts": {
@@ -1271,6 +1308,11 @@ export const checks = {
   "formal/task-updates.tla.ts": {
     inventory: inventory["task-updates"],
     minimumStates: 100,
+    singleWorker: true,
+  },
+  "formal/committed-placement.tla.ts": {
+    inventory: inventory["committed-placement"],
+    minimumStates: 500,
     singleWorker: true,
   },
   "formal/task-moves.tla.ts": {
@@ -1868,6 +1910,15 @@ export const checks = {
     "receiveDenial requestAnotherFilter finishEarlierCheck",
     valueIs("filterRead", "canceled"),
   ),
+  "formal/mutants/latest-update-focus-stale.tla.ts": mutant(
+    "latest-update-focus",
+    "latestUpdateFocus",
+    "removeLastUpdate finishRemoval postAgain",
+    valueIs("atRemoval", "preview"),
+    valueIs("afterRemoval", "body"),
+    valueIs("open", true),
+    valueIs("focus", "preview"),
+  ),
   "formal/mutants/lead-focus-late-arrival.tla.ts": mutant(
     "lead-focus",
     "currentLeadFocus",
@@ -1891,6 +1942,21 @@ export const checks = {
     "undoRestoresFocus",
     "startUndo finishArchive finishUndo",
     valueIs("focus", "listTab"),
+  ),
+  "formal/mutants/inbox-return-focus-stale.tla.ts": mutant(
+    "inbox-return-focus",
+    "keepsNeighborFocused",
+    "openLast(true) confirmArchive goBack finishRead",
+    describes("Back focused the archived row", (_, before) => {
+      const opened = field(before, "opened");
+      return (
+        field(before, "focus") === opened &&
+        tuple(field(before, "cached")).includes(opened) &&
+        !tuple(field(before, "server")).includes(opened)
+      );
+    }),
+    valueIs("focus", null),
+    valueIs("pending", false),
   ),
   "formal/mutants/inbox-return-scroll-missing-event.tla.ts": mutant(
     "inbox-return-scroll",
@@ -2187,6 +2253,20 @@ export const checks = {
     "picksUseLatestSave",
     "finishWrite beginWrite finishWrite",
     valueIs("usedStaleVersion", true),
+  ),
+  "formal/mutants/committed-placement-eager.tla.ts": mutant(
+    "committed-placement",
+    "lastCommittedPlacement",
+    "moveTeam leaveProject commit",
+    valueIs("task", null, "project"),
+    valueIs("commits", "A", 0, "team"),
+    valueIs("commits", "P", 0, "project"),
+    valueIs("commits", "B", 1, "team"),
+    valueIs("commits", null, 1, "project"),
+    valueIs("saved", "B", "hiddenInitiative", "team"),
+    valueIs("saved", "P", "hiddenInitiative", "project"),
+    valueIs("saved", "B", "excludedMilestone", "team"),
+    valueIs("saved", "P", "excludedMilestone", "project"),
   ),
   "formal/mutants/task-moves-no-project-lock.tla.ts": mutant(
     "task-moves",

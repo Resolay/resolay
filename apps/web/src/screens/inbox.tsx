@@ -227,6 +227,20 @@ export function useInboxChanges(
     id: OutcomeNoticeId,
     body: { read?: boolean; archived?: boolean },
   ) => api.request(updateOutcomeNoticeRoute, { params: { id }, body });
+  const sendArchive = (id: NotificationId, undo: Undo, target: string) => {
+    const remove: InboxEdit = (items) => items.filter((item) => item.id !== id);
+    const session = currentSession();
+    const onSaved = (saved: boolean) => {
+      if (saved && !undo.sent && session === currentSession() && !session.ended)
+        editInbox(queryClient, remove)(true);
+    };
+    sendWith(
+      () => api.request(archiveNotificationRoute, { params: { id } }),
+      onDone ? onSaved : editInbox(queryClient, remove),
+      undo,
+      target,
+    );
+  };
   const through = ({ upToId, inboxTab }: NotificationsUpTo) => {
     const items = queryClient.getQueryData(inboxQuery.queryKey) ?? [];
     const start = items.findIndex(({ id }) => id === upToId);
@@ -294,9 +308,8 @@ export function useInboxChanges(
       );
     },
     archive: ({ id, task }: ArchiveTarget, givenBack = false) =>
-      send(
-        () => api.request(archiveNotificationRoute, { params: { id } }),
-        (items) => items.filter((item) => item.id !== id),
+      sendArchive(
+        id,
         {
           done: `${givenBack ? "Task given back. " : ""}Notification archived · ${task.identifier}`,
           ...(givenBack && {

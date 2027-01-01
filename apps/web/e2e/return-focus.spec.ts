@@ -7,7 +7,13 @@ import { expectFocusOn } from "./focus.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { openSignedIn } from "./sign-in.ts";
-import { expect, type Page, test } from "./test.ts";
+import {
+  expect,
+  fetchFromItsOwnAddress,
+  type Page,
+  type Response,
+  test,
+} from "./test.ts";
 
 async function tasks() {
   const { api } = await workspace();
@@ -105,3 +111,58 @@ for (const [archive, atEnd, expected] of [
     );
   });
 }
+
+test("Back after two Inbox steps keeps focus when an earlier visit finishes after archive", async ({
+  page,
+}) => {
+  const { reader, assign } = await tasks();
+  const last = await assign("Order the chairs");
+  const previous = await assign("Order the lights");
+  const first = await assign("Order the shelves");
+  const held = Promise.withResolvers<number>();
+  const release = Promise.withResolvers<void>();
+  await page.route(
+    (url) =>
+      url.pathname ===
+      `/api/v1/tasks/${previous.identifier}/notifications/read`,
+    async (route) => {
+      const response = await fetchFromItsOwnAddress(route, page.context());
+      held.resolve(response.status());
+      if (response.ok()) await release.promise;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  const heading = (name: string) =>
+    page.getByRole("heading", { name, exact: true, level: 1 });
+  let refreshed: Promise<Response>;
+  try {
+    await openSignedIn(page, reader.api, "/inbox");
+    await expect(page.locator("main a[data-row]")).toHaveCount(3);
+    await row(page, first.identifier).press("Enter");
+    await expect(heading(first.title)).toBeVisible();
+    await page.keyboard.press("j");
+    await expect(heading(previous.title)).toBeVisible();
+    expect(await held.promise).toBe(204);
+    await page.keyboard.press("j");
+    await expect(heading(last.title)).toBeVisible();
+    await page.getByRole("button", { name: "Archive notification" }).click();
+    await expect(heading("Inbox")).toBeFocused();
+    await page.goBack();
+    await expect(page.locator("main a[data-row]:focus")).toHaveCount(1);
+    refreshed = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        url.pathname === "/api/v1/notifications" &&
+        url.searchParams.get("includeSnoozed") === "true"
+      );
+    });
+  } finally {
+    release.resolve();
+  }
+  expect((await refreshed).status()).toBe(200);
+  await expect(row(page, last.identifier)).toHaveCount(0);
+  const remaining = row(page, previous.identifier);
+  await expect(remaining).not.toContainText("Unread");
+  await expectFocusOn(remaining);
+});

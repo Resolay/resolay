@@ -488,7 +488,11 @@ export function TaskKeyMenu({ groups, write, selection }: Props) {
                   ))}
               </MenuContent>
             </Menu>
-            <Button variant="ghost" onClick={selection.clear}>
+            <Button
+              ref={selection.clearButton}
+              variant="ghost"
+              onClick={selection.clear}
+            >
               Clear selection
             </Button>
             <p className="px-2 text-ink-muted">

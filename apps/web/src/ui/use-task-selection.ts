@@ -37,6 +37,7 @@ export function useTaskSelection(
 ) {
   const own = useSelectedIds();
   const [ids, setIds] = held ?? own;
+  const clearButton = useRef<HTMLButtonElement>(null);
   const range = useRef<Range | null>(null);
   const every = groups.flatMap((group) => group.rows);
   const shown = every.filter(({ task }) => task.archivedAt === null);
@@ -122,7 +123,7 @@ export function useTaskSelection(
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
   }, []);
-  return { ids, rows, toggle, extend, selectAll, clear, change };
+  return { ids, rows, toggle, extend, selectAll, clear, clearButton, change };
 }
 
 export type TaskSelection = ReturnType<typeof useTaskSelection>;

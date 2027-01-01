@@ -7,7 +7,7 @@ import {
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Popover } from "radix-ui";
-import { useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import {
   api,
   meQuery,
@@ -430,6 +430,37 @@ function LatestUpdate({ outcome }: { outcome: Outcome }) {
   const { data: me } = useSuspenseQuery(meQuery);
   const online = useOnline();
   const [open, setOpen] = useState(false);
+  const removedFocus = useRef<{
+    active: Element;
+    link: HTMLAnchorElement;
+  } | null>(null);
+  const trackTrigger = useCallback((trigger: HTMLButtonElement | null) => {
+    if (!trigger) return;
+    return () => {
+      const active = document.activeElement;
+      const dialog = trigger.getAttribute("aria-controls");
+      if (
+        !active ||
+        (active !== trigger &&
+          !(dialog && document.getElementById(dialog)?.contains(active)))
+      )
+        return;
+      const link = trigger.closest("li, tr")?.querySelector("a");
+      if (link) removedFocus.current = { active, link };
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const lost = removedFocus.current;
+    removedFocus.current = null;
+    if (
+      !update &&
+      lost &&
+      !lost.active.isConnected &&
+      document.activeElement === document.body &&
+      lost.link.getClientRects().length
+    )
+      lost.link.focus({ preventScroll: true });
+  });
   const query = useQuery({
     queryKey: [
       "outcome-latest-update",
@@ -452,13 +483,16 @@ function LatestUpdate({ outcome }: { outcome: Outcome }) {
     gcTime: 0,
     retry: false,
   });
-  if (!update) return "—";
+  if (!update) {
+    if (open) setOpen(false);
+    return "—";
+  }
   const date = new Date(update.createdAt);
   const health = healthLabels[update.health];
   const shown = query.data?.data[0];
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
-      <Popover.Trigger asChild>
+      <Popover.Trigger asChild ref={trackTrigger}>
         <button
           type="button"
           aria-label={`${health} · ${shortDate.format(date)}, latest update for ${outcome.name}, ${fullDate.format(date)}`}
