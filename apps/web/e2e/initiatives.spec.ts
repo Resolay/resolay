@@ -1,0 +1,219 @@
+import {
+  CreateInitiative,
+  createOutcomeRoute,
+  createProjectRoute,
+  createTaskRoute,
+  type Initiative,
+  meRoute,
+  problemType,
+} from "@resolay/schema";
+import { answered } from "./api.ts";
+import { uniqueSuffix } from "./instance.ts";
+import { expectNoHorizontalScroll } from "./layout.ts";
+import { workspace } from "./people.ts";
+import { openSignedIn } from "./sign-in.ts";
+import { expect, type Page, test } from "./test.ts";
+
+test.use({ serviceWorkers: "block", locale: "en-US", timezoneId: "UTC" });
+
+async function projectWithTasks() {
+  const { api } = await workspace();
+  const team = await api.request(createProjectRoute, {
+    body: { key: `I${uniqueSuffix().toUpperCase()}`, name: "Launch" },
+  });
+  const project = await api.request(createOutcomeRoute, {
+    body: { name: "Customer portal", leadTeamId: team.id },
+  });
+  const add = (title: string) =>
+    api.request(createTaskRoute, {
+      body: { title, projectId: team.id, outcomeId: project.id },
+    });
+  const tasks = [await add("Sign up"), await add("Send mail")];
+  const me = await api.request(meRoute);
+  return { api, me, project, tasks, path: `/project/${project.id}` };
+}
+
+type Fixture = Awaited<ReturnType<typeof projectWithTasks>>;
+
+async function openPlanning(page: Page, { project }: Fixture) {
+  const saved: Initiative[] = [];
+  const byKey = new Map<string, Initiative>();
+  const requests: { key: string; tag: string; body: CreateInitiative }[] = [];
+  const etag = () => `"set.${saved.length}"`;
+  const add = (body: CreateInitiative) => {
+    const item: Initiative = {
+      id: crypto.randomUUID() as Initiative["id"],
+      homeOutcomeId: project.id,
+      name: body.name,
+      goal: body.goal,
+      ownerId: body.ownerId,
+      targetOn: body.targetOn,
+      ownerNeedsReassignment: false,
+      withdrawn: false,
+      etag: '"item.1"',
+    };
+    saved.unshift(item);
+    return item;
+  };
+  let loseNextAnswer = false;
+  await page.route("**/api/v1/outcomes/*/initiatives*", async (route) => {
+    const request = route.request();
+    if (request.method() === "GET")
+      return route.fulfill({
+        json: { data: saved, nextCursor: null, etag: etag() },
+      });
+    const headers = request.headers();
+    const key = headers["idempotency-key"] ?? "";
+    const tag = headers["if-match"] ?? "";
+    const body = CreateInitiative.parse(request.postDataJSON());
+    requests.push({ key, tag, body });
+    const before = byKey.get(key);
+    if (!before && tag !== etag())
+      return route.fulfill({
+        status: 412,
+        contentType: "application/problem+json",
+        json: {
+          type: problemType("precondition-failed"),
+          title: "The initiatives changed",
+          status: 412,
+        },
+      });
+    const item = before ?? add(body);
+    byKey.set(key, item);
+    if (loseNextAnswer) {
+      loseNextAnswer = false;
+      return route.abort("connectionreset");
+    }
+    return route.fulfill({ status: 201, json: item });
+  });
+  await page.route("**/api/v1/initiatives/*", (route) =>
+    route.fulfill({
+      json: saved.find(({ id }) => route.request().url().endsWith(id)),
+    }),
+  );
+  return {
+    saved,
+    requests,
+    add,
+    loseTheNextAnswer: () => {
+      loseNextAnswer = true;
+    },
+  };
+}
+
+const section = (page: Page) =>
+  page.getByRole("region", { name: "Initiatives" });
+const dialogOf = (page: Page) =>
+  page.getByRole("dialog", { name: "Create initiative" });
+const save = (page: Page) =>
+  dialogOf(page).getByRole("button", { name: "Create initiative" });
+
+async function fillIn(page: Page) {
+  await section(page)
+    .getByRole("button", { name: "Create initiative" })
+    .press("Enter");
+  const dialog = dialogOf(page);
+  await expect(dialog.getByLabel("Name")).toBeFocused();
+  await page.keyboard.type("Open the pilot");
+  await dialog.getByRole("textbox", { name: "Goal" }).focus();
+  await page.keyboard.type("Anyone can sign up.");
+  await dialog.getByLabel("Owner").selectOption({ label: "Ada Admin" });
+  await dialog.getByLabel("Target date").fill("2031-03-31");
+  await expect(dialog.getByRole("checkbox", { checked: true })).toHaveCount(0);
+  await save(page).press("Enter");
+  await expect(dialog.getByText("Pick at least one task.")).toBeVisible();
+  await dialog.getByRole("checkbox", { name: "Sign up" }).press("Space");
+}
+
+test("creates an initiative and opens it", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const fixture = await projectWithTasks();
+  const planning = await openPlanning(page, fixture);
+  await openSignedIn(page, fixture.api, fixture.path);
+  await expect(section(page)).toContainText("No initiatives yet.");
+  await fillIn(page);
+  await expect(dialogOf(page)).toContainText(
+    "Everyone who can open this project, now or later, sees the name, goal, owner and target date.",
+  );
+  await expectNoHorizontalScroll(page);
+  await save(page).press("Enter");
+  await expect(
+    page.getByRole("heading", { name: "Open the pilot" }),
+  ).toBeFocused();
+  expect(planning.requests.map(({ body }) => body.taskIds)).toEqual([
+    [fixture.tasks[0]?.task.id],
+  ]);
+  await expect(page.getByText("Anyone can sign up.")).toBeVisible();
+  await expect(page.getByText("Mar 31, 2031")).toBeVisible();
+  await expectNoHorizontalScroll(page);
+  await page.getByRole("link", { name: "Customer portal" }).click();
+  await expect(
+    section(page).getByRole("link", { name: "Open the pilot" }),
+  ).toBeVisible();
+  await expect(section(page)).toContainText("Ada Admin");
+});
+
+test("shows nothing on the project page while planning is closed", async ({
+  page,
+}) => {
+  const { api, path } = await projectWithTasks();
+  const closed = answered(page, "GET", /\/initiatives$/);
+  await openSignedIn(page, api, path);
+  expect((await closed).status()).toBe(503);
+  await expect(page.getByRole("heading", { name: "Tasks" })).toBeVisible();
+  await expect(section(page)).toHaveCount(0);
+  await expect(page.getByText(/initiative/i)).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.goto("/initiative/00000000-0000-7000-8000-000000000000");
+  await expect(
+    page.getByRole("heading", { name: "Planning temporarily unavailable" }),
+  ).toBeVisible();
+});
+
+test("saves once when the answer is lost", async ({ page }) => {
+  const fixture = await projectWithTasks();
+  const planning = await openPlanning(page, fixture);
+  await openSignedIn(page, fixture.api, fixture.path);
+  await fillIn(page);
+  planning.loseTheNextAnswer();
+  await save(page).click();
+  await expect(dialogOf(page).getByRole("alert")).toContainText(
+    "It’s unclear whether this initiative was saved.",
+  );
+  await page.reload();
+  await section(page)
+    .getByRole("button", { name: "Create initiative" })
+    .click();
+  await expect(dialogOf(page).getByLabel("Name")).toHaveValue("Open the pilot");
+  await save(page).click();
+  await expect(
+    page.getByRole("heading", { name: "Open the pilot" }),
+  ).toBeVisible();
+  expect(planning.saved).toHaveLength(1);
+  expect(planning.requests).toHaveLength(2);
+  expect(planning.requests[1]).toEqual(planning.requests[0]);
+});
+
+test("keeps the draft when the list changed", async ({ page }) => {
+  const fixture = await projectWithTasks();
+  const planning = await openPlanning(page, fixture);
+  await openSignedIn(page, fixture.api, fixture.path);
+  await fillIn(page);
+  planning.add({
+    name: "Added by a teammate",
+    goal: "Ready",
+    ownerId: fixture.me.id,
+    targetOn: "2031-01-01",
+    taskIds: [],
+  });
+  await save(page).click();
+  const dialog = dialogOf(page);
+  await expect(dialog.getByRole("alert")).toContainText("Added by a teammate");
+  await expect(dialog.getByLabel("Name")).toHaveValue("Open the pilot");
+  await expect(dialog.getByRole("checkbox", { name: "Sign up" })).toBeChecked();
+  await save(page).click();
+  await expect(
+    page.getByRole("heading", { name: "Open the pilot" }),
+  ).toBeVisible();
+  expect(planning.saved).toHaveLength(2);
+});

@@ -612,6 +612,12 @@ function OutcomeDetail({
         );
     },
   });
+  const { data: planning } = useQuery({
+    queryKey: ["initiatives-part"],
+    queryFn: () => import("./initiatives.tsx"),
+    staleTime: Infinity,
+    gcTime: Infinity,
+  });
   const online = useOnline();
   const locked = archive.isPending || outcome.archivedAt !== null;
   const lead = teams.data.find((team) => team.id === outcome.leadTeamId);
@@ -921,6 +927,13 @@ function OutcomeDetail({
             </div>
           ))}
         </section>
+        {planning && (
+          <planning.Initiatives
+            outcome={outcome}
+            members={actors}
+            editable={!locked}
+          />
+        )}
         <section id="project-tasks" className="mt-6">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="font-semibold">Tasks</h2>
