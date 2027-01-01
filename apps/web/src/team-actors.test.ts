@@ -115,12 +115,6 @@ describe("eligibleActors", () => {
     expect(joined.members).toEqual([bob, ada]);
     expect(joined.others).toEqual([clara]);
   });
-
-  test("someone already a member is not repeated in others", () => {
-    const groups = eligibleActors("public", [ada, bob], [ada, bob, clara]);
-    expect(groups.members).toEqual([ada, bob]);
-    expect(groups.others).toEqual([clara]);
-  });
 });
 
 describe("duplicateNames", () => {

@@ -54,15 +54,6 @@ const fields = [
 ] as const;
 
 describe("the filter of a view", () => {
-  test.each(fields)("reads %s with is and is not", (field, values) => {
-    expect(
-      filtersOfView([{ field, operator: "is", values: [...values] }]),
-    ).toEqual({ ...none, [field]: values });
-    expect(
-      filtersOfView([{ field, operator: "isNot", values: [...values] }]),
-    ).toEqual({ ...none, [field]: values, not: [field] });
-  });
-
   test.each(
     fields.flatMap(([field, values]) =>
       ["is", "isNot"].map((operator) => ({ field, operator, values })),
@@ -76,35 +67,29 @@ describe("the filter of a view", () => {
     expect(filtersOfView(sent)).toEqual(filters);
   });
 
-  test("goes to the API and back with all fields together, and with none", () => {
-    const all = { ...Object.fromEntries(fields), not: ["assignee", "due"] };
-    const filters = all as unknown as TaskFilters;
-    expect(viewFilterOf(filters).map(({ operator }) => operator)).toEqual([
-      "is",
-      "isNot",
-      "is",
-      "is",
-      "is",
-      "is",
-      "isNot",
-      "is",
-      "is",
-    ]);
-    expect(filtersOfView(viewFilterOf(filters))).toEqual(filters);
-    expect(viewFilterOf(filtersFromSearch({}))).toEqual([]);
+  const negating = (...not: string[]) => ({
+    filters: {
+      ...Object.fromEntries(fields),
+      not,
+    } as unknown as TaskFilters,
+    filter: fields.map(([field, values]) => ({
+      field,
+      operator: not.includes(field) ? "isNot" : "is",
+      values: [...values],
+    })),
   });
 
-  test("reads all fields together, and no condition as no filter", () => {
-    const filter = fields.map(([field, values], at) => ({
-      field,
-      operator: at % 2 ? "isNot" : "is",
-      values: [...values],
-    }));
-    expect(filtersOfView(filter)).toEqual({
-      ...Object.fromEntries(fields),
-      not: ["assignee", "priority", "project", "updated"],
-    });
-    expect(filtersOfView([])).toEqual(none);
+  test.each([
+    ["all fields, assignee and due negated", negating("assignee", "due")],
+    [
+      "all fields, every second one negated",
+      negating("assignee", "priority", "project", "updated"),
+    ],
+    ["no condition", { filters: none, filter: [] }],
+    ["no filter", { filters: filtersFromSearch({}), filter: [] }],
+  ])("goes to the API and back with %s", (_, { filters, filter }) => {
+    expect(viewFilterOf(filters as TaskFilters)).toEqual(filter);
+    expect(filtersOfView(filter as ViewCondition[])).toEqual(filters);
   });
 
   const known = { field: "due", operator: "is", values: ["overdue"] };
@@ -232,32 +217,25 @@ describe("a change of an open view", () => {
     expect(isChanged(saved, { ...draft, display: plain })).toBe(true);
   });
 
-  test("is none when the timeline is chosen again after another layout, and one with that layout", () => {
-    const own = { ...draft.display, showTimeline: true };
-    const again = { ...own, layout: "list" } as typeof own;
-    const timeline = { ...saved, display: own } as typeof saved;
-    expect(isChanged(timeline, { ...draft, display: again })).toBe(false);
-    const other = { ...again, showTimeline: false };
-    expect(isChanged(timeline, { ...draft, display: other })).toBe(true);
-  });
-
-  test("is none when Time in status is chosen again after another ordering", () => {
-    const own = { ...draft.display, orderByTimeInStatus: true };
-    const again = { ...own, viewOrdering: "dateUpdated" } as typeof own;
-    const ordered = { ...saved, display: own } as typeof saved;
-    expect(isChanged(ordered, { ...draft, display: again })).toBe(false);
-    const other = { ...again, orderByTimeInStatus: false };
-    expect(isChanged(ordered, { ...draft, display: other })).toBe(true);
-  });
-
-  test("is none when Recently finished is chosen again after another ordering", () => {
-    const own = { ...draft.display, orderByRecentlyFinished: true };
-    const again = { ...own, viewOrdering: "dateUpdated" } as typeof own;
-    const ordered = { ...saved, display: own } as typeof saved;
-    expect(isChanged(ordered, { ...draft, display: again })).toBe(false);
-    const other = { ...again, orderByRecentlyFinished: false };
-    expect(isChanged(ordered, { ...draft, display: other })).toBe(true);
-  });
+  test.each([
+    ["the timeline", "showTimeline", { layout: "list" }],
+    ["Time in status", "orderByTimeInStatus", { viewOrdering: "dateUpdated" }],
+    [
+      "Recently finished",
+      "orderByRecentlyFinished",
+      { viewOrdering: "dateUpdated" },
+    ],
+  ])(
+    "is none when %s is chosen again after another choice, and one with that choice",
+    (_, option, choice) => {
+      const own = { ...draft.display, [option]: true };
+      const again = { ...own, ...choice } as typeof draft.display;
+      const chosen = { ...saved, display: own } as typeof saved;
+      expect(isChanged(chosen, { ...draft, display: again })).toBe(false);
+      const other = { ...again, [option]: false };
+      expect(isChanged(chosen, { ...draft, display: other })).toBe(true);
+    },
+  );
 });
 
 test("a workspace link keeps each condition and its operator", () => {
