@@ -174,10 +174,7 @@ export function WorkspaceViews({ search, id }: WorkspaceLocation) {
         <ReadableTasks search={search} id={id} />
       ) : (
         <>
-          <WorkspaceHeader
-            search={search}
-            title={id ? "Workspace view" : undefined}
-          />
+          <WorkspaceHeader search={search} id={id} />
           <EmptyState title="Connect to use workspace views." />
         </>
       )}
@@ -187,26 +184,27 @@ export function WorkspaceViews({ search, id }: WorkspaceLocation) {
 
 function WorkspaceHeader({
   search,
+  id,
   controls,
   view,
-  title = view?.name ?? "All teams",
   titleControl,
   saving,
 }: {
   search: WorkspaceSearch;
+  id: string | undefined;
   view?: WorkspaceView;
-  title?: string | undefined;
   controls?: ReactNode;
   titleControl?: ReactNode;
   saving?: string | undefined;
 }) {
-  const savedLayout = view?.display.layout === "list" ? "list" : "board";
+  const known = !id || !!view;
+  const savedLayout =
+    known && (view?.display.layout === "list" ? "list" : "board");
   const savedGroup =
-    view?.display.taskGrouping === "team" ? "team" : "statusType";
-  const id = view?.id;
+    known && (view?.display.taskGrouping === "team" ? "team" : "statusType");
   return (
     <ListHeader
-      title={title}
+      title={view?.name ?? (id ? "Workspace view" : "All teams")}
       titleControl={titleControl}
       note={null}
       controls={controls}
@@ -216,14 +214,24 @@ function WorkspaceHeader({
             {viewLink(
               "List",
               search,
-              { layout: savedLayout === "list" ? undefined : "list" },
+              {
+                layout:
+                  savedLayout === "list" && search.layout !== "list"
+                    ? undefined
+                    : "list",
+              },
               id,
               saving,
             )}
             {viewLink(
               "Board",
               search,
-              { layout: savedLayout === "board" ? undefined : "board" },
+              {
+                layout:
+                  savedLayout === "board" && search.layout !== "board"
+                    ? undefined
+                    : "board",
+              },
               id,
               saving,
             )}
@@ -238,14 +246,24 @@ function WorkspaceHeader({
             {viewLink(
               "Status type",
               search,
-              { group: savedGroup === "statusType" ? undefined : "statusType" },
+              {
+                group:
+                  savedGroup === "statusType" && search.group !== "statusType"
+                    ? undefined
+                    : "statusType",
+              },
               id,
               saving,
             )}
             {viewLink(
               "Team",
               search,
-              { group: savedGroup === "team" ? undefined : "team" },
+              {
+                group:
+                  savedGroup === "team" && search.group !== "team"
+                    ? undefined
+                    : "team",
+              },
               id,
               saving,
             )}
@@ -295,10 +313,7 @@ function ReadableTasks(at: WorkspaceLocation) {
   if (blocked || !teams.data || !teams.isFetchedAfterMount)
     return (
       <>
-        <WorkspaceHeader
-          search={search}
-          title={id ? "Workspace view" : undefined}
-        />
+        <WorkspaceHeader search={search} id={id} />
         {blocked ? (
           <LoadError error={teams.error} onRetry={() => void teams.refetch()} />
         ) : (
@@ -345,7 +360,7 @@ function OpenWorkspaceView(at: WorkspaceLocation & { teams: Project[] }) {
   )
     return (
       <>
-        <WorkspaceHeader search={at.search} title="Workspace view" />
+        <WorkspaceHeader search={at.search} id={at.id} />
         <EmptyState
           title="This view does not exist, or you cannot open it."
           action={<Link {...allTeams}>All teams</Link>}
@@ -364,7 +379,7 @@ function OpenWorkspaceView(at: WorkspaceLocation & { teams: Project[] }) {
   if (id && (blocksRead(view) || !found || !view.isFetchedAfterMount))
     return (
       <>
-        <WorkspaceHeader search={at.search} title="Workspace view" />
+        <WorkspaceHeader search={at.search} id={at.id} />
         {view.error ? (
           <LoadError error={view.error} onRetry={() => void view.refetch()} />
         ) : (
@@ -604,6 +619,7 @@ function WorkspaceFilters({
     <>
       <WorkspaceHeader
         search={search}
+        id={id}
         {...(view && { view })}
         saving={write.isPending ? write.variables.entry : undefined}
         titleControl={<WorkspaceViewMenu view={view} />}
