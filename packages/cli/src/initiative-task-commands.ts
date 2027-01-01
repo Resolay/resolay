@@ -1,26 +1,25 @@
 import {
   getInitiativeTaskRoute,
-  replayNotice,
   saveInitiativeTaskRoute,
 } from "@resolay/schema";
 import {
   argumentsOf,
   type Call,
   checked,
+  idAndTask,
+  savedOnce,
   text,
-  UsageError,
 } from "./command-input.ts";
 
 export const initiativeTaskUsage = `  resolay initiative task ID TASK_ID
   resolay initiative include|exclude ID TASK_ID --idempotency-key KEY
                             --if-match ETAG`;
 
-function target(positionals: string[]) {
-  const [id, taskId, ...rest] = positionals;
-  if (!taskId || rest.length)
-    throw new UsageError("Pass an initiative ID and a task ID.");
-  return checked(getInitiativeTaskRoute.request.params, { id, taskId });
-}
+const target = (positionals: string[]) =>
+  checked(
+    getInitiativeTaskRoute.request.params,
+    idAndTask("an initiative", positionals),
+  );
 
 function getTask(args: string[]): Call {
   const { positionals } = argumentsOf({ args, allowPositionals: true });
@@ -38,16 +37,8 @@ const saveTask =
     });
     const params = target(positionals);
     const headers = checked(saveInitiativeTaskRoute.request.headers, values);
-    return async (client) => {
-      const replayed = {};
-      const saved = await client.request(saveInitiativeTaskRoute, {
-        params,
-        headers,
-        body: { included },
-        onReplayed: () => Object.assign(replayed, { notice: replayNotice }),
-      });
-      return { ...saved, ...replayed };
-    };
+    const options = { params, headers, body: { included } };
+    return (client) => savedOnce(client, saveInitiativeTaskRoute, options);
   };
 
 export const initiativeTaskCommands = [

@@ -22,6 +22,7 @@ import {
 import { type Client, isProblem, ProblemError } from "@resolay/sdk";
 import type { z } from "zod";
 import { initiativeTemplates } from "./initiatives.ts";
+import { milestoneTemplates } from "./milestones.ts";
 import { requiredWorkTemplate } from "./required-work.ts";
 
 const mimeType = "application/json";
@@ -112,6 +113,7 @@ export function registerResources(
     ...sources,
     ...initiativeTemplates(client),
     requiredWorkTemplate(client),
+    ...milestoneTemplates(client),
   ];
   server.registerCapabilities({ resources: {} });
 
