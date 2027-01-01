@@ -143,7 +143,9 @@ function LoadedOutcome({
     if (online && error && networkFailures.has(error)) void refetch();
   }, [online, error, refetch]);
   useEffect(() => {
-    if (outcomeNotFound(error)) keepProjectDraft(me.id, `initiative/${id}`);
+    if (outcomeNotFound(error))
+      for (const kind of ["initiative", "milestone"])
+        keepProjectDraft(me.id, `${kind}/${id}`);
   }, [error, me.id, id]);
   const failure =
     error && !(data && networkFailures.has(error)) ? (
@@ -930,13 +932,7 @@ function OutcomeDetail({
             </div>
           ))}
         </section>
-        {planning && (
-          <planning.Initiatives
-            outcome={outcome}
-            members={actors}
-            editable={!locked}
-          />
-        )}
+        {planning && <planning.Planning outcome={outcome} editable={!locked} />}
         <section id="project-tasks" className="mt-6">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="font-semibold">Tasks</h2>
