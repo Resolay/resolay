@@ -20,12 +20,15 @@ import {
   updateNotificationRoute,
   updateTaskRoute,
 } from "@resolay/schema";
+import { idempotencyKey } from "@resolay/sdk";
 import {
   agentApi,
   answered,
   changeCheckAnswered,
   nextChangeCheck,
+  signedInApi,
   stopFollowingChanges,
+  watchReads,
 } from "./api.ts";
 import { expectFocusOn } from "./focus.ts";
 import { admin, uniqueSuffix } from "./instance.ts";
@@ -4359,6 +4362,124 @@ test.describe("without a service worker", () => {
     await expect(page).toHaveURL(new RegExp(`/tasks/${next.identifier}$`));
   });
 });
+
+for (const [width, focus] of [
+  [1280, "Next notification"],
+  [900, "Next notification"],
+  [1280, "Archive notification"],
+] as const) {
+  test(`${focus} keeps focus when another session archives the last notification at ${width} pixels`, async ({
+    page,
+    request,
+  }) => {
+    const { reader, assign } = await setUp();
+    const last = await assign("Last review");
+    const middle = await assign("Middle review");
+    const first = await assign("First review");
+    await reader.api.request(createCommentRoute, {
+      params: { ref: middle.identifier },
+      body: { body: "Review this paragraph.\n\n".repeat(60) },
+    });
+    await untilInbox(reader, [
+      { title: first.title, type: "taskAssignedToYou" },
+      { title: middle.title, type: "taskAssignedToYou" },
+      { title: last.title, type: "taskAssignedToYou" },
+    ]);
+    const other = await signedInApi(reader.credentials);
+    await page.setViewportSize({ width, height: 720 });
+    await page.clock.install();
+    const reads = watchReads(page, (request) =>
+      request.url().includes("/api/v1/notifications?"),
+    );
+    const row = await openInbox(page, reader);
+    const read = answered(
+      page,
+      "POST",
+      new RegExp(`^/api/v1/tasks/${middle.identifier}/notifications/read$`),
+    );
+    await row(middle.title).click();
+    expect((await read).status()).toBe(204);
+    const badge = page.getByRole("link", { name: /^Inbox \d+ unread$/ });
+    await expect(badge).toHaveAccessibleName("Inbox 2 unread");
+    await reads.settled();
+    const remaining = [
+      { task: { id: first.id }, readAt: null },
+      { task: { id: middle.id }, readAt: expect.any(String) },
+    ];
+    const rows = await inboxOf(reader);
+    expect(rows).toMatchObject([
+      ...remaining,
+      { task: { id: last.id }, readAt: null },
+    ]);
+    const target = rows[2];
+    if (!target) throw new Error("Expected a last notification");
+    const previous = page.getByRole("button", {
+      name: "Previous notification",
+    });
+    const next = page.getByRole("button", { name: "Next notification" });
+    const focused = page.getByRole("button", { name: focus, exact: true });
+    await expect(previous).toBeEnabled();
+    await expect(next).toBeEnabled();
+    await previous.focus();
+    await page.keyboard.press("Tab");
+    await expect(next).toBeFocused();
+    if (focus !== "Next notification") await focused.focus();
+    await expect(focused).toBeFocused();
+    const scroll = await page.evaluate(() => {
+      window.scrollTo(0, 480);
+      return window.scrollY;
+    });
+    expect(scroll).toBeGreaterThan(0);
+    const { name, value, url } = other.sessionCookie();
+    const archive = await request.post(
+      archiveNotificationRoute.path.replace("{id}", target.id),
+      {
+        headers: {
+          origin: url,
+          cookie: `${name}=${value}`,
+          "idempotency-key": idempotencyKey(),
+        },
+      },
+    );
+    expect(archive.status()).toBe(204);
+    const refresh = async (query: string) => {
+      const sent = await page.waitForRequest(
+        (request) =>
+          request.method() === "GET" &&
+          request.url().endsWith(`/api/v1/notifications?${query}`),
+      );
+      const response = await sent.response();
+      if (!response) throw new Error(`No response to ${query}`);
+      expect(response.status()).toBe(200);
+      return NotificationPage.parse(await response.json());
+    };
+    const count = refresh("unreadOnly=true&limit=100");
+    const list = refresh("includeSnoozed=true&limit=200");
+    await page.clock.fastForward(30_000);
+    expect(await count).toMatchObject({
+      data: [remaining[0]],
+      nextCursor: null,
+    });
+    expect(await list).toMatchObject({ data: remaining, nextCursor: null });
+    await expect(badge).toHaveAccessibleName("Inbox 1 unread");
+    await expect(next).toBeDisabled();
+    await expect(previous).toBeEnabled();
+    await expect(page).toHaveURL(`/tasks/${middle.identifier}`);
+    expect(await page.evaluate(() => window.scrollY)).toBe(scroll);
+    await expectFocusOn(focused);
+    if (focus !== "Next notification") return;
+    await expect(next).toHaveAttribute("tabindex", "-1");
+    for (const key of ["Enter", "Space", "j"]) {
+      await page.keyboard.press(key);
+      await expect(page).toHaveURL(`/tasks/${middle.identifier}`);
+      await expect(next).toBeFocused();
+    }
+    await page.keyboard.press("Shift+Tab");
+    await expect(previous).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(`/tasks/${first.identifier}`);
+  });
+}
 
 test("Inbox flow previous and next stay in the tab and preserve notifications", async ({
   page,
