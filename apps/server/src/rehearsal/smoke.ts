@@ -13,7 +13,6 @@ import {
   getOutcomeRoute,
   getTaskRoute,
   getTeamRoute,
-  listOutcomesRoute,
   listTasksRoute,
   readyzRoute,
   signInWithLinkTokenRoute,
@@ -24,7 +23,6 @@ import { type Client, createClient } from "@resolay/sdk";
 import pg from "pg";
 
 const totalLimitMs = 10 * 60_000;
-const readinessLimitMs = 5 * 60_000;
 const readinessPollMs = 250;
 const databaseLimitMs = 10_000;
 const stopLimitMs = 10_000;
@@ -103,11 +101,9 @@ function startServer(port: number): Server {
 
 async function waitUntilReady(
   { origin, running }: Server,
-  stopped: AbortSignal,
+  signal: AbortSignal,
 ): Promise<void> {
   const url = `${origin}${readyzRoute.path}`;
-  const limit = AbortSignal.timeout(readinessLimitMs);
-  const signal = AbortSignal.any([stopped, limit]);
   for (;;) {
     const answer = await fetch(url, { signal }).catch(() => null);
     if (answer?.ok) return;
@@ -165,15 +161,19 @@ function valuesAt(tag: string, revision: number) {
   } as const;
 }
 
+const revisionOf = (description: string) =>
+  Number(/^Revision (\d+)$/.exec(description)?.[1]);
+
 async function read(client: Client, tag: string, id: string, ref: string) {
   const project = await client.request(getOutcomeRoute, { params: { id } });
   const task = await client.request(getTaskRoute, { params: { ref } });
-  const revision = Number(/^Revision (\d+)$/.exec(task.description)?.[1]);
-  const values = valuesAt(tag, revision);
-  const expected = { ...values.task, outcomeId: id };
-  check(isDeepStrictEqual({ ...project, ...values.project }, project));
-  check(isDeepStrictEqual({ ...task, ...expected }, task));
-  return revision;
+  const ofProject = revisionOf(project.description);
+  const ofTask = revisionOf(task.description);
+  const projectValues = valuesAt(tag, ofProject).project;
+  const taskValues = { ...valuesAt(tag, ofTask).task, outcomeId: id };
+  check(isDeepStrictEqual({ ...project, ...projectValues }, project));
+  check(isDeepStrictEqual({ ...task, ...taskValues }, task));
+  return [ofProject, ofTask];
 }
 
 const teamKeyOf = (tag: string) => `R${tag.slice(0, 9).toUpperCase()}`;
@@ -195,17 +195,12 @@ async function create(client: Client, tag: string) {
 }
 
 async function find(client: Client, tag: string) {
-  const projects = await client.request(listOutcomesRoute, {
-    query: { team: teamKeyOf(tag) },
-  });
-  const id = projects.data[0]?.id;
-  check(id);
   const tasks = await client.request(listTasksRoute, {
-    query: { outcome: id, sort: "-createdAt" },
+    query: { project: teamKeyOf(tag), sort: "-createdAt" },
   });
-  const ref = tasks.data[0]?.id;
-  check(ref);
-  return { id, ref };
+  const newest = tasks.data[0];
+  check(newest?.outcomeId);
+  return { id: newest.outcomeId, ref: newest.id };
 }
 
 async function rehearse(signal: AbortSignal): Promise<void> {
@@ -225,11 +220,12 @@ async function rehearse(signal: AbortSignal): Promise<void> {
   const client = await signIn(server, tag, stage === "write", signal);
   step = stage;
   const { id, ref } = await (stage === "write" ? create : find)(client, tag);
-  const next = (await read(client, tag, id, ref)) + 1;
+  const next = Math.max(...(await read(client, tag, id, ref))) + 1;
   const { project, task } = valuesAt(tag, next);
   await client.request(updateOutcomeRoute, { params: { id }, body: project });
   await client.request(updateTaskRoute, { params: { ref }, body: task });
-  check((await read(client, tag, id, ref)) === next);
+  const revisions = await read(client, tag, id, ref);
+  check(revisions.every((revision) => revision === next));
 }
 
 const interrupted = new AbortController();

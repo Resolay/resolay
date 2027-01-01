@@ -44,10 +44,12 @@ function start(stage: string, url: string, run: string | undefined) {
 const smoke = (stage: string, url: string, run?: string) =>
   start(stage, url, run).ended;
 
-async function mark({ pool }: TestDatabase, run: string) {
+async function mark({ pool }: TestDatabase, ...runs: string[]) {
   await pool.query("CREATE SCHEMA rehearsal");
   await pool.query("CREATE TABLE rehearsal.marker (run_id text NOT NULL)");
-  await pool.query("INSERT INTO rehearsal.marker VALUES ($1)", [run]);
+  await pool.query("INSERT INTO rehearsal.marker SELECT unnest($1::text[])", [
+    runs,
+  ]);
 }
 
 async function markedWorkspace(): Promise<{
@@ -92,7 +94,7 @@ const at = (revision: number) => ({
 });
 
 describe("the rehearsal smoke program", { timeout: 300_000 }, () => {
-  test("writes, then finds and updates its data again, with password sign-in off and values sealed with another key", async () => {
+  test("carries its data on, also from a stage that stopped halfway, with password sign-in off and values sealed with another key, and refuses missing and other values", async () => {
     const { workspace, run } = await markedWorkspace();
     await turnPasswordSignInOff(workspace);
     const otherKey = parseSecretKey(randomBytes(32).toString("base64"));
@@ -103,46 +105,57 @@ describe("the rehearsal smoke program", { timeout: 300_000 }, () => {
       [sealed.publicKey, sealed.privateKey],
     );
 
-    expect(await smoke("write", workspace.url, run)).toEqual(passed);
-    expect(await smoke("carried", workspace.url, run)).toEqual(passed);
-    expect(await smoke("carried", workspace.url, run)).toEqual(passed);
-    expect(await revisions(workspace)).toEqual([at(4)]);
-
-    expect(await smoke("write", workspace.url, run)).toEqual(passed);
-    expect(await smoke("carried", workspace.url, run)).toEqual(passed);
-    expect(await revisions(workspace)).toEqual([at(4), at(3)]);
-  });
-
-  test.each([
-    { refused: "no variable", run: undefined, marker: "this-run" },
-    { refused: "an empty variable", run: "", marker: "" },
-    { refused: "another value", run: "this-run", marker: "another-run" },
-    { refused: "no table", run: "this-run", marker: undefined },
-  ])("with $refused it fails and changes nothing", async ({ run, marker }) => {
-    const workspace = await setUpWorkspace();
-    if (marker !== undefined) await mark(workspace, marker);
-    const before = await contentsOf(workspace);
-
-    const refusals = await Promise.all([
-      smoke("write", workspace.url, run),
-      smoke("carried", workspace.url, run),
-    ]);
-    expect(refusals).toEqual([failedAt("guard"), failedAt("guard")]);
-
-    expect(await contentsOf(workspace)).toEqual(before);
-  });
-
-  test("names only the step when carried data is missing or has other values", async () => {
-    const { workspace, run } = await markedWorkspace();
     expect(await smoke("carried", workspace.url, run)).toEqual(
       failedAt("sign-in"),
     );
-
     expect(await smoke("write", workspace.url, run)).toEqual(passed);
+    expect(await smoke("write", workspace.url, run)).toEqual(passed);
+    expect(await revisions(workspace)).toEqual([at(2), at(2)]);
+
+    await workspace.pool.query(
+      "UPDATE outcome SET description = 'Revision 3', state = 'backlog' WHERE id = (SELECT outcome_id FROM task ORDER BY created_at DESC LIMIT 1)",
+    );
+    expect(await smoke("carried", workspace.url, run)).toEqual(passed);
+    expect(await revisions(workspace)).toEqual([at(2), at(4)]);
+
+    await workspace.pool.query(
+      `WITH added AS (
+        INSERT INTO outcome (id, name, description, lead_team_id)
+        SELECT gen_random_uuid(), name, 'Revision 1', lead_team_id FROM outcome LIMIT 1
+        RETURNING id, lead_team_id
+      ) INSERT INTO outcome_team (outcome_id, team_id) SELECT id, lead_team_id FROM added`,
+    );
+    expect(await smoke("carried", workspace.url, run)).toEqual(passed);
+    expect(await revisions(workspace)).toEqual([at(2), at(5)]);
+
     await workspace.pool.query("UPDATE task SET title = 'Another title'");
     expect(await smoke("carried", workspace.url, run)).toEqual(
       failedAt("carried"),
     );
+  });
+
+  test("without this run's mark it fails and changes nothing", async () => {
+    const workspace = await setUpWorkspace();
+    const before = await contentsOf(workspace);
+    const withoutTable = await Promise.all([
+      smoke("write", workspace.url, "this-run"),
+      smoke("carried", workspace.url, "this-run"),
+    ]);
+
+    await mark(workspace, "another-run", "");
+    const withoutTheValue = await Promise.all([
+      smoke("write", workspace.url, "this-run"),
+      smoke("write", workspace.url, ""),
+      smoke("write", workspace.url),
+    ]);
+
+    expect([...withoutTable, ...withoutTheValue]).toEqual(
+      Array(5).fill(failedAt("guard")),
+    );
+    expect(await contentsOf(workspace)).toEqual({
+      ...before,
+      "rehearsal.marker": expect.anything(),
+    });
   });
 
   test("names only the step when the server does not start", async () => {

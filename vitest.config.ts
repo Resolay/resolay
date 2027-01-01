@@ -9,6 +9,7 @@ const serverSeconds = new Map([
   ["github-reader.test.ts", 62],
   ["mcp.test.ts", 18],
   ["migrations.test.ts", 30],
+  ["rehearsal-smoke.test.ts", 55],
   ["role-recheck-writes.test.ts", 106],
   ["task-departures.test.ts", 39],
   ["task-graph-concurrency.test.ts", 43],
