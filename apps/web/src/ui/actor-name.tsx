@@ -75,7 +75,7 @@ export function ActorLink({
       title={`${name} @${actor.handle}`}
       className={`underline ${truncated ? "block truncate focus-visible:-outline-offset-2" : "wrap-anywhere"}`}
     >
-      <bdi>{name}</bdi>
+      <ActorName {...props} />
     </Link>
   );
 }

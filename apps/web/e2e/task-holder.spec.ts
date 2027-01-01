@@ -244,6 +244,37 @@ test("an agent assignee has a link to its page beside the menu, and a person has
   await expect(property.getByRole("link")).toHaveCount(0);
 });
 
+test("a long right-to-left agent name keeps its first word when the delegate link is cut", async ({
+  page,
+}) => {
+  const first = "מגדלור";
+  const { reader, task, held } = await seed(
+    `${first} הנמל הצפוני וכל המגדלורים שלאורך החוף הארוך`,
+  );
+  const { identifier } = await task("Survey", held);
+  await openSignedIn(page, reader.api, `/tasks/${identifier}`);
+  await showIn(page, {
+    viewport: { width: 1321, height: 979 },
+    colorScheme: "dark",
+  });
+  const link = page
+    .locator('[data-property="Delegate"]')
+    .getByRole("link", { name: first });
+  await expectEllipsis(link);
+  const hidden = await link.evaluate((element, length) => {
+    const text = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    const node = text.nextNode() as Text;
+    range.setStart(node, 0);
+    range.setEnd(node, length);
+    const word = range.getBoundingClientRect();
+    const box = element.getBoundingClientRect();
+    return Math.max(box.left - word.left, word.right - box.right);
+  }, first.length);
+  expect(hidden).toBeLessThanOrEqual(0.5);
+  await expect(link).toHaveCSS("direction", "rtl");
+});
+
 test("a sub-task that the reader cannot see alone does not ask for a list", async ({
   page,
 }) => {
