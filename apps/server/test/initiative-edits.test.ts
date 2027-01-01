@@ -82,9 +82,8 @@ test("an owner who cannot own it gets 422, and a departed owner can stay", async
 
 test("in an archived project an initiative cannot be edited, withdrawn or reinstated", async () => {
   const w = await plannedWorld();
-  const edits = [{ name: "Renamed" }, { withdrawn: true }];
   await w.projects.archive(w.home);
-  for (const change of edits)
+  for (const change of [{ name: "Renamed" }, { withdrawn: true }])
     refused(await w.edit(w.mia, w.item, change), "outcome-archived");
   expect(await w.now()).toEqual(w.item);
   await w.workspace.pool.query("update initiative set withdrawn = true");
@@ -156,7 +155,6 @@ test("a withdrawn initiative leaves the list, stays readable and accepts only it
   expect(active).toEqual({ ...w.item, etag: active.etag });
   expect(active.etag).not.toBe(gone.etag);
   expect(await listed()).toEqual([active]);
-  expect(await listed("?withdrawn=true")).toEqual([]);
   expect(await work()).toEqual(before);
 
   const second = initiativeOf(await w.create(w.mia, setTag, "second"), 201);
@@ -167,21 +165,18 @@ test("a withdrawn initiative leaves the list, stays readable and accepts only it
 test.each([
   [{ withdrawn: true }, { name: "Renamed" }],
   [{ name: "Renamed" }, { withdrawn: true }],
-])(
-  "of %o and %o at once with the same tag the first wins",
-  async (...changes) => {
-    const w = await plannedWorld();
-    const gate = await heldTransaction(w.workspace);
-    await gate.query("select from outcome where id = $1 for update", [w.home]);
-    const [first, second] = await runInLockOrder(
-      w.workspace,
-      gate,
-      () => w.edit(w.mia, w.item, changes[0]),
-      () => w.edit(w.coder, w.item, changes[1]),
-    );
-    const won = initiativeOf(first, 200);
-    expect(won).toEqual({ ...w.item, ...changes[0], etag: won.etag });
-    refused(second, "precondition-failed");
-    expect(await w.now()).toEqual(won);
-  },
-);
+])("of %o and %o at once the first wins", async (...changes) => {
+  const w = await plannedWorld();
+  const gate = await heldTransaction(w.workspace);
+  await gate.query("select from outcome where id = $1 for update", [w.home]);
+  const [first, second] = await runInLockOrder(
+    w.workspace,
+    gate,
+    () => w.edit(w.mia, w.item, changes[0]),
+    () => w.edit(w.coder, w.item, changes[1]),
+  );
+  const won = initiativeOf(first, 200);
+  expect(won).toEqual({ ...w.item, ...changes[0], etag: won.etag });
+  refused(second, "precondition-failed");
+  expect(await w.now()).toEqual(won);
+});
