@@ -586,14 +586,18 @@ async function savedMilestones() {
   const { api, project, tasks } = fixture;
   const params = { id: project.id };
   const list = () => api.request(listMilestonesRoute, { params });
-  const add = async (name: string, { task }: Fixture["tasks"][number]) => {
+  const add = async (
+    name: string,
+    targetOn: string,
+    { task }: Fixture["tasks"][number],
+  ) => {
     const { etag } = await list();
     const headers = { "idempotency-key": idempotencyKey(), "if-match": etag };
-    const body = { name, targetOn: "2031-03-31", taskIds: [task.id] };
+    const body = { name, targetOn, taskIds: [task.id] };
     return api.request(createMilestoneRoute, { params, headers, body });
   };
-  const pilot = await add("Pilot", tasks[0]);
-  const launch = await add("Launch day", tasks[1]);
+  const pilot = await add("Pilot", "2031-03-31", tasks[0]);
+  const launch = await add("Launch day", "2031-06-30", tasks[1]);
   const counts = async ({ id }: typeof pilot) =>
     (await api.request(listMilestoneTasksRoute, { params: { id } })).counts;
   return { ...fixture, list, pilot, launch, counts };
@@ -647,7 +651,7 @@ test("creates a milestone and keeps the draft of an occupied task", async ({
 });
 
 test("moves a task and both milestones change", async ({ page }) => {
-  const { api, tasks, pilot, launch, counts } = await savedMilestones();
+  const { api, tasks, pilot, launch, counts, path } = await savedMilestones();
   await openSignedIn(page, api, `/milestone/${pilot.id}`);
   await moveToLaunch(page, tasks[0].task.identifier);
   await expect(count(page, "Required 0")).toBeVisible();
@@ -658,6 +662,10 @@ test("moves a task and both milestones change", async ({ page }) => {
   await page.goto(`/milestone/${launch.id}`);
   await expect(count(page, "Required 2")).toBeVisible();
   expect(await counts(launch)).toMatchObject({ added: 1, required: 2 });
+  await page.goto(path);
+  await expect(
+    page.getByRole("region", { name: "Milestones" }).getByRole("link"),
+  ).toHaveText(["Pilot", "Launch day"]);
 });
 
 test("saves a move once, and not at all after a change", async ({ page }) => {

@@ -2,13 +2,19 @@ import {
   listMilestoneTasksRoute,
   type MilestoneId,
   type Outcome,
+  visibleWorkNotice,
 } from "@resolay/schema";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { api, meQuery, networkFailures } from "../api.ts";
 import { shortDay } from "../due.ts";
-import { type PlanKind, planKinds, plansQuery } from "../initiatives.ts";
+import {
+  type PlanKind,
+  type Planned,
+  planKinds,
+  plansQuery,
+} from "../initiatives.ts";
 import { ActorLink } from "../ui/actor-name.tsx";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogTrigger } from "../ui/dialog.tsx";
@@ -26,6 +32,9 @@ export function Planning(props: { outcome: Outcome; editable: boolean }) {
     </>
   );
 }
+
+const byTargetDate = (a: Planned, b: Planned) =>
+  a.targetOn.localeCompare(b.targetOn) || a.name.localeCompare(b.name);
 
 function Done({ id }: { id: MilestoneId }) {
   const { data: me } = useSuspenseQuery(meQuery);
@@ -68,6 +77,8 @@ function Plans({
   const { data, error } = list;
   if (data === null) return null;
   const failed = error && !(data && networkFailures.has(error));
+  const rows =
+    kind === "milestone" ? data?.rows.toSorted(byTargetDate) : data?.rows;
   return (
     <section aria-labelledby={heading} className="mt-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -95,15 +106,15 @@ function Plans({
           {title}s could not load.{" "}
           <Button onClick={() => void list.refetch()}>Try again</Button>
         </FormAlert>
-      ) : !data ? (
+      ) : !rows ? (
         <LoadingRows />
-      ) : data.rows.length === 0 ? (
+      ) : rows.length === 0 ? (
         <p className="mt-2 text-ink-muted">
           No {kind}s yet. {about}
         </p>
       ) : (
         <ul className="mt-2 grid gap-2">
-          {data.rows.map((plan) => (
+          {rows.map((plan) => (
             <li
               key={plan.id}
               className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-line p-3"
@@ -129,6 +140,9 @@ function Plans({
             </li>
           ))}
         </ul>
+      )}
+      {kind === "milestone" && !failed && Boolean(rows?.length) && (
+        <p className="mt-2 text-[13px] text-ink-muted">{visibleWorkNotice}</p>
       )}
     </section>
   );

@@ -87,20 +87,6 @@ const summaries = [
   ["remaining", "needsReview", "completed", "canceled"],
   ["required", "initial", "added", "excluded"],
 ] as const;
-const reviewWords: Record<
-  PlanKind,
-  Record<RequiredWorkReviewReason, string>
-> = {
-  initiative: {
-    outsideScope: "Outside the initiative’s projects",
-    archivedUnfinished: "Archived before it was finished",
-  },
-  milestone: {
-    outsideScope: "Outside the milestone’s project",
-    archivedUnfinished: "Archived before it was finished",
-  },
-};
-
 export const InitiativeScreen = () => <PlanScreen kind="initiative" />;
 export const MilestoneScreen = () => <PlanScreen kind="milestone" />;
 
@@ -491,7 +477,8 @@ function RemainingWork({
               ) : (
                 `${change.task.identifier} could not be read, so nothing was saved. Choose again.`
               )
-            ) : isProblem(save.error, "precondition-failed") ? (
+            ) : isProblem(save.error, "precondition-failed") ||
+              isProblem(save.error, "task-not-in-milestone") ? (
               `${change.task.identifier} changed meanwhile, so nothing was saved. Check it, then choose again.`
             ) : isProblem(save.error, "task-in-milestone") ? (
               `${change.task.identifier} is already in another milestone of this project, so nothing was saved.`
@@ -653,6 +640,10 @@ function WorkRows({
   change: ((task: RequiredWorkTask, from: number) => void) | undefined;
   move: ((task: RequiredWorkTask, from: number) => ReactNode) | undefined;
 }) {
+  const reviewWords: Record<RequiredWorkReviewReason, string> = {
+    outsideScope: `Outside the ${kind}’s project${kind === "initiative" ? "s" : ""}`,
+    archivedUnfinished: "Archived before it was finished",
+  };
   const { data: me } = useSuspenseQuery(meQuery);
   const writeTrigger = useWriteTrigger();
   const { data: teams } = useSuspenseQuery(projectsQuery);
@@ -690,7 +681,7 @@ function WorkRows({
               </TaskRowLink>
               {task.reviewReasons.map((reason) => (
                 <p key={reason} className="text-ink-muted">
-                  {reviewWords[kind][reason]}
+                  {reviewWords[reason]}
                 </p>
               ))}
             </div>
