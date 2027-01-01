@@ -1657,6 +1657,7 @@ export const initiative = pgTable(
     ownerKind: actorKind().notNull().$type<"human" | "agent">(),
     targetOn: date({ mode: "string" }).notNull(),
     version: integer().notNull().default(1),
+    withdrawn: boolean().notNull().default(false),
   },
   (t) => [
     index("initiative_home").on(t.homeOutcomeId, t.id),

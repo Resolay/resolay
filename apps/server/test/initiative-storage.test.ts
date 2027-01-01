@@ -76,6 +76,45 @@ test("an initiative keeps its home linked and versions other links independently
   ]);
 });
 
+test("withdrawing and reinstating an initiative preserves links, membership and decisions", async () => {
+  const { workspace, initiative, task, owner } = await setup();
+  const { pool } = workspace;
+  await pool.query(
+    `with member as (
+       insert into required_task(initiative_id, task_id, origin)
+       values ($1, $2, 'initial') returning id
+     ) insert into scope_decision(required_task_id, version, action, actor_id)
+       select id, 1, 'initial', $3 from member`,
+    [initiative, task.id, owner],
+  );
+  const scope = async () => ({
+    links: (
+      await pool.query("select * from initiative_outcome order by outcome_id")
+    ).rows,
+    members: (await pool.query("select * from required_task")).rows,
+    decisions: (await pool.query("select * from scope_decision")).rows,
+  });
+  const before = await scope();
+  const plan = (await pool.query("select * from initiative")).rows[0];
+  expect(plan).toMatchObject({ withdrawn: false, version: 1 });
+  await expect(
+    pool.query("update initiative set withdrawn = null"),
+  ).rejects.toMatchObject({ code: "23502", column: "withdrawn" });
+  for (const [withdrawn, version] of [
+    [true, 2],
+    [false, 3],
+  ] as const) {
+    await pool.query(
+      "update initiative set withdrawn = $1, version = $2 where id = $3",
+      [withdrawn, version, initiative],
+    );
+    expect((await pool.query("select * from initiative")).rows).toEqual([
+      { ...plan, withdrawn, version },
+    ]);
+    expect(await scope()).toEqual(before);
+  }
+});
+
 test("a task has one parent per membership and one included milestone per outcome", async () => {
   const { workspace, task, home, delivery, initiative, owner } = await setup();
   const { pool } = workspace;
