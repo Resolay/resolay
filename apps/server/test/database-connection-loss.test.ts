@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { createServer } from "node:http";
+import { Agent, createServer, request } from "node:http";
 import type { AddressInfo } from "node:net";
+import { text } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
 import { sql } from "drizzle-orm";
 import type pg from "pg";
@@ -74,7 +75,36 @@ async function startServer({ url }: Workspace) {
     request: (path: string, init: RequestInit) =>
       fetch(`http://127.0.0.1:${port}${path}`, init),
   } as TestApp;
-  return { app, exitCode: () => child.exitCode, stderr: () => stderr };
+  return {
+    app,
+    port,
+    exitCode: () => child.exitCode,
+    stderr: () => stderr,
+    terminate: () => {
+      child.kill("SIGTERM");
+      return exited;
+    },
+  };
+}
+
+function onOneConnection(port: number) {
+  const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+  onTestFinished(() => agent.destroy());
+  return {
+    request: async (path: string, { method, headers, body }: RequestInit) => {
+      const asked = request({
+        agent,
+        host: "127.0.0.1",
+        port,
+        path,
+        method,
+        headers: Object.fromEntries(new Headers(headers)),
+      });
+      asked.end(body);
+      const [answer] = await once(asked, "response");
+      return new Response(await text(answer), { status: answer.statusCode });
+    },
+  } as TestApp;
 }
 
 const isListening = `application_name = '${serverName}' AND query LIKE 'LISTEN %'`;
@@ -177,6 +207,35 @@ describe("a running server", { timeout: 40_000 }, () => {
 
     expect((await createLabel(server.app, workspace, "Bug")).status).toBe(201);
     expect(server.exitCode()).toBeNull();
+  });
+
+  test("a stop finishes the request in progress and then ends the connection that its client would use again", async () => {
+    const workspace = await setUpWorkspace();
+    const server = await startServer(workspace);
+    const client = onOneConnection(server.port);
+    const lock = await heldTransaction(workspace);
+    await lock.query("LOCK TABLE label IN ACCESS EXCLUSIVE MODE");
+    const inProgress = createLabel(client, workspace, "Last");
+    await expect
+      .poll(() =>
+        backends(workspace, `${lock.pid} = ANY(pg_blocking_pids(pid))`),
+      )
+      .toHaveLength(1);
+
+    const exited = server.terminate();
+    await expect
+      .poll(() =>
+        fetch(`http://127.0.0.1:${server.port}/readyz`).then(
+          () => "answered",
+          () => "refused",
+        ),
+      )
+      .toBe("refused");
+    await lock.end("ROLLBACK");
+
+    expect((await inProgress).status).toBe(201);
+    await expect(client.request("/readyz", {})).rejects.toThrow();
+    expect(await exited).toEqual([0, null]);
   });
 });
 
