@@ -2904,6 +2904,10 @@ export async function taskPage(
     .from(task)
     .innerJoin(status, eq(status.id, task.statusId))
     .$dynamic();
+  const whenDefined = <Value>(
+    value: Value | undefined,
+    condition: (value: Value) => SQL,
+  ): SQL | undefined => (value === undefined ? undefined : condition(value));
   const page = (
     activity
       ? candidates.innerJoin(activity, eq(activity.taskId, task.id))
@@ -2914,103 +2918,84 @@ export async function taskPage(
         visibleTo(caller),
         view?.matching,
         byStatus ? inArray(task.id, byStatus) : matches,
-        projectId === undefined ? undefined : eq(task.projectId, projectId),
+        whenDefined(projectId, (id) => eq(task.projectId, id)),
         inOutcome,
-        named.parent === undefined
-          ? undefined
-          : eq(task.parentId, named.parent),
-        named.ancestor === undefined
-          ? undefined
-          : inArray(task.id, descendantsOf(named.ancestor)),
-        named.blocks === undefined
-          ? undefined
-          : inArray(
-              task.id,
-              db
-                .select({ id: dependency.blockerId })
-                .from(dependency)
-                .where(eq(dependency.blockedId, named.blocks)),
-            ),
-        named.blockedBy === undefined
-          ? undefined
-          : inArray(
-              task.id,
-              db
-                .select({ id: dependency.blockedId })
-                .from(dependency)
-                .where(eq(dependency.blockerId, named.blockedBy)),
-            ),
+        whenDefined(named.parent, (id) => eq(task.parentId, id)),
+        whenDefined(named.ancestor, (id) =>
+          inArray(task.id, descendantsOf(id)),
+        ),
+        whenDefined(named.blocks, (id) =>
+          inArray(
+            task.id,
+            db
+              .select({ id: dependency.blockerId })
+              .from(dependency)
+              .where(eq(dependency.blockedId, id)),
+          ),
+        ),
+        whenDefined(named.blockedBy, (id) =>
+          inArray(
+            task.id,
+            db
+              .select({ id: dependency.blockedId })
+              .from(dependency)
+              .where(eq(dependency.blockerId, id)),
+          ),
+        ),
         blockedIs(query.blocked),
-        query.waiting === undefined
-          ? undefined
-          : sql`${isWaitingColumn} = ${query.waiting}`,
-        query.pullRequestState === undefined
-          ? undefined
-          : inArray(
-              pullRequestState,
-              query.pullRequestState === "open"
-                ? ["open", "draft"]
-                : [query.pullRequestState],
-            ),
-        query.pullRequest === undefined
-          ? undefined
-          : linksTo(query.pullRequest),
-        query.status === undefined
-          ? undefined
-          : eq(task.statusId, query.status),
+        whenDefined(
+          query.waiting,
+          (waiting) => sql`${isWaitingColumn} = ${waiting}`,
+        ),
+        whenDefined(query.pullRequestState, (state) =>
+          inArray(
+            pullRequestState,
+            state === "open" ? ["open", "draft"] : [state],
+          ),
+        ),
+        whenDefined(query.pullRequest, linksTo),
+        whenDefined(query.status, (id) => eq(task.statusId, id)),
         column,
-        query.open === undefined
-          ? undefined
-          : query.open
-            ? openTasks
-            : inArray(status.type, resolvedTypes),
-        query.assignee === undefined
-          ? undefined
-          : eq(task.assigneeId, actorOf(query.assignee)),
-        query.delegate === undefined
-          ? undefined
-          : eq(task.delegateId, actorOf(query.delegate)),
-        query.holder === undefined
-          ? undefined
-          : eq(task.holderId, actorOf(query.holder)),
-        query.subscriber === undefined
-          ? undefined
-          : exists(
-              db
-                .select({ found: sql`1` })
-                .from(taskSubscriber)
-                .where(
-                  and(
-                    eq(taskSubscriber.taskId, task.id),
-                    eq(
-                      taskSubscriber.userId,
-                      actorOf(query.subscriber) as ActorId,
-                    ),
-                  ),
+        whenDefined(query.open, (open) =>
+          open ? openTasks : inArray(status.type, resolvedTypes),
+        ),
+        whenDefined(query.assignee, (actor) =>
+          eq(task.assigneeId, actorOf(actor)),
+        ),
+        whenDefined(query.delegate, (actor) =>
+          eq(task.delegateId, actorOf(actor)),
+        ),
+        whenDefined(query.holder, (actor) => eq(task.holderId, actorOf(actor))),
+        whenDefined(query.subscriber, (actor) =>
+          exists(
+            db
+              .select({ found: sql`1` })
+              .from(taskSubscriber)
+              .where(
+                and(
+                  eq(taskSubscriber.taskId, task.id),
+                  eq(taskSubscriber.userId, actorOf(actor)),
                 ),
-            ),
-        query.creator === undefined
-          ? undefined
-          : eq(task.creatorId, actorOf(query.creator)),
-        query.label === undefined
-          ? undefined
-          : exists(
-              db
-                .select({ found: sql`1` })
-                .from(taskLabel)
-                .where(
-                  and(
-                    eq(taskLabel.taskId, task.id),
-                    eq(taskLabel.labelId, query.label),
-                  ),
-                ),
-            ),
-        query.priority === undefined
-          ? undefined
-          : eq(task.priority, query.priority),
-        query.updatedAfter === undefined
-          ? undefined
-          : gt(task.updatedAt, new Date(query.updatedAfter)),
+              ),
+          ),
+        ),
+        whenDefined(query.creator, (actor) =>
+          eq(task.creatorId, actorOf(actor)),
+        ),
+        whenDefined(query.label, (id) =>
+          exists(
+            db
+              .select({ found: sql`1` })
+              .from(taskLabel)
+              .where(
+                and(eq(taskLabel.taskId, task.id), eq(taskLabel.labelId, id)),
+              ),
+          ),
+        ),
+        whenDefined(query.priority, (priority) => eq(task.priority, priority)),
+        whenDefined(query.updatedAfter, (instant) =>
+          gt(task.updatedAt, new Date(instant)),
+        ),
         or(taskMatch, commentMatch),
         query.archived ? isNotNull(task.archivedAt) : unarchivedTasks,
         after?.rank === undefined
