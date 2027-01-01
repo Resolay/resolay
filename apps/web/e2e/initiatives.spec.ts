@@ -1,0 +1,439 @@
+import {
+  CreateInitiative,
+  createOutcomeRoute,
+  createProjectRoute,
+  createTaskRoute,
+  type Initiative,
+  meRoute,
+  type ProblemSlug,
+  problemCatalog,
+  problemType,
+  type RequiredWorkPage,
+  type RequiredWorkTask,
+  visibleWorkNotice,
+} from "@resolay/schema";
+import { answered } from "./api.ts";
+import { uniqueSuffix } from "./instance.ts";
+import { expectNoHorizontalScroll } from "./layout.ts";
+import { workspace } from "./people.ts";
+import { openSignedIn } from "./sign-in.ts";
+import { expect, type Page, type Route, test } from "./test.ts";
+
+test.use({ serviceWorkers: "block", locale: "en-US", timezoneId: "UTC" });
+
+async function projectWithTasks() {
+  const { api } = await workspace();
+  const team = await api.request(createProjectRoute, {
+    body: { key: `I${uniqueSuffix().toUpperCase()}`, name: "Launch" },
+  });
+  const project = await api.request(createOutcomeRoute, {
+    body: { name: "Customer portal", leadTeamId: team.id },
+  });
+  const add = (title: string) =>
+    api.request(createTaskRoute, {
+      body: { title, projectId: team.id, outcomeId: project.id },
+    });
+  const tasks = [await add("Sign up"), await add("Send mail")] as const;
+  const me = await api.request(meRoute);
+  return { api, me, project, tasks, path: `/project/${project.id}` };
+}
+
+type Fixture = Awaited<ReturnType<typeof projectWithTasks>>;
+
+function workPage(
+  data: RequiredWorkTask[],
+  { remaining = 0, needsReview = 0 } = {},
+  nextCursor: string | null = null,
+): RequiredWorkPage {
+  const required = remaining + needsReview;
+  return {
+    data,
+    nextCursor,
+    notice: visibleWorkNotice,
+    counts: {
+      initial: required,
+      added: 0,
+      excluded: 0,
+      required,
+      eligible: remaining,
+      needsReview,
+      completed: 0,
+      remaining,
+      canceled: 0,
+    },
+    completion: remaining ? 0 : null,
+  };
+}
+
+const workRow = ({ task }: Fixture["tasks"][number]): RequiredWorkTask => ({
+  id: task.id,
+  identifier: task.identifier,
+  title: task.title,
+  statusId: task.statusId,
+  assigneeId: task.assigneeId,
+  delegateId: task.delegateId,
+  teamId: task.projectId,
+  outcomeId: task.outcomeId,
+  statusType: "unstarted",
+  origin: "initial",
+  included: true,
+  reviewReasons: [],
+});
+
+function refuse(route: Route, slug: ProblemSlug) {
+  const { status, title } = problemCatalog[slug];
+  return route.fulfill({
+    status,
+    contentType: "application/problem+json",
+    json: { type: problemType(slug), title, status },
+  });
+}
+
+async function openPlanning(page: Page, { project }: Fixture) {
+  const saved: Initiative[] = [];
+  const byKey = new Map<string, Initiative>();
+  const requests: { key: string; tag: string; body: CreateInitiative }[] = [];
+  const etag = () => `"set.${saved.length}"`;
+  const add = (body: CreateInitiative) => {
+    const item: Initiative = {
+      id: crypto.randomUUID() as Initiative["id"],
+      homeOutcomeId: project.id,
+      name: body.name,
+      goal: body.goal,
+      ownerId: body.ownerId,
+      targetOn: body.targetOn,
+      ownerNeedsReassignment: false,
+      withdrawn: false,
+      etag: '"item.1"',
+    };
+    saved.unshift(item);
+    return item;
+  };
+  let loseNextAnswer = false;
+  await page.route("**/api/v1/outcomes/*/initiatives*", async (route) => {
+    const request = route.request();
+    if (request.method() === "GET")
+      return route.fulfill({
+        json: { data: saved, nextCursor: null, etag: etag() },
+      });
+    const headers = request.headers();
+    const key = headers["idempotency-key"] ?? "";
+    const tag = headers["if-match"] ?? "";
+    const body = CreateInitiative.parse(request.postDataJSON());
+    requests.push({ key, tag, body });
+    const before = byKey.get(key);
+    if (!before && tag !== etag())
+      return route.fulfill({
+        status: 412,
+        contentType: "application/problem+json",
+        json: {
+          type: problemType("precondition-failed"),
+          title: "The initiatives changed",
+          status: 412,
+        },
+      });
+    const item = before ?? add(body);
+    byKey.set(key, item);
+    if (loseNextAnswer) {
+      loseNextAnswer = false;
+      return route.abort("connectionreset");
+    }
+    return route.fulfill({ status: 201, json: item });
+  });
+  await page.route("**/api/v1/initiatives/*", (route) =>
+    route.fulfill({
+      json: saved.find(({ id }) => route.request().url().endsWith(id)),
+    }),
+  );
+  let work = (_: URLSearchParams): RequiredWorkPage | ProblemSlug =>
+    workPage([]);
+  await page.route("**/api/v1/initiatives/*/tasks*", (route) => {
+    const answer = work(new URL(route.request().url()).searchParams);
+    return typeof answer === "string"
+      ? refuse(route, answer)
+      : route.fulfill({ json: answer });
+  });
+  return {
+    saved,
+    requests,
+    add,
+    answerWork: (next: typeof work) => {
+      work = next;
+    },
+    loseTheNextAnswer: () => {
+      loseNextAnswer = true;
+    },
+  };
+}
+
+const section = (page: Page) =>
+  page.getByRole("region", { name: "Initiatives" });
+const dialogOf = (page: Page) =>
+  page.getByRole("dialog", { name: "Create initiative" });
+const save = (page: Page) =>
+  dialogOf(page).getByRole("button", { name: "Create initiative" });
+
+async function fillIn(page: Page) {
+  await section(page)
+    .getByRole("button", { name: "Create initiative" })
+    .press("Enter");
+  const dialog = dialogOf(page);
+  await expect(dialog.getByLabel("Name")).toBeFocused();
+  await page.keyboard.type("Open the pilot");
+  await dialog.getByRole("textbox", { name: "Goal" }).focus();
+  await page.keyboard.type("Anyone can sign up.");
+  await dialog.getByLabel("Owner").selectOption({ label: "Ada Admin" });
+  await dialog.getByLabel("Target date").fill("2031-03-31");
+  await expect(dialog.getByRole("checkbox", { checked: true })).toHaveCount(0);
+  await expect(save(page)).toBeDisabled();
+  await dialog.getByRole("checkbox", { name: "Sign up" }).press("Space");
+}
+
+test("creates an initiative and opens it", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const fixture = await projectWithTasks();
+  const planning = await openPlanning(page, fixture);
+  await openSignedIn(page, fixture.api, fixture.path);
+  await expect(section(page)).toContainText("No initiatives yet.");
+  await fillIn(page);
+  await expect(dialogOf(page)).toContainText(
+    "Everyone who can open this project, now or later, sees the name, goal, owner and target date.",
+  );
+  await expectNoHorizontalScroll(page);
+  await save(page).press("Enter");
+  await expect(
+    page.getByRole("heading", { name: "Open the pilot" }),
+  ).toBeFocused();
+  expect(planning.requests.map(({ body }) => body.taskIds)).toEqual([
+    [fixture.tasks[0]?.task.id],
+  ]);
+  await expect(page.getByText("Anyone can sign up.")).toBeVisible();
+  await expect(page.getByText("Mar 31, 2031")).toBeVisible();
+  await expectNoHorizontalScroll(page);
+  await page.getByRole("link", { name: "Customer portal" }).click();
+  await expect(
+    section(page).getByRole("link", { name: "Open the pilot" }),
+  ).toBeVisible();
+  await expect(section(page)).toContainText("Ada Admin");
+});
+
+test("shows nothing on the project page while planning is closed", async ({
+  page,
+}) => {
+  const { api, path } = await projectWithTasks();
+  await page.route(/\/api\/v1\/(outcomes\/[^/]+\/)?initiatives/, (route) =>
+    route.fulfill({
+      status: 503,
+      contentType: "application/problem+json",
+      json: {
+        type: problemType("planning-suspended"),
+        title: "Planning is not available",
+        status: 503,
+      },
+    }),
+  );
+  const closed = answered(page, "GET", /\/initiatives$/);
+  await openSignedIn(page, api, path);
+  expect((await closed).status()).toBe(503);
+  await expect(page.getByRole("heading", { name: "Tasks" })).toBeVisible();
+  await expect(section(page)).toHaveCount(0);
+  await expect(page.getByText(/initiative/i)).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.goto("/initiative/00000000-0000-7000-8000-000000000000");
+  await expect(
+    page.getByRole("heading", { name: "Planning temporarily unavailable" }),
+  ).toBeVisible();
+});
+
+test("saves once when the answer is lost", async ({ page }) => {
+  const fixture = await projectWithTasks();
+  const planning = await openPlanning(page, fixture);
+  await openSignedIn(page, fixture.api, fixture.path);
+  await fillIn(page);
+  planning.loseTheNextAnswer();
+  await save(page).click();
+  await expect(dialogOf(page).getByRole("alert")).toContainText(
+    "It’s unclear whether this initiative was saved.",
+  );
+  await page.reload();
+  await section(page)
+    .getByRole("button", { name: "Create initiative" })
+    .click();
+  await expect(dialogOf(page).getByLabel("Name")).toHaveValue("Open the pilot");
+  await save(page).click();
+  await expect(
+    page.getByRole("heading", { name: "Open the pilot" }),
+  ).toBeVisible();
+  expect(planning.saved).toHaveLength(1);
+  expect(planning.requests).toHaveLength(2);
+  expect(planning.requests[1]).toEqual(planning.requests[0]);
+});
+
+test("does not deny an earlier save after an edit", async ({ page }) => {
+  const fixture = await projectWithTasks();
+  const planning = await openPlanning(page, fixture);
+  await openSignedIn(page, fixture.api, fixture.path);
+  await fillIn(page);
+  planning.loseTheNextAnswer();
+  await save(page).click();
+  const alert = dialogOf(page).getByRole("alert");
+  await expect(alert).toContainText("It’s unclear");
+  await dialogOf(page).getByLabel("Name").fill("Open the first pilot");
+  await page.route(
+    "**/api/v1/outcomes/*/initiatives*",
+    (route) =>
+      route.request().method() === "GET"
+        ? route.abort("connectionreset")
+        : route.fallback(),
+    { times: 2 },
+  );
+  await save(page).click();
+  await expect(alert).toContainText("Your earlier save may be in this list.");
+  await expect(alert.getByRole("listitem")).toHaveCount(0);
+  await save(page).click();
+  await expect(alert.getByRole("listitem")).toHaveText(["Open the pilot"]);
+  await expect(alert).not.toContainText("was not saved");
+  expect(planning.saved).toHaveLength(1);
+});
+
+test("keeps the draft when the list changed", async ({ page }) => {
+  const fixture = await projectWithTasks();
+  const planning = await openPlanning(page, fixture);
+  await openSignedIn(page, fixture.api, fixture.path);
+  await fillIn(page);
+  planning.add({
+    name: "Added by a teammate",
+    goal: "Ready",
+    ownerId: fixture.me.id,
+    targetOn: "2031-01-01",
+    taskIds: [],
+  });
+  await save(page).click();
+  const dialog = dialogOf(page);
+  await expect(dialog.getByRole("alert")).toContainText("Added by a teammate");
+  await expect(dialog.getByLabel("Name")).toHaveValue("Open the pilot");
+  await expect(dialog.getByRole("checkbox", { name: "Sign up" })).toBeChecked();
+  await save(page).click();
+  await expect(
+    page.getByRole("heading", { name: "Open the pilot" }),
+  ).toBeVisible();
+  expect(planning.saved).toHaveLength(2);
+});
+
+async function openInitiative(page: Page, fixture: Fixture) {
+  const planning = await openPlanning(page, fixture);
+  const { id } = planning.add({
+    name: "Open the pilot",
+    goal: "Anyone can sign up.",
+    ownerId: fixture.me.id,
+    targetOn: "2031-03-31",
+    taskIds: [],
+  });
+  await page.route("**/api/v1/events*", () => {});
+  const open = () => openSignedIn(page, fixture.api, `/initiative/${id}`);
+  return { ...planning, open };
+}
+
+const taskLink = (page: Page, title: string) =>
+  page.getByRole("link", { name: title });
+
+test("opens the tasks behind each number", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const fixture = await projectWithTasks();
+  const [signUp, sendMail] = fixture.tasks;
+  const initiative = await openInitiative(page, fixture);
+  initiative.answerWork((query) => {
+    if (query.get("bucket") === "canceled") return "rate-limited";
+    const rows = {
+      remaining: [workRow(signUp)],
+      needsReview: [
+        { ...workRow(sendMail), reviewReasons: ["outsideScope" as const] },
+      ],
+    }[query.get("bucket") as "remaining" | "needsReview"];
+    return workPage(rows ?? [], { remaining: 1, needsReview: 1 });
+  });
+  await initiative.open();
+  await expect(taskLink(page, "Sign up")).toBeVisible();
+  await expect(taskLink(page, "Send mail")).toHaveCount(0);
+  await expectNoHorizontalScroll(page);
+  await page.getByRole("link", { name: "Needs review 1" }).click();
+  await expect(page).toHaveURL(/show=needsReview/);
+  await expect(taskLink(page, "Send mail")).toBeVisible();
+  await expect(taskLink(page, "Sign up")).toHaveCount(0);
+  await expect(
+    page.getByText("Outside the initiative’s projects"),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "Completed 0" }).click();
+  await expect(page.getByText("No tasks behind this number.")).toBeVisible();
+  await page.goBack();
+  await expect(taskLink(page, "Send mail")).toBeVisible();
+  await page.goBack();
+  await expect(taskLink(page, "Sign up")).toBeVisible();
+  await page.getByRole("link", { name: "Canceled 0" }).click();
+  const canceled = page.getByRole("region", { name: "Tasks: Canceled" });
+  await expect(canceled.getByRole("button")).toHaveText("Try again");
+  await expect(canceled.getByRole("link")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Remaining 1" })).toBeVisible();
+});
+
+test("shows no zero when the work cannot load", async ({ page }) => {
+  const initiative = await openInitiative(page, await projectWithTasks());
+  initiative.answerWork(() => "forbidden");
+  await initiative.open();
+  await expect(page.getByRole("alert")).toContainText("Something went wrong");
+  await expect(page.getByRole("link", { name: /^Remaining/ })).toHaveCount(0);
+  await expect(page.getByText("No eligible active work")).toHaveCount(0);
+  await expect(page.getByText("No tasks behind this number.")).toHaveCount(0);
+  initiative.answerWork(() => workPage([], {}, "older"));
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("link", { name: "Remaining 0" })).toBeVisible();
+  await expect(page.getByText("No eligible active work")).toBeVisible();
+  let reads = 0;
+  page.on("request", (request) => {
+    if (/\/initiatives\/[^/]+$/.test(request.url())) reads += 1;
+  });
+  initiative.answerWork(() => "forbidden");
+  await page.getByRole("button", { name: "Load more" }).click();
+  await expect(page.getByRole("link", { name: /^Remaining/ })).toHaveCount(0);
+  await expect(page.getByRole("alert")).toContainText("Something went wrong");
+  await page.route("**/api/v1/initiatives/*", (route) =>
+    refuse(route, "not-found"),
+  );
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
+  expect(reads).toBe(2);
+});
+
+test("starts the list again when the counts change", async ({ page }) => {
+  const fixture = await projectWithTasks();
+  const [signUp, sendMail] = fixture.tasks;
+  const initiative = await openInitiative(page, fixture);
+  let remaining = 2;
+  let refused = false;
+  initiative.answerWork((query) => {
+    if (query.get("cursor")) {
+      remaining = 3;
+      refused = true;
+      return workPage([workRow(sendMail)], { remaining });
+    }
+    if (refused) return "rate-limited";
+    return workPage([workRow(signUp)], { remaining }, "older");
+  });
+  await initiative.open();
+  await expect(page.getByRole("link", { name: "Remaining 2" })).toBeVisible();
+  await page.getByRole("button", { name: "Load more" }).click();
+  const again = page.getByRole("button", { name: "Try again" });
+  await expect(again).toBeVisible();
+  await expect(page.getByRole("link", { name: "Remaining 3" })).toBeVisible();
+  refused = false;
+  await again.click();
+  await expect(taskLink(page, "Sign up")).toBeVisible();
+  await expect(taskLink(page, "Send mail")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Load more" })).toBeVisible();
+  refused = true;
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("visibilitychange")),
+  );
+  await expect(again).toBeVisible();
+  await expect(page.getByRole("link", { name: "Remaining 3" })).toBeVisible();
+});

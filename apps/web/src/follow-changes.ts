@@ -51,7 +51,7 @@ const isBusy = (client: QueryClient) =>
   document.querySelector(openOverlay) !== null;
 
 export const isFollowed = ({ queryKey: [subject, , part] }: Query) =>
-  /^(actors|tasks|projects|outcomes|favorites|joinable-teams|deleted-teams|notifications|views)$/.test(
+  /^(actors|tasks|projects|outcomes|initiatives|favorites|joinable-teams|deleted-teams|notifications|views)$/.test(
     `${subject}`,
   ) && part !== "connection-events";
 

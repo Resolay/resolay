@@ -5,6 +5,9 @@ import ts from "@typescript/typescript6";
 import { expect, test } from "vitest";
 
 const allowedFiles = [
+  "/screens/initiative-create.tsx",
+  "/screens/initiative.tsx",
+  "/screens/initiatives.tsx",
   "/screens/outcome.tsx",
   "/screens/outcomes.tsx",
   "/shell/outcome-create-dialog.tsx",
@@ -17,7 +20,9 @@ const allowedLabels: Record<string, readonly string[]> = {
     "added the task to project",
     "added the task to a project",
   ],
-  "/oauth-consent.ts": ["create and update tasks, projects, and task labels"],
+  "/oauth-consent.ts": [
+    "create and update tasks, projects, initiatives, milestones, and task labels",
+  ],
   "/screens/delete-team.tsx": [
     "Projects to delete with this team",
     "Shared projects",

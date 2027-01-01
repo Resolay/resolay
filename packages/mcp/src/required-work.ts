@@ -3,7 +3,6 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
   InitiativeId,
   listInitiativeTasksRoute,
-  planningNotice,
   requiredWorkPagesNotice,
   visibleWorkNotice,
 } from "@resolay/schema";
@@ -11,7 +10,7 @@ import type { Client, RequestOptions } from "@resolay/sdk";
 import { z } from "zod";
 
 const definition = {
-  description: `${planningNotice} List the tasks that an initiative requires, with the counts of the whole initiative. Pass \`bucket\` to get the tasks behind one count. To see what is left, read both \`remaining\` and \`needsReview\`. ${visibleWorkNotice} ${requiredWorkPagesNotice}`,
+  description: `List the tasks that an initiative requires, with the counts of the whole initiative. Pass \`bucket\` to get the tasks behind one count. To see what is left, read both \`remaining\` and \`needsReview\`. ${visibleWorkNotice} ${requiredWorkPagesNotice}`,
   inputSchema: z.strictObject({
     initiativeId: InitiativeId.describe(
       "An initiative ID from list_initiatives.",
@@ -41,7 +40,7 @@ export const requiredWorkTemplate = (client: Client) => ({
   kind: "initiatives",
   suffix: "/tasks",
   label: "Tasks of an initiative",
-  description: `${planningNotice} The first 200 required tasks. ${visibleWorkNotice} ${requiredWorkPagesNotice}`,
+  description: `The first 200 required tasks. ${visibleWorkNotice} ${requiredWorkPagesNotice}`,
   id: InitiativeId,
   read: (id: string, signal: AbortSignal) =>
     client.request(listInitiativeTasksRoute, {

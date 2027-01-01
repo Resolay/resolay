@@ -158,6 +158,8 @@ The server defines these problems in [`packages/schema/src/problem.ts`](https://
 | `team-not-in-outcome`        | 422    | The team does not take part in the project                                   |
 | `outcome-archived`           | 422    | The project is archived                                                      |
 | `task-archived`              | 422    | The task is archived                                                         |
+| `task-in-milestone`          | 422    | A task is already in another milestone of the project                        |
+| `task-not-in-milestone`      | 422    | The milestone to move the task from does not include it                      |
 | `initiative-withdrawn`       | 422    | The initiative is withdrawn                                                  |
 | `lead-team-required`         | 422    | The lead team must take part in the project                                  |
 | `handoff-without-change`     | 422    | A handoff note needs a write that changes the assignee or delegate           |
@@ -322,8 +324,6 @@ The project list and detail include `latestUpdate` with the newest update's `id`
 
 ### Initiatives
 
-Planning is not available yet. Until it is, each of these requests answers `503 planning-suspended` to a caller with the scopes it needs.
-
 An initiative is a goal with an owner, a target date and the tasks it requires. Everyone who can open its home project, now or later, sees its name, goal, owner and target date.
 
 | Request under `/api/v1`                | Result                                                                                                                                                                        |
@@ -378,6 +378,44 @@ Then send `{ "included": true }` to the same path with `PUT` to add the task or 
 - `422` means that the initiative is withdrawn, that its home project or the task's project is archived (for a task outside the linked projects, the linked project it was last in), or that you add or restore an archived task. An archived task can still be excluded.
 
 A repeat with the same key within 24 hours answers the task as it is now, with `Idempotency-Replayed: true`, and changes nothing.
+
+### Milestones
+
+A milestone is a name, a target date and the tasks it requires, in one project for good. Everyone who can open the project, now or later, sees the name and target date. The due dates of the tasks and the progress and health of the project stay as they are.
+
+| Request under `/api/v1`               | Result                                                                                                                                        |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /outcomes/{id}/milestones`       | A page of the project's milestones, newest first, and an `etag` that covers all of them.                                                      |
+| `POST /outcomes/{id}/milestones`      | Creates a milestone from `name`, `targetOn` and `taskIds`, with status `201`. Name 1 to 1,000 unarchived tasks of the project by their UUIDs. |
+| `GET /milestones/{id}`                | One milestone.                                                                                                                                |
+| `PATCH /milestones/{id}`              | Changes `name`, `targetOn` or both. An edit equal to the stored values changes nothing and keeps the `etag`.                                  |
+| `GET /milestones/{id}/tasks`          | The counts of the tasks that the milestone requires, and a page of these tasks.                                                               |
+| `GET /milestones/{id}/tasks/{taskId}` | One task and its place in the milestone, also before the milestone requires it.                                                               |
+| `PUT /milestones/{id}/tasks/{taskId}` | Adds a task of the project, excludes it, restores it or moves it here.                                                                        |
+
+The scopes, `If-Match`, `Idempotency-Key` and the `412` and `404` answers work as for [initiatives](#initiatives), with the `etag` of the project's list of milestones for a creation and of the milestone for an edit. A creation or edit in an archived project returns `422 outcome-archived`.
+
+One milestone of a project at a time can include a task. Creating a milestone with a task that another one includes returns `422 task-in-milestone`.
+
+The counts, `bucket`, `teamId` and the rules for a complete list are those of [remaining work](#remaining-work). `needsReview` holds required tasks that left the project, and archived ones that are neither completed nor canceled. There is no `outcomeId` filter.
+
+#### Change what a milestone requires
+
+Add, exclude or restore one task as for [an initiative](#change-what-an-initiative-requires), with the task's `etag` in this milestone as `If-Match`. Only unarchived tasks of the milestone's project can be added, restored or moved. To add or restore a task that another milestone of the project includes returns `422 task-in-milestone`, which does not name that milestone. To find it, list the project's milestones and get the task in each until `included` is `true`.
+
+To move a task, get it in both milestones. Then send the `PUT` to the new milestone, with the task's `etag` there as `If-Match` and the old milestone in `from`:
+
+```json
+{
+  "included": true,
+  "from": {
+    "milestoneId": "<old milestone ID>",
+    "etag": "<the task's etag there>"
+  }
+}
+```
+
+The old milestone excludes the task and the new one requires it, or nothing changes. Resolay records one change in each. A `412` means that the task or its place in one of the two changed, so get both again. `422 task-not-in-milestone` means that the old milestone does not include the task. An old milestone of another project answers `404`.
 
 ### Tasks in a project
 

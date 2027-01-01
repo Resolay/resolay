@@ -22,12 +22,20 @@ printf '%s\n' \
   | jq -e 'select(.id == 2) | (.error == null and .result.isError != true)'
 ```
 
-## Views, projects, teams and initiatives
+## Tasks, views, projects, teams, initiatives and milestones
 
 These commands call the API with the same variables as [`resolay mcp`](mcp.md#over-stdio). `--help` after any of them prints the usage.
 
 | Command                                     | Does                                                                                     |
 | ------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `resolay whoami`                            | Prints the calling person or agent.                                                      |
+| `resolay task list`                         | Lists tasks. The options below narrow the list.                                          |
+| `resolay task get TASK`                     | Prints one task. `--include relay,graph,comments,pullRequests` adds the parts you name.  |
+| `resolay task create`                       | Creates a task. Needs `--team KEY` and `--title TEXT`.                                   |
+| `resolay task update TASK`                  | Changes the fields you name. `--if-match VERSION` refuses a task that changed since.     |
+| `resolay comment list TASK`                 | Lists a task's comments, oldest first. `--type TYPE` keeps one type.                     |
+| `resolay comment create TASK`               | Posts a comment. Needs `--body TEXT` or `--body-file FILE`.                              |
+| `resolay status list --team KEY`            | Lists a team's statuses in order.                                                        |
 | `resolay view list`                         | Lists team views. `--team KEY` picks one team.                                           |
 | `resolay view get ID`                       | Prints one view.                                                                         |
 | `resolay view create --idempotency-key KEY` | Creates a view from JSON on standard input.                                              |
@@ -44,16 +52,45 @@ These commands call the API with the same variables as [`resolay mcp`](mcp.md#ov
 | `resolay initiative exclude ID TASK_ID`     | Excludes a task from an initiative.                                                      |
 | `resolay initiative create --project ID`    | Creates an initiative from JSON on standard input.                                       |
 | `resolay initiative update ID`              | Changes the fields in the JSON on standard input.                                        |
+| `resolay milestone list --project ID`       | Lists a project's milestones.                                                            |
+| `resolay milestone get ID`                  | Prints one milestone.                                                                    |
+| `resolay milestone create --project ID`     | Creates a milestone from JSON on standard input.                                         |
+| `resolay milestone update ID`               | Changes the fields in the JSON on standard input.                                        |
+| `resolay milestone tasks ID`                | Prints the counts and a page of the tasks that a milestone requires.                     |
+| `resolay milestone task ID TASK_ID`         | Prints a task and its place in a milestone.                                              |
+| `resolay milestone include ID TASK_ID`      | Adds a task to a milestone, restores an excluded one, or moves one with `--from`.        |
+| `resolay milestone exclude ID TASK_ID`      | Excludes a task from a milestone.                                                        |
+
+`TASK` is an identifier such as `ENG-42` or a task ID. `task list` takes the query parameters of `GET /api/v1/tasks` in the [OpenAPI document](api.md#openapi-document), written like `--updated-after`. `--team KEY` picks a team and `--project ID` a project, or `none` for tasks without one. Repeat `--status-type` for several types. An option that takes one value is refused when you give it twice. `--open`, `--blocked` and `--waiting` also have a negative form such as `--no-open`. This lists the open tasks that are with the caller:
+
+```sh
+resolay task list --holder me --open
+```
+
+`task create` and `task update` take the fields of the API, and `--help` lists their options. They name statuses, labels and members by ID. `--team KEY` picks the team of a new task. In `task update` it moves the task to that team, which gives it a new identifier, drops the labels of its old team and can change its status, assignee and delegate. An unknown or hidden key stops the command before it writes. This hands a task to the next holder:
+
+```sh
+resolay task update ENG-42 --if-match 7 --status "$STATUS_ID" --delegate "$REVIEWER_ID" \
+  --handoff-note-file note.md --idempotency-key eng-42-review
+```
+
+An omitted option changes nothing. `none` clears `--assignee`, `--delegate`, `--parent`, `--project`, `--due-on`, `--duplicate-of` and `--label`, and `--clear-description` clears the description. `--label` replaces all labels, so repeat it for each label to keep. `--pull-request 'URL TITLE'` links a pull request with an optional title.
+
+`--description-file`, `--handoff-note-file` and `--body-file` read UTF-8 text from a file, or from standard input with `-`. The shell then expands nothing in it. Empty or blank text is refused, also in `--description`.
 
 Add `--workspace` to a `view` command for [workspace views](api.md#workspace-views), which take no `--team`. Repeat `--state` for several states. `--archived` lists only archived projects. `--time-zone ZONE` sets the zone in which both `project` commands count overdue tasks.
 
-Planning is not available yet, so the `initiative` commands print a `503 planning-suspended` problem. `initiative create` and `initiative update` need `--idempotency-key KEY` and `--if-match ETAG`, quotes included: the `etag` of the whole `initiative list` answer to create, and of the initiative to update. The JSON has the fields of an [initiative](api.md#initiatives), which everyone who can open the project sees. A `notice` in the answer means that an earlier request with the same key saved it, and it may have changed since.
+`initiative create` and `initiative update` need `--idempotency-key KEY` and `--if-match ETAG`, quotes included: the `etag` of the whole `initiative list` answer to create, and of the initiative to update. The JSON has the fields of an [initiative](api.md#initiatives), which everyone who can open the project sees. A `notice` in the answer means that an earlier request with the same key saved it, and it may have changed since.
 
 `initiative tasks` takes `--bucket` with the name of a count, and `--team` and `--project` with IDs. [Remaining work](api.md#remaining-work) explains the counts and when a list is complete.
 
 To withdraw an initiative, pass `{"withdrawn": true}` to `initiative update`, and `{"withdrawn": false}` to reinstate it.
 
 `initiative include` and `initiative exclude` need `--idempotency-key KEY` and `--if-match ETAG`, with the `etag` that `initiative task` prints. See [what can be changed](api.md#change-what-an-initiative-requires).
+
+`milestone create` and `milestone update` take the same two options as those of an initiative, with the `etag` that `milestone list` or `milestone get` prints. The JSON has the fields of a [milestone](api.md#milestones). `milestone tasks` takes `--bucket` and `--team`.
+
+`milestone include` and `milestone exclude` take the same two options, with the `etag` that `milestone task` prints. To move a task, include it in the new milestone and name the old one with `--from MILESTONE_ID` and `--from-if-match ETAG`, the `etag` that `milestone task` prints for the old one. See [what can be changed](api.md#change-what-a-milestone-requires).
 
 Here `project` is a [project that teams share](api.md#projects-outcomes), which API version 1 names `outcome`. That version names a Team `project`, but the CLI names it `team`.
 
@@ -70,7 +107,7 @@ echo '{"name":"Now"}' | resolay view update "$VIEW_ID" --if-match 1
 
 The JSON has the fields of [team views](api.md#saved-views) or [workspace views](api.md#workspace-views). A workspace view has no `teamId`. Its `filter` changes only the conditions you name, while a team view's `filter` is replaced whole.
 
-Reading needs the `read` scope and saving needs `tasks:write`. As [over MCP](mcp.md#administrative-access), a key with `admin` acts as an ordinary member: it reaches only joined teams, and cannot share a workspace view or change a shared one. Only people can set `personalDisplay`.
+Reading needs the `read` scope, comments need `comments:write` and other writes need `tasks:write`. As [over MCP](mcp.md#administrative-access), a key with `admin` acts as an ordinary member: it reaches only joined teams, and cannot share a workspace view or change a shared one. Only people can set `personalDisplay`.
 
 | Exit | stdout           | stderr                                                                                   |
 | ---- | ---------------- | ---------------------------------------------------------------------------------------- |
@@ -78,4 +115,4 @@ Reading needs the `read` scope and saving needs `tasks:write`. As [over MCP](mcp
 | 1    | Nothing          | One line of JSON with a `title`. A server's refusal prints its [problem](api.md#errors). |
 | 2    | Nothing          | Text that says what to fix. The CLI sent no request.                                     |
 
-`"result":"unknown"` in an error means the change may have been saved, and the CLI does not try again. This follows a lost answer, a `408`, a `5xx`, or `409 idempotency-key-in-use` while an earlier request with that key still runs. Repeat a create, an `initiative update`, `include` or `exclude` with the same key and input within 24 hours, and it is saved only once. Before you repeat a `view update`, get the view again. A `412` error for a view carries the current `version`, and `retryAfterSeconds` says how long to wait when the server gives a time.
+`"result":"unknown"` in an error means the change may have been saved, and the CLI does not try again. This follows a lost answer, a `408`, a `5xx`, or `409 idempotency-key-in-use` while an earlier request with that key still runs. Repeat a create, a `task update`, an `initiative update`, a `milestone update`, `include` or `exclude` with the same key and input within 24 hours, and it is saved only once. Without `--idempotency-key`, every run of a task or comment command is a new write. Before you repeat a `view update`, get the view again. A `412` error for a view or a task carries the current `version`, and `retryAfterSeconds` says how long to wait when the server gives a time.
