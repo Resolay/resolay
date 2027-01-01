@@ -34,7 +34,7 @@ import {
   unconfirmed,
 } from "../api.ts";
 import { shortDay } from "../due.ts";
-import { initiativeQuery } from "../initiatives.ts";
+import { initiativeQuery, keepInitiativeDraft } from "../initiatives.ts";
 import { outcomeNotFound } from "../outcome-cache.ts";
 import { problemMessage } from "../problem-message.ts";
 import { useCommandHost } from "../shell/command-host.tsx";
@@ -101,6 +101,9 @@ function LoadedInitiative({ id }: { id: InitiativeId }) {
   });
   const [editing, setEditing] = useState(false);
   const writeTrigger = useWriteTrigger();
+  useEffect(() => {
+    if (outcomeNotFound(error)) keepInitiativeDraft(me.id, id);
+  }, [error, me.id, id]);
   if (outcomeNotFound(error)) return <NotFound />;
   const again = () => void refetch();
   if (error && (isProblem(error) || !data))
@@ -133,10 +136,6 @@ function LoadedInitiative({ id }: { id: InitiativeId }) {
               <InitiativeDialog
                 outcome={home}
                 base={data}
-                reload={async () => {
-                  const { data, isSuccess } = await refetch();
-                  return isSuccess ? (data ?? undefined) : undefined;
-                }}
                 onClose={() => setEditing(false)}
               />
             )}
@@ -205,7 +204,6 @@ function AddTask({
     gcTime: 0,
   });
   const taken = new Set(required.data?.map((task) => task.id));
-  const failed = [tasks, required].filter((read) => read.isError && !read.data);
   return (
     <DialogContent title="Add task">
       <TaskChoices
@@ -216,10 +214,8 @@ function AddTask({
           )
         }
         retry={
-          failed.length
-            ? () => {
-                for (const read of failed) void read.refetch();
-              }
+          (tasks.isError && !tasks.data) || (required.isError && !required.data)
+            ? () => void Promise.all([tasks.refetch(), required.refetch()])
             : undefined
         }
         empty="The initiative already requires every task of its project."
@@ -314,18 +310,19 @@ function RemainingWork({
       if (!error) announce(`${change.done} ${change.task.identifier}.`, true);
     },
   });
+  const [from, setFrom] = useState<{ row: number }>();
   useLayoutEffect(() => {
-    const change = save.variables;
-    if (save.isPending || !change) return;
-    if (document.activeElement !== document.body) return;
+    if (!from || save.isPending || document.activeElement !== document.body)
+      return;
     const links = document.querySelectorAll<HTMLElement>("[data-work-row]");
-    (
-      links[Math.min(change.from, links.length - 1)] ?? heading.current
-    )?.focus();
-  }, [save.isPending, save.variables]);
+    (links[Math.min(from.row, links.length - 1)] ?? heading.current)?.focus();
+  }, [from, save.isPending]);
   const send = (change: TaskChange) => {
-    if (!save.isPending) save.mutate(change);
+    if (save.isPending) return;
+    setFrom({ row: change.from });
+    save.mutate(change);
   };
+  const change = save.variables;
   const search = useSearch({ from: "/app/initiative/$id" });
   const shown = shownBucket.parse(search.show);
   const options = workQuery(me.id, id, shown);
@@ -337,13 +334,6 @@ function RemainingWork({
   useEffect(() => {
     if (moved) void client.resetQueries({ queryKey: options.queryKey });
   });
-  const [added, setAdded] = useState<{ from: number }>();
-  useLayoutEffect(() => {
-    if (added && document.activeElement === document.body)
-      document
-        .querySelectorAll<HTMLElement>("[data-work-row]")
-        [added.from]?.focus();
-  }, [added]);
   const { error, isFetchNextPageError } = list;
   const denied = deniesWork(error);
   const failure = error &&
@@ -418,12 +408,26 @@ function RemainingWork({
             )}
           </Dialog>
         )}
-        {save.error && save.variables && (
-          <TaskRefusal
-            change={save.variables}
-            error={save.error}
-            retry={send}
-          />
+        {save.error && change && (
+          <FormAlert>
+            {unconfirmed(save.error) &&
+            !isProblem(save.error, "planning-suspended") ? (
+              change.headers ? (
+                <>
+                  It’s unclear whether {change.task.identifier} was{" "}
+                  {change.done.toLowerCase()}.{" "}
+                  <Button onClick={() => send(change)}>Try again</Button>
+                </>
+              ) : (
+                `${change.task.identifier} could not be read, so nothing was saved. Choose again.`
+              )
+            ) : isProblem(save.error, "precondition-failed") ? (
+              `${change.task.identifier} changed meanwhile, so nothing was saved. Check it, then choose again.`
+            ) : (
+              (refusal(save.error, "task or the initiative") ??
+              problemMessage(save.error))
+            )}
+          </FormAlert>
         )}
         {failure ||
           (!latest || moved ? (
@@ -452,9 +456,9 @@ function RemainingWork({
             aria-disabled={list.isFetching}
             onClick={async (event) => {
               const focused = document.activeElement === event.currentTarget;
-              const from = tasks.length;
+              const row = tasks.length;
               const next = await list.fetchNextPage({ cancelRefetch: false });
-              if (focused && !next.hasNextPage) setAdded({ from });
+              if (focused && !next.hasNextPage) setFrom({ row });
             }}
           >
             Load more
@@ -462,36 +466,6 @@ function RemainingWork({
         )}
       </Section>
     </>
-  );
-}
-
-function TaskRefusal({
-  change,
-  error,
-  retry,
-}: {
-  change: TaskChange;
-  error: Error;
-  retry: (change: TaskChange) => void;
-}) {
-  const { identifier } = change.task;
-  const unclear =
-    change.headers &&
-    unconfirmed(error) &&
-    !isProblem(error, "planning-suspended");
-  return (
-    <FormAlert>
-      {unclear ? (
-        <>
-          It’s unclear whether {identifier} was {change.done.toLowerCase()}.{" "}
-          <Button onClick={() => retry(change)}>Try again</Button>
-        </>
-      ) : isProblem(error, "precondition-failed") ? (
-        `${identifier} changed meanwhile, so nothing was saved. Check it, then choose again.`
-      ) : (
-        (refusal(error, "task or the initiative") ?? problemMessage(error))
-      )}
-    </FormAlert>
   );
 }
 

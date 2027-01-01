@@ -44,10 +44,6 @@ export function Initiatives({
               <InitiativeDialog
                 outcome={outcome}
                 base={data}
-                reload={async () => {
-                  const { data, isSuccess } = await list.refetch();
-                  return isSuccess ? (data ?? undefined) : undefined;
-                }}
                 onClose={() => setCreating(false)}
               />
             )}

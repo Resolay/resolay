@@ -13,6 +13,7 @@ import {
   problemType,
   type RequiredWorkPage,
   type RequiredWorkTask,
+  type UpdateInitiative,
   updateInitiativeRoute,
   visibleWorkNotice,
 } from "@resolay/schema";
@@ -464,7 +465,12 @@ async function savedInitiative() {
   });
   const params = { id: saved.id };
   const read = () => api.request(getInitiativeRoute, { params });
-  return { ...fixture, saved, params, read, path: `/initiative/${saved.id}` };
+  const changeByAnother = async (body: UpdateInitiative) => {
+    const { etag } = await read();
+    const headers = { "idempotency-key": idempotencyKey(), "if-match": etag };
+    return api.request(updateInitiativeRoute, { params, headers, body });
+  };
+  return { ...fixture, read, changeByAnother, path: `/initiative/${saved.id}` };
 }
 
 const editDialog = (page: Page) =>
@@ -482,16 +488,12 @@ test("edits an initiative that someone else changed meanwhile", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  const { api, saved, params, read, path } = await savedInitiative();
+  const { api, read, changeByAnother, path } = await savedInitiative();
   await openSignedIn(page, api, path);
   await rename(page, "Open the first pilot");
   const dialog = editDialog(page);
   await expect(dialog.getByRole("checkbox")).toHaveCount(0);
-  await api.request(updateInitiativeRoute, {
-    params,
-    headers: { "idempotency-key": idempotencyKey(), "if-match": saved.etag },
-    body: { targetOn: "2031-06-30" },
-  });
+  await changeByAnother({ targetOn: "2031-06-30" });
   await saveEdit(page);
   await expect(dialog.getByRole("alert")).toContainText(
     "This initiative changed, so nothing was saved.",
@@ -499,6 +501,13 @@ test("edits an initiative that someone else changed meanwhile", async ({
   await expect(dialog.getByLabel("Name")).toHaveValue("Open the first pilot");
   await expect(dialog.getByLabel("Target date")).toHaveValue("2031-06-30");
   await expectNoHorizontalScroll(page);
+  await changeByAnother({ name: "Open the other pilot" });
+  await page.reload();
+  await page.getByRole("button", { name: "Edit", exact: true }).press("Enter");
+  await saveEdit(page);
+  await expect(dialog.getByRole("alert")).toContainText(
+    "Name is now: Open the other pilot",
+  );
   await saveEdit(page);
   await expect(
     page.getByRole("heading", { name: "Open the first pilot" }),

@@ -6,6 +6,7 @@ import {
   meRoute,
   type Outcome,
   type Task,
+  type UpdateInitiative,
   updateInitiativeRoute,
 } from "@resolay/schema";
 import { idempotencyKey, isProblem } from "@resolay/sdk";
@@ -69,18 +70,16 @@ export function refusal(error: unknown, missing: string) {
   return undefined;
 }
 
-export function TaskChoices<
-  Choice extends Pick<Task, "id" | "identifier" | "title">,
->({
+export function TaskChoices({
   choices,
   retry,
   empty,
   children,
 }: {
-  choices: Choice[] | undefined;
+  choices: Task[] | undefined;
   retry: (() => void) | undefined;
   empty: string;
-  children: (task: Choice) => ReactNode;
+  children: (task: Task) => ReactNode;
 }) {
   const [filter, setFilter] = useState("");
   if (retry)
@@ -125,12 +124,10 @@ export function TaskChoices<
 export function InitiativeDialog({
   outcome,
   base,
-  reload,
   onClose,
 }: {
   outcome: Outcome;
   base: ShownInitiatives | Initiative;
-  reload: () => Promise<ShownInitiatives | Initiative | undefined>;
   onClose: () => void;
 }) {
   const client = useQueryClient();
@@ -235,10 +232,16 @@ export function InitiativeDialog({
         invalidateOutcomeProgress(client, session, home);
         return;
       }
-      const latest = await reload();
+      const { queryKey } = id
+        ? initiativeQuery(me.id, id)
+        : initiativesQuery(me.id, home);
+      const latest = await client
+        .refetchQueries({ queryKey }, { throwOnError: true })
+        .then(() => client.getQueryData(queryKey))
+        .catch(() => undefined);
       if (!latest || !session.isCurrent()) return;
       setSeen(latest);
-      keep({ ...refused, tag: undefined, unclear: undefined });
+      keep({ ...refused, tag: latest.etag, unclear: undefined });
     },
   });
 
@@ -247,23 +250,23 @@ export function InitiativeDialog({
     keepInitiativeDraft(me.id, form);
     onClose();
   };
+  const { name, goal, targetOn } = values;
+  const mine = { name, goal, ownerId: ownerId as ActorId, targetOn };
+  const differs = (field: keyof typeof mine) =>
+    mine[field] !== current?.[field];
+  const fields = [
+    ["name", "Name", current?.name],
+    ["goal", "Goal", current?.goal],
+    ["ownerId", "Owner", current && actorName(current.ownerId)],
+    ["targetOn", "Target date", current && shortDay(current.targetOn, today)],
+  ] as const;
   const submit = () => {
-    const { name, goal, targetOn } = values;
-    const owner = ownerId as ActorId;
+    const edit: UpdateInitiative = { ...mine };
+    for (const [field] of fields)
+      if (!differs(field) && !(unclear && field in draft)) delete edit[field];
     const body = current
-      ? {
-          ...(name !== current.name && { name }),
-          ...(goal !== current.goal && { goal }),
-          ...(owner !== current.ownerId && { ownerId: owner }),
-          ...(targetOn !== current.targetOn && { targetOn }),
-        }
-      : {
-          name,
-          goal,
-          ownerId: owner,
-          targetOn,
-          taskIds: picked.map(({ id }) => id),
-        };
+      ? edit
+      : { ...mine, taskIds: picked.map(({ id }) => id) };
     if (!draft.sent && !Object.keys(body).length) return discard();
     const ready = {
       ...draft,
@@ -291,19 +294,6 @@ export function InitiativeDialog({
     const what = id ? "your changes" : "this initiative";
     if (window.confirm(`Discard ${what}?`)) discard();
   };
-  const differences = current
-    ? [
-        [values.name !== current.name, "Name", current.name],
-        [values.goal !== current.goal, "Goal", current.goal],
-        [ownerId !== current.ownerId, "Owner", actorName(current.ownerId)],
-        [
-          values.targetOn !== current.targetOn,
-          "Target date",
-          shortDay(current.targetOn, today),
-        ],
-      ]
-    : [];
-
   return (
     <DialogContent
       title={id ? "Edit initiative" : "Create initiative"}
@@ -434,10 +424,10 @@ export function InitiativeDialog({
                         {name}
                       </li>
                     ))
-                  : differences.map(
-                      ([differs, label, now]) =>
-                        differs && (
-                          <li key={String(label)} className="wrap-anywhere">
+                  : fields.map(
+                      ([field, label, now]) =>
+                        differs(field) && (
+                          <li key={field} className="wrap-anywhere">
                             {label} is now: {now}
                           </li>
                         ),
