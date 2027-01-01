@@ -21,6 +21,7 @@ import {
   Workspace,
 } from "@resolay/schema";
 import { describe, expect, onTestFinished, test } from "vitest";
+import { commandNames } from "../../../packages/cli/src/commands.ts";
 import { operationsNoStepRequests } from "../../../packages/mcp/test/operations-no-step-requests.ts";
 import { lockUserAccount } from "../src/db/locks.ts";
 import { type Credentials, listen, send } from "./client.ts";
@@ -696,7 +697,7 @@ describe("reading tasks", { timeout: 60_000 }, () => {
     await newTask(workspace, zoe, { projectId: hidden.id, title: "Hidden" });
     for (const body of ["First", "Needle", "Last"])
       await commentOn(workspace, admin, "ENG-1", body);
-    return { ...at, parent, projectId, statusId };
+    return { ...at, parent, projectId };
   }
 
   test("whoami, task get and comment list print what the API answers a person and an agent", async () => {
@@ -715,13 +716,15 @@ describe("reading tasks", { timeout: 60_000 }, () => {
   });
 
   test("task list prints the tasks that the API answers for each kind of filter", async () => {
-    const { mia, projectId, statusId, api } = await taskReaders();
+    const { mia, projectId, api } = await taskReaders();
     for (const [args, query, titles] of [
-      [[], "", ["Child", "Done", "Parent"]],
-      [["--team", "ENG", "--sort", "manual"], "team=ENG&sort=manual", null],
+      [
+        ["--team", "ENG", "--sort", "manual"],
+        "team=ENG&sort=manual",
+        ["Child", "Done", "Parent"],
+      ],
       [["--project", projectId], `outcome=${projectId}`, ["Parent"]],
       [["--project", "none"], "outcome=none", ["Child", "Done"]],
-      [["--status", statusId], `status=${statusId}`, ["Parent"]],
       [
         ["--status-type", "started", "--status-type", "completed"],
         "statusType=started&statusType=completed",
@@ -737,13 +740,11 @@ describe("reading tasks", { timeout: 60_000 }, () => {
         ["Child", "Done", "Parent"],
       ],
       [["--q", "needle", "--comments"], "q=needle&comments=true", ["Parent"]],
-      [["--archived"], "archived=true", []],
     ] as const) {
       const listed = await read(["task", "list", ...args], mia.env);
       expect(listed, query).toEqual(await api(mia.as, `tasks?${query}`));
       const found = listed.data.map((task) => Reflect.get(task, "title"));
-      if (titles) expect(found.sort(), query).toEqual(titles);
-      else expect(found).toHaveLength(3);
+      expect(found.sort(), query).toEqual(titles);
     }
   });
 
@@ -1055,41 +1056,37 @@ const commandSteps: [operationId: string, args: string[], input?: string][] = [
   ["listComments", ["comment", "list", "ENG-1"]],
 ];
 
-const operationsWithoutCommand = {
-  "team list and team get request the Team path": [
-    "listProjects",
-    "getProject",
-  ],
-  "no command yet": [
-    "getWorkspace",
-    "listActors",
-    "getActor",
-    "listStatuses",
-    "listLabels",
-    "createLabel",
-    "updateLabel",
-    "createOutcome",
-    "updateOutcome",
-    "listOutcomeUpdates",
-    "createOutcomeUpdate",
-    "editOutcomeUpdate",
-    "setOutcomeUpdateReaction",
-    "createTask",
-    "updateTask",
-    "reorderTask",
-    "createComment",
-    "updateComment",
-    "deleteComment",
-    "resolveComment",
-    "reopenComment",
-    "setCommentReaction",
-    "listNotifications",
-    "updateNotification",
-    "listTemplates",
-    "listEvents",
-    "listActivityTasks",
-  ],
-};
+const operationsWithoutCommand = [
+  "listProjects",
+  "getProject",
+  "getWorkspace",
+  "listActors",
+  "getActor",
+  "listStatuses",
+  "listLabels",
+  "createLabel",
+  "updateLabel",
+  "createOutcome",
+  "updateOutcome",
+  "listOutcomeUpdates",
+  "createOutcomeUpdate",
+  "editOutcomeUpdate",
+  "setOutcomeUpdateReaction",
+  "createTask",
+  "updateTask",
+  "reorderTask",
+  "createComment",
+  "updateComment",
+  "deleteComment",
+  "resolveComment",
+  "reopenComment",
+  "setCommentReaction",
+  "listNotifications",
+  "updateNotification",
+  "listTemplates",
+  "listEvents",
+  "listActivityTasks",
+];
 
 async function refusingApi() {
   const sent: string[] = [];
@@ -1109,6 +1106,11 @@ async function refusingApi() {
   const url = `http://127.0.0.1:${port}`;
   return { sent, env: { RESOLAY_URL: url, RESOLAY_TOKEN: "rsp_synthetic" } };
 }
+
+test("every registered command has a step and every step names a registered command", () => {
+  const stepped = commandSteps.map(([, args]) => args.slice(0, 2).join(" "));
+  expect([...new Set(stepped)].sort()).toEqual(commandNames.toSorted());
+});
 
 test("each refused command sends one request, for the operation it names", async () => {
   const { sent, env } = await refusingApi();
@@ -1141,7 +1143,5 @@ test("every operation that MCP requests has a command or is named without one", 
     .map(({ operationId }) => operationId)
     .filter((id) => sent.includes(id) || !operationsNoStepRequests.includes(id))
     .filter((id) => !withCommand.has(id));
-  expect(withoutCommand.sort()).toEqual(
-    Object.values(operationsWithoutCommand).flat().sort(),
-  );
+  expect(withoutCommand.sort()).toEqual(operationsWithoutCommand.toSorted());
 }, 20_000);

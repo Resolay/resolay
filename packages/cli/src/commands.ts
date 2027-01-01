@@ -227,6 +227,8 @@ const commands = new Map<string, (args: string[]) => Call | Promise<Call>>([
   ...taskCommands,
 ]);
 
+export const commandNames = [...commands.keys()];
+
 function jsonLine(value: unknown): string {
   const json = JSON.stringify(value).replace(
     /[\u007f-\u009f\u2028\u2029\p{Bidi_Control}]/gu,
