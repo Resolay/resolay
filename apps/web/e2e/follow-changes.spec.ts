@@ -4,6 +4,7 @@ import {
   createProjectRoute,
   createTaskRoute,
   getTaskRoute,
+  listNotificationsRoute,
   listStatusesRoute,
   setProjectMemberRoute,
   type UpdateTask,
@@ -212,6 +213,14 @@ test("My tasks and the Inbox show an assignment by another person", async ({
   ).toBeVisible();
   const next = await create("Order the sand");
   await change(next.identifier, { assigneeId: reader.user.id });
+  await expect
+    .poll(async () => {
+      const { data } = await reader.api.request(listNotificationsRoute, {
+        query: {},
+      });
+      return data.map(({ task }) => task.id);
+    })
+    .toContain(next.id);
   await nextChangeCheck(page);
   await expect(
     rows.getByRole("link", { name: "Order the sand" }),
