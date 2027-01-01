@@ -304,22 +304,35 @@ for (const { choice, result } of [
 test("a save that is refused before the page has read the newer text keeps the person's text and shows the newer one", async ({
   page,
 }) => {
-  const { save, stored } = await ownComment(page);
+  const { id, path, save, stored } = await ownComment(page);
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller);
   await startEdit(page);
   await editor(page).fill(two);
   const reads = Promise.withResolvers<void>();
-  await page.route("**/api/v1/tasks/*/timeline*", async (route) => {
-    await reads.promise;
+  let refused = false;
+  let workerReadArrived = false;
+  await page.context().route(`**/api/v1${path}/timeline`, async (route) => {
+    if (route.request().method() === "GET") {
+      if (refused) workerReadArrived ||= !!route.request().serviceWorker();
+      await reads.promise;
+    }
     await route.fallback();
   });
-  await save(friday);
-  const answer = page.waitForResponse(
-    (response) => response.request().method() === "PATCH",
-  );
-  await button(page, "Save").click();
-  expect((await answer).status()).toBe(412);
-  await expect(editor(page)).toHaveText(two);
-  reads.resolve();
+  try {
+    await save(friday);
+    const answer = page.waitForResponse((response) => {
+      if (!isSave(response) || !response.url().endsWith(`/comments/${id}`))
+        return false;
+      refused = response.status() === 412;
+      return true;
+    });
+    await button(page, "Save").click();
+    expect((await answer).status()).toBe(412);
+    await expect.poll(() => workerReadArrived).toBe(true);
+    await expect(editor(page).filter({ visible: true })).toHaveText(two);
+  } finally {
+    reads.resolve();
+  }
   await expect(own(page).getByRole("alert")).toContainText(friday);
   await expect(editor(page)).toHaveText(two);
   expect(await stored()).toBe(friday);
