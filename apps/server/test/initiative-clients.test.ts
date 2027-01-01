@@ -2,11 +2,6 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { text } from "node:stream/consumers";
-import { fileURLToPath } from "node:url";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import {
   Initiative,
   InitiativeList,
@@ -21,64 +16,27 @@ import { expect, onTestFinished, test, vi } from "vitest";
 import { appFor, listen, publicUrl, send } from "./client.ts";
 import { personalToken, setUpWorkspace } from "./fixtures.ts";
 import { initiativeOf, planningWorld } from "./initiative-fixtures.ts";
+import {
+  at,
+  clientsOf,
+  resourceAnswer,
+  source,
+  toolAnswer,
+} from "./planning-clients.ts";
 import { refused } from "./task-fixtures.ts";
 
-const source = "--conditions=@resolay/source";
-const at = (path: string) => fileURLToPath(new URL(path, import.meta.url));
-const resolay = [source, at("../../../packages/cli/src/main.ts")];
 const scopes = ["read", "tasks:write"];
-
-function clientsOf(url: string, token: string) {
-  const env = { RESOLAY_URL: url, RESOLAY_TOKEN: token };
-  const cli = async (args: string[], input?: object) => {
-    const child = spawn(process.execPath, [...resolay, "initiative", ...args], {
-      env,
-    });
-    child.stdin.end(JSON.stringify(input));
-    const [stdout, stderr] = await Promise.all([
-      text(child.stdout),
-      text(child.stderr),
-      once(child, "close"),
-    ]);
-    return JSON.parse(stdout || stderr) as unknown;
-  };
-  const connect = async (endpoint: "stdio" | "/mcp" | "/mcp/readonly") => {
-    const mcp = new Client({ name: "test", version: "0.0.0" });
-    await mcp.connect(
-      endpoint === "stdio"
-        ? new StdioClientTransport({
-            command: process.execPath,
-            args: [...resolay, "mcp"],
-            env,
-            stderr: "pipe",
-          })
-        : new StreamableHTTPClientTransport(new URL(endpoint, url), {
-            requestInit: { headers: { authorization: `Bearer ${token}` } },
-          }),
-    );
-    onTestFinished(() => mcp.close());
-    return mcp;
-  };
-  return { cli, connect };
-}
-
-async function toolAnswer(mcp: Client, name: string, args: object) {
-  const answer = await mcp.callTool({ name, arguments: { ...args } });
-  expect(answer.isError, JSON.stringify(answer.content)).toBeFalsy();
-  return answer.structuredContent;
-}
-
-async function resourceAnswer(mcp: Client, uri: string) {
-  const [content] = (await mcp.readResource({ uri })).contents;
-  return JSON.parse(content && "text" in content ? content.text : "");
-}
 
 test("REST, the CLI, the MCP tools and the MCP resources give the same initiatives", {
   timeout: 60_000,
 }, async () => {
   const w = await planningWorld();
   const as = await personalToken(w.workspace, w.mia, scopes);
-  const { cli, connect } = clientsOf(await listen(w.workspace.app), as.secret);
+  const { cli, connect } = clientsOf(
+    await listen(w.workspace.app),
+    as.secret,
+    "initiative",
+  );
   const [stdio, http, readonly] = await Promise.all([
     connect("stdio"),
     connect("/mcp"),
@@ -148,7 +106,11 @@ test("REST, the CLI, the MCP tool and the MCP resource give the same tasks and c
     "update required_task set included = false where task_id = $1",
     [w.tasks.mail],
   );
-  const { cli, connect } = clientsOf(await listen(w.workspace.app), as.secret);
+  const { cli, connect } = clientsOf(
+    await listen(w.workspace.app),
+    as.secret,
+    "initiative",
+  );
   const clients = await Promise.all([
     connect("stdio"),
     connect("/mcp"),
@@ -214,7 +176,11 @@ test("REST, the CLI and the MCP tools change and give the same task of an initia
     201,
   );
   const taskId = w.tasks.mail;
-  const { cli, connect } = clientsOf(await listen(w.workspace.app), as.secret);
+  const { cli, connect } = clientsOf(
+    await listen(w.workspace.app),
+    as.secret,
+    "initiative",
+  );
   const [stdio, http] = await Promise.all([connect("stdio"), connect("/mcp")]);
   const target = { initiativeId: id, taskId };
   const agreed = async () => {
@@ -248,7 +214,11 @@ test("REST, the CLI and MCP edit an initiative with the same result", {
 }, async () => {
   const w = await planningWorld();
   const as = await personalToken(w.workspace, w.mia, scopes);
-  const { cli, connect } = clientsOf(await listen(w.workspace.app), as.secret);
+  const { cli, connect } = clientsOf(
+    await listen(w.workspace.app),
+    as.secret,
+    "initiative",
+  );
   const [stdio, http] = await Promise.all([connect("stdio"), connect("/mcp")]);
   const created = await w.create(as, await w.setTag(as), "creation");
   const item = initiativeOf(created, 201);
@@ -323,7 +293,11 @@ test("the server that serve starts creates and lists initiatives", {
 }, async () => {
   const w = await planningWorld();
   const as = await personalToken(w.workspace, w.mia, scopes);
-  const { cli } = clientsOf(await startServer(w.workspace.url), as.secret);
+  const { cli } = clientsOf(
+    await startServer(w.workspace.url),
+    as.secret,
+    "initiative",
+  );
   const list = async () =>
     InitiativeList.parse(await cli(["list", "--project", w.home]));
   const { etag } = await list();
@@ -367,7 +341,7 @@ test("an app with planning closed refuses every planning operation", {
     refused(await ask({ as }), "planning-suspended");
   }
 
-  const { cli } = clientsOf(await listen(app), as.secret);
+  const { cli } = clientsOf(await listen(app), as.secret, "initiative");
   const id = "00000000-0000-7000-8000-000000000000";
   const failure = await cli(
     [
