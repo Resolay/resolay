@@ -59,23 +59,6 @@ export function keepInitiativeDraft(
 
 export type ShownInitiatives = { rows: Initiative[]; etag: string };
 
-const closedKey = "resolay-planning-closed";
-
-export function planningWasClosed() {
-  try {
-    return localStorage.getItem(closedKey) !== null;
-  } catch {
-    return false;
-  }
-}
-
-function rememberPlanning(closed: boolean) {
-  try {
-    if (closed) localStorage.setItem(closedKey, "true");
-    else localStorage.removeItem(closedKey);
-  } catch {}
-}
-
 function nullWhenSuspended(error: unknown): null {
   if (isProblem(error, "planning-suspended")) return null;
   throw error;
@@ -110,7 +93,6 @@ export const initiativesQuery = (person: ActorId, home: OutcomeId) =>
       const shown = await readInitiatives(home, signal).catch(
         nullWhenSuspended,
       );
-      rememberPlanning(shown === null);
       if (shown === null)
         client.setQueriesData(
           { queryKey: ["initiatives", person, "list"] },

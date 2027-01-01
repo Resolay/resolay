@@ -203,8 +203,18 @@ test("does not deny an earlier save after an edit", async ({ page }) => {
   const alert = dialogOf(page).getByRole("alert");
   await expect(alert).toContainText("It’s unclear");
   await dialogOf(page).getByLabel("Name").fill("Open the first pilot");
+  await page.route(
+    "**/api/v1/outcomes/*/initiatives*",
+    (route) =>
+      route.request().method() === "GET"
+        ? route.abort("connectionreset")
+        : route.fallback(),
+    { times: 2 },
+  );
   await save(page).click();
   await expect(alert).toContainText("Your earlier save may be in this list.");
+  await expect(alert.getByRole("listitem")).toHaveCount(0);
+  await save(page).click();
   await expect(alert.getByRole("listitem")).toHaveText(["Open the pilot"]);
   await expect(alert).not.toContainText("was not saved");
   expect(planning.saved).toHaveLength(1);

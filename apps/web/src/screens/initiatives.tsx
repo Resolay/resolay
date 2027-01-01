@@ -4,7 +4,7 @@ import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { meQuery, networkFailures } from "../api.ts";
 import { shortDay } from "../due.ts";
-import { initiativesQuery, planningWasClosed } from "../initiatives.ts";
+import { initiativesQuery } from "../initiatives.ts";
 import { ActorLink } from "../ui/actor-name.tsx";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogTrigger } from "../ui/dialog.tsx";
@@ -29,7 +29,7 @@ export function Initiatives({
   const [creating, setCreating] = useState(false);
   const list = useQuery(initiativesQuery(me.id, outcome.id));
   const { data, error } = list;
-  if (data === null || (!data && planningWasClosed())) return null;
+  if (data === null) return null;
   const failed = error && !(data && networkFailures.has(error));
   return (
     <section aria-labelledby="project-initiatives" className="mt-6">
@@ -47,7 +47,10 @@ export function Initiatives({
                 outcome={outcome}
                 members={members}
                 list={data}
-                reload={async () => (await list.refetch()).data ?? undefined}
+                reload={async () => {
+                  const { data, isSuccess } = await list.refetch();
+                  return isSuccess ? (data ?? undefined) : undefined;
+                }}
                 onClose={() => setCreating(false)}
               />
             )}
