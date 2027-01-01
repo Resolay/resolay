@@ -228,12 +228,7 @@ export function routeCommand<R extends ContractRoute, Input>(
       body: undefined,
       team: undefined,
       ...(body
-        ? await inputOf(
-            body,
-            headers ?? request.headers ?? empty,
-            args,
-            more,
-          )
+        ? await inputOf(body, headers ?? request.headers ?? empty, args, more)
         : queryIn(
             (fields ?? request.query ?? empty) as z.ZodObject,
             args,
@@ -244,10 +239,7 @@ export function routeCommand<R extends ContractRoute, Input>(
     if (positionals.length !== names.length)
       throw new UsageError(`This takes ${names.length} ID argument(s).`);
     const pairs = names.map((name, at) => [name, positionals[at]]);
-    const params = checked(
-      request.params ?? empty,
-      Object.fromEntries(pairs),
-    );
+    const params = checked(request.params ?? empty, Object.fromEntries(pairs));
     return async (client) => {
       const input = place
         ? await place(client, given.body as Input, team)
