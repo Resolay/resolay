@@ -7,6 +7,7 @@ import {
   listInitiativesRoute,
   type OutcomeId,
   type TaskId,
+  type UpdateInitiative,
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import { queryOptions } from "@tanstack/react-query";
@@ -21,7 +22,7 @@ export type InitiativeDraft = {
   taskIds: TaskId[];
   tag?: string | undefined;
   unclear?: boolean | undefined;
-  sent?: { key: string; body: CreateInitiative } | undefined;
+  sent?: { key: string; body: CreateInitiative | UpdateInitiative } | undefined;
 };
 
 export const emptyInitiative: InitiativeDraft = {
@@ -32,24 +33,24 @@ export const emptyInitiative: InitiativeDraft = {
   taskIds: [],
 };
 
-const slot = (home: OutcomeId) => `initiative/${home}`;
+const slot = (form: OutcomeId | InitiativeId) => `initiative/${form}`;
 
 export function keptInitiativeDraft(
   person: ActorId,
-  home: OutcomeId,
-): InitiativeDraft | undefined {
+  form: OutcomeId | InitiativeId,
+): Partial<InitiativeDraft> | undefined {
   const kept = projectDrafts(person).find(
-    ({ projectSlot }) => projectSlot === slot(home),
+    ({ projectSlot }) => projectSlot === slot(form),
   );
   return kept && JSON.parse(kept.value);
 }
 
 export function keepInitiativeDraft(
   person: ActorId,
-  home: OutcomeId,
-  draft?: InitiativeDraft,
+  form: OutcomeId | InitiativeId,
+  draft?: Partial<InitiativeDraft>,
 ) {
-  const projectSlot = slot(home);
+  const projectSlot = slot(form);
   keepProjectDraft(
     person,
     projectSlot,
