@@ -40,8 +40,6 @@ const expiredEnrollment = answered("validation", {
   ],
 });
 
-const writes: TwoFactorWrite[] = ["start", "enable", "regenerate", "disable"];
-
 describe("display", () => {
   test("the setup key reads in groups of four", () => {
     expect(groupedSetupKey("JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXQ")).toBe(
@@ -77,49 +75,52 @@ describe("display", () => {
 });
 
 describe("showsTwoFactorBanner", () => {
-  test("only the break-glass admin with two-factor authentication off sees the banner", () => {
-    expect(showsTwoFactorBanner({ breakGlass: true }, { enabled: false })).toBe(
-      true,
-    );
-    expect(showsTwoFactorBanner({ breakGlass: true }, { enabled: true })).toBe(
-      false,
-    );
-    expect(
-      showsTwoFactorBanner({ breakGlass: false }, { enabled: false }),
-    ).toBe(false);
-  });
-
-  test("the banner waits for the two-factor status instead of guessing", () => {
-    expect(showsTwoFactorBanner({ breakGlass: true }, undefined)).toBe(false);
+  test.each([
+    ["the break-glass admin with it off", true, { enabled: false }, true],
+    ["the break-glass admin with it on", true, { enabled: true }, false],
+    ["another person with it off", false, { enabled: false }, false],
+    ["an unknown status, not guessed", true, undefined, false],
+  ])("for %s, shows: %s", (_, breakGlass, status, shown) => {
+    expect(showsTwoFactorBanner({ breakGlass }, status)).toBe(shown);
   });
 });
 
 describe("refusalOf", () => {
-  test("no error shows no refusal", () => {
-    expect(writes.map((write) => refusalOf(write, null))).toEqual([
-      null,
-      null,
-      null,
-      null,
-    ]);
+  const wrongCode =
+    "Wrong code. Enter the code your authenticator app shows now.";
+  const tooLong = answered("validation", {
+    errors: [{ in: "body", pointer: "/code", detail: "Too long." }],
   });
+  const offline = new Error("You're offline.");
+  const wrong = wrongCredentials;
+  const busy = tooManyAttempts;
+  const wrongPassword = { kind: "field", message: "Wrong password." };
+  const wrongNow = { kind: "field", message: wrongCode };
+  const wrongOrRecovery = {
+    kind: "field",
+    message: "Wrong code. Enter a current code or an unused recovery code.",
+  };
+  const typed = { kind: "field", message: "Too long." };
+  const stillBusy = { kind: "error", error: busy };
+  const stillOffline = { kind: "error", error: offline };
 
-  test("wrong credentials show on the field, as a wrong password while starting and as a wrong code after", () => {
-    expect(writes.map((write) => refusalOf(write, wrongCredentials))).toEqual([
-      { kind: "field", message: "Wrong password." },
-      {
-        kind: "field",
-        message: "Wrong code. Enter the code your authenticator app shows now.",
-      },
-      {
-        kind: "field",
-        message: "Wrong code. Enter the code your authenticator app shows now.",
-      },
-      {
-        kind: "field",
-        message: "Wrong code. Enter a current code or an unused recovery code.",
-      },
-    ]);
+  test.each<[TwoFactorWrite, string, Error | null, object | null]>([
+    ["start", "no error", null, null],
+    ["enable", "no error", null, null],
+    ["regenerate", "no error", null, null],
+    ["disable", "no error", null, null],
+    ["start", "wrong", wrong, wrongPassword],
+    ["enable", "wrong", wrong, wrongNow],
+    ["regenerate", "wrong", wrong, wrongNow],
+    ["disable", "wrong", wrong, wrongOrRecovery],
+    ["disable", "typed field", tooLong, typed],
+    ["start", "too many", busy, stillBusy],
+    ["enable", "too many", busy, stillBusy],
+    ["regenerate", "too many", busy, stillBusy],
+    ["disable", "too many", busy, stillBusy],
+    ["regenerate", "being offline", offline, stillOffline],
+  ])("%s answers %s", (write, _, error, refusal) => {
+    expect(refusalOf(write, error)).toEqual(refusal);
   });
 
   test("an expired enrollment stops the setup, which says to start again", () => {
@@ -189,29 +190,6 @@ describe("statusAfter", () => {
       enabled: false,
       createdAt: null,
       recoveryCodesRemaining: 0,
-    });
-  });
-});
-
-describe("refusalOf for typed fields", () => {
-  test("the server's detail about the typed field shows on that field", () => {
-    const tooLong = answered("validation", {
-      errors: [{ in: "body", pointer: "/code", detail: "Too long." }],
-    });
-    expect(refusalOf("disable", tooLong)).toEqual({
-      kind: "field",
-      message: "Too long.",
-    });
-  });
-
-  test("anything else, such as too many attempts, falls through to the error alert", () => {
-    expect(
-      writes.map((write) => refusalOf(write, tooManyAttempts)?.kind),
-    ).toEqual(["error", "error", "error", "error"]);
-    const offline = new Error("You're offline.");
-    expect(refusalOf("regenerate", offline)).toEqual({
-      kind: "error",
-      error: offline,
     });
   });
 });

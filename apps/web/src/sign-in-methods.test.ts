@@ -24,12 +24,11 @@ const google = SsoProviderSummary.parse({
 });
 
 describe("the sign-in button of a provider", () => {
-  test("an OpenID Connect provider starts at the single sign-on route", () => {
-    expect(ssoStartPath(google)).toBe("/api/v1/auth/sso/google/start");
-  });
-
-  test("a SAML provider starts at the SAML route", () => {
-    expect(ssoStartPath(corp)).toBe("/api/v1/auth/saml/corp/start");
+  test.each([
+    ["OpenID Connect", google, "/api/v1/auth/sso/google/start"],
+    ["SAML", corp, "/api/v1/auth/saml/corp/start"],
+  ])("of a %s provider starts at its route", (_, provider, path) => {
+    expect(ssoStartPath(provider)).toBe(path);
   });
 });
 
@@ -68,47 +67,35 @@ function unlinkOf(inputs: Partial<SignInMethodsInputs>) {
 }
 
 describe("unlinking", () => {
-  test("the only identity of an account without a password cannot be unlinked", () => {
-    expect(unlinkOf({ identities: [corpIdentity] })).toEqual([
-      { allowed: false, reason: onlyWayInReason },
-    ]);
-  });
+  const refused = { allowed: false, reason: onlyWayInReason };
+  const allowed = { allowed: true };
+  const passwordOff = { hasPassword: true, passwordSignIn: false };
+  const both = [corpIdentity, googleIdentity];
 
-  test("with password sign-in off, a password does not keep the only identity unlinkable", () => {
-    expect(
-      unlinkOf({
-        hasPassword: true,
-        passwordSignIn: false,
-        identities: [corpIdentity],
-      }),
-    ).toEqual([{ allowed: false, reason: onlyWayInReason }]);
-  });
-
-  test("with password sign-in on, a password lets the only identity be unlinked", () => {
-    expect(unlinkOf({ hasPassword: true, identities: [corpIdentity] })).toEqual(
-      [{ allowed: true }],
-    );
-  });
-
-  test("with two identities and no password that counts, either one can be unlinked", () => {
-    expect(
-      unlinkOf({
-        hasPassword: true,
-        passwordSignIn: false,
-        identities: [corpIdentity, googleIdentity],
-      }),
-    ).toEqual([{ allowed: true }, { allowed: true }]);
-  });
-
-  test("with no password that counts, an identity whose only other identity is at a disabled provider cannot be unlinked", () => {
-    expect(
-      unlinkOf({
-        hasPassword: true,
-        passwordSignIn: false,
-        identities: [corpIdentity, googleIdentity],
-        enabledProviders: [corp],
-      }),
-    ).toEqual([{ allowed: false, reason: onlyWayInReason }, { allowed: true }]);
+  test.each<[string, Partial<SignInMethodsInputs>, object[]]>([
+    ["no password", { identities: [corpIdentity] }, [refused]],
+    [
+      "a password while password sign-in is off",
+      { ...passwordOff, identities: [corpIdentity] },
+      [refused],
+    ],
+    [
+      "a password while password sign-in is on",
+      { hasPassword: true, identities: [corpIdentity] },
+      [allowed],
+    ],
+    [
+      "two identities and no password that counts",
+      { ...passwordOff, identities: both },
+      [allowed, allowed],
+    ],
+    [
+      "one of two identities at a disabled provider",
+      { ...passwordOff, identities: both, enabledProviders: [corp] },
+      [refused, allowed],
+    ],
+  ])("keeps a way in with %s", (_, inputs, unlinks) => {
+    expect(unlinkOf(inputs)).toEqual(unlinks);
   });
 });
 
@@ -139,24 +126,17 @@ describe("methods", () => {
 });
 
 describe("link results", () => {
-  test("a linked result names the provider", () => {
-    expect(linkResultNotice("linked", "Corp")).toEqual({
-      tone: "success",
-      text: "Linked Corp.",
-    });
-  });
-
-  test("a refused link shows the reason in words", () => {
-    expect(linkResultNotice("provider-already-linked", "Corp")).toEqual({
-      tone: "error",
-      text: ssoDenyDetail["provider-already-linked"],
-    });
-  });
-
-  test("a link the provider did not finish says nothing was linked", () => {
-    expect(linkResultNotice("failed", "Corp")).toMatchObject({
-      tone: "error",
-      text: expect.stringContaining("nothing was linked"),
-    });
+  test.each([
+    ["linked", { tone: "success", text: "Linked Corp." }],
+    [
+      "provider-already-linked",
+      { tone: "error", text: ssoDenyDetail["provider-already-linked"] },
+    ],
+    [
+      "failed",
+      { tone: "error", text: expect.stringContaining("nothing was linked") },
+    ],
+  ] as const)("the %s result has its notice", (result, notice) => {
+    expect(linkResultNotice(result, "Corp")).toEqual(notice);
   });
 });

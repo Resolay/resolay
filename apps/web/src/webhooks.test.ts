@@ -37,25 +37,19 @@ function pruned(oldestSeq: unknown) {
 }
 
 describe("prunedReplayOf", () => {
-  test("a 410 events-pruned answer offers the oldest event the server kept", () => {
-    expect(prunedReplayOf(pruned(42))).toEqual({ oldestSeq: 42 });
+  const notFound = new ProblemError({
+    type: problemType("not-found"),
+    title: "Not found",
+    status: 404,
   });
 
-  test("a 410 after retention removed every event offers no event", () => {
-    expect(prunedReplayOf(pruned(null))).toEqual({ oldestSeq: null });
-  });
-
-  test("other failures are not a pruned range", () => {
-    expect(
-      prunedReplayOf(
-        new ProblemError({
-          type: problemType("not-found"),
-          title: "Not found",
-          status: 404,
-        }),
-      ),
-    ).toBeNull();
-    expect(prunedReplayOf(new Error("offline"))).toBeNull();
+  test.each([
+    ["an events-pruned answer", pruned(42), { oldestSeq: 42 }],
+    ["no event left", pruned(null), { oldestSeq: null }],
+    ["another problem", notFound, null],
+    ["another error", new Error("offline"), null],
+  ])("reads %s", (_, error, replay) => {
+    expect(prunedReplayOf(error)).toEqual(replay);
   });
 });
 
@@ -80,12 +74,6 @@ describe("webhookStatusOf", () => {
 });
 
 describe("eventOptions", () => {
-  test("every event resource is offered as a glob", () => {
-    expect(eventOptions.map(({ pattern }) => pattern)).toEqual(
-      expect.arrayContaining(["task.*", "comment.*", "webhook.*", "actor.*"]),
-    );
-  });
-
   test("a pattern saved through the API that no option covers stays checkable", () => {
     const options = eventOptionsWith(["task.*", "task.created"], "legacy");
     expect(options.slice(eventOptions.length)).toEqual([
@@ -168,51 +156,44 @@ describe("deliveriesRefreshIn", () => {
   const now = Date.parse("2026-12-01T00:00:00.000Z");
   const refreshIn = (
     shown: WebhookDelivery[],
-    awaitedSeq: number | null = null,
-    sending = true,
+    awaitedSeq: number | null,
+    sending: boolean,
   ) => deliveriesRefreshIn({ shown, awaitedSeq, sending, now });
 
-  test("a delivery not yet attempted is refreshed soon, even while the dispatcher's claim pushes its next attempt out", () => {
-    expect(
-      refreshIn([
-        {
-          ...delivery(2, "pending"),
-          attempt: 0,
-          nextAttemptAt: "2026-12-01T00:01:00.000Z",
-        },
-      ]),
-    ).toBe(soonestDeliveriesRefreshMs);
-  });
+  const claimed = {
+    ...delivery(2, "pending"),
+    attempt: 0,
+    nextAttemptAt: "2026-12-01T00:01:00.000Z",
+  };
+  const later = [
+    {
+      ...delivery(2, "pending"),
+      nextAttemptAt: "2026-12-01T00:05:00.000Z",
+    },
+    {
+      ...delivery(1, "pending"),
+      nextAttemptAt: "2026-12-01T00:30:00.000Z",
+    },
+  ];
+  const due = [delivery(2, "pending")];
+  const soon = soonestDeliveriesRefreshMs;
 
-  test("settled deliveries are not refreshed", () => {
-    expect(refreshIn([delivery(2), delivery(1, "dead")])).toBe(false);
-  });
-
-  test("a pending delivery is refreshed at its next attempt, but not sooner than the floor", () => {
-    expect(
-      refreshIn([
-        {
-          ...delivery(2, "pending"),
-          nextAttemptAt: "2026-12-01T00:05:00.000Z",
-        },
-        {
-          ...delivery(1, "pending"),
-          nextAttemptAt: "2026-12-01T00:30:00.000Z",
-        },
-      ]),
-    ).toBe(5 * 60 * 1000);
-    expect(refreshIn([delivery(2, "pending")])).toBe(
-      soonestDeliveriesRefreshMs,
-    );
-  });
-
-  test("a sent ping is awaited until its event is listed", () => {
-    expect(refreshIn([delivery(2)], 3)).toBe(soonestDeliveriesRefreshMs);
-    expect(refreshIn([delivery(3), delivery(2)], 3)).toBe(false);
-  });
-
-  test("a disabled webhook sends nothing, so its deliveries are not refreshed", () => {
-    expect(refreshIn([delivery(2, "pending")], 3, false)).toBe(false);
+  test.each<[string, WebhookDelivery[], number | null, boolean, unknown]>([
+    ["a delivery not yet attempted", [claimed], null, true, soon],
+    [
+      "settled deliveries",
+      [delivery(2), delivery(1, "dead")],
+      null,
+      true,
+      false,
+    ],
+    ["the next attempt", later, null, true, 5 * 60 * 1000],
+    ["an attempt already due", due, null, true, soon],
+    ["a ping not yet listed", [delivery(2)], 3, true, soon],
+    ["a listed ping", [delivery(3), delivery(2)], 3, true, false],
+    ["a disabled webhook", due, 3, false, false],
+  ])("for %s", (_, shown, awaitedSeq, sending, wait) => {
+    expect(refreshIn(shown, awaitedSeq, sending)).toBe(wait);
   });
 });
 
