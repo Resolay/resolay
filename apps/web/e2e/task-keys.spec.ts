@@ -850,6 +850,7 @@ test.describe("at 390 pixels", () => {
       body: { description: "Heat the pitch.\n\n".repeat(30) },
     });
     await installApiSession(page, me.api);
+    await page.clock.setFixedTime(new Date("2026-12-25T20:00:00Z"));
     await open(page, `/tasks/${task.identifier}`);
     await toggle(page).click();
     const due = page.getByLabel(/^Due date/);
