@@ -12,6 +12,7 @@ import { createPersonalToken } from "../src/auth/tokens.ts";
 import {
   base32Decode,
   enableTotp,
+  recoveryCodeCount,
   type TotpSecret,
   totpStepAt,
 } from "../src/auth/totp.ts";
@@ -50,6 +51,7 @@ import {
 import { newBrowser } from "./push-browser.ts";
 import { instanceKey } from "./push-fixtures.ts";
 import {
+  type ClockedWorkspace,
   clockedWorkspace,
   codeAt,
   enroll,
@@ -90,6 +92,18 @@ const createToken = (workspace: Workspace, as: Credentials): Promise<Sent> =>
     body: { name: "laptop", scopes: ["read"] },
   });
 
+async function enrolledCode(workspace: ClockedWorkspace, as: Credentials) {
+  const { secret } = await enroll(workspace, as, memberPassword);
+  passSteps(workspace.clock, 1);
+  return { code: codeAt(secret, workspace.clock.now) };
+}
+
+async function enrollmentCode(workspace: ClockedWorkspace, as: Credentials) {
+  const started = await startEnrollment(workspace, as, memberPassword);
+  const { enrollmentToken, secret } = started;
+  return { enrollmentToken, code: codeAt(secret, workspace.clock.now) };
+}
+
 describe("a write authorized by a session commits only while the session holds", () => {
   test("a token whose session a password reset ends while the creation waits is refused, and no live token remains", async () => {
     const workspace = await clockedWorkspace();
@@ -125,67 +139,32 @@ describe("a write authorized by a session commits only while the session holds",
     expect(await count(workspace, "web_session")).toBe(1);
   });
 
-  test("turning two-factor authentication off with a session that logs out meanwhile is refused, and it stays on", async () => {
-    const workspace = await clockedWorkspace();
-    const mia = await addUser(workspace, "mia");
-    const enrolled = await enroll(workspace, mia.credentials, memberPassword);
-    passSteps(workspace.clock, 1);
-    const sent = await requestDuringChange(workspace, {
-      lock: (tx) => lockUserAccount(tx, mia.id, "change"),
-      request: () =>
-        send(workspace.app, "DELETE", "/api/v1/me/totp", {
-          as: mia.credentials,
-          body: { code: codeAt(enrolled.secret, workspace.clock.now) },
-        }),
-      beforeCommit: (tx) => endSession(tx, sessionIdOf(mia.credentials)),
-    });
-    refusedWith(sent, 401, "unauthenticated");
-    expect(await count(workspace, "user_totp")).toBe(1);
-  });
-
-  test("turning two-factor authentication on with a session that logs out meanwhile is refused, and it stays off", async () => {
-    const workspace = await clockedWorkspace();
-    const mia = await addUser(workspace, "mia");
-    const enrollment = await startEnrollment(
-      workspace,
-      mia.credentials,
-      memberPassword,
-    );
-    const sent = await requestDuringChange(workspace, {
-      lock: (tx) => lockUserAccount(tx, mia.id, "change"),
-      request: () =>
-        send(workspace.app, "PUT", "/api/v1/me/totp", {
-          as: mia.credentials,
-          body: {
-            enrollmentToken: enrollment.enrollmentToken,
-            code: codeAt(enrollment.secret, workspace.clock.now),
-          },
-        }),
-      beforeCommit: (tx) => endSession(tx, sessionIdOf(mia.credentials)),
-    });
-    refusedWith(sent, 401, "unauthenticated");
-    expect(await count(workspace, "user_totp")).toBe(0);
-    expect(await count(workspace, "user_recovery_code")).toBe(0);
-  });
-
-  test("regenerating recovery codes with a session that logs out meanwhile is refused, and the codes stay", async () => {
-    const workspace = await clockedWorkspace();
-    const mia = await addUser(workspace, "mia");
-    const enrolled = await enroll(workspace, mia.credentials, memberPassword);
-    passSteps(workspace.clock, 1);
-    const codesBefore = await recoveryCodeHashes(workspace);
-    const sent = await requestDuringChange(workspace, {
-      lock: (tx) => lockUserAccount(tx, mia.id, "change"),
-      request: () =>
-        send(workspace.app, "POST", "/api/v1/me/totp/recovery-codes", {
-          as: mia.credentials,
-          body: { code: codeAt(enrolled.secret, workspace.clock.now) },
-        }),
-      beforeCommit: (tx) => endSession(tx, sessionIdOf(mia.credentials)),
-    });
-    refusedWith(sent, 401, "unauthenticated");
-    expect(await recoveryCodeHashes(workspace)).toEqual(codesBefore);
-  });
+  test.each([
+    ["turning two-factor authentication off", 1, "DELETE", "", enrolledCode],
+    ["turning two-factor authentication on", 0, "PUT", "", enrollmentCode],
+    ["regenerating recovery codes", 1, "POST", "/recovery-codes", enrolledCode],
+  ] as const)(
+    "%s with a session that logs out meanwhile is refused, and the enrollment and the recovery codes stay as they were",
+    async (_, enrolled, method, path, codeFor) => {
+      const workspace = await clockedWorkspace();
+      const mia = await addUser(workspace, "mia");
+      const body = await codeFor(workspace, mia.credentials);
+      const codesBefore = await recoveryCodeHashes(workspace);
+      expect(codesBefore).toHaveLength(enrolled * recoveryCodeCount);
+      const sent = await requestDuringChange(workspace, {
+        lock: (tx) => lockUserAccount(tx, mia.id, "change"),
+        request: () =>
+          send(workspace.app, method, `/api/v1/me/totp${path}`, {
+            as: mia.credentials,
+            body,
+          }),
+        beforeCommit: (tx) => endSession(tx, sessionIdOf(mia.credentials)),
+      });
+      refusedWith(sent, 401, "unauthenticated");
+      expect(await count(workspace, "user_totp")).toBe(enrolled);
+      expect(await recoveryCodeHashes(workspace)).toEqual(codesBefore);
+    },
+  );
 
   test("a deactivation that commits while a token creation waits refuses the token, and none stays live", async () => {
     const workspace = await clockedWorkspace();

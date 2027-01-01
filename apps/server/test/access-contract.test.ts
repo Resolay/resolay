@@ -257,7 +257,12 @@ test.each(webhookKeyReach)(
     }
     for (const id of hidden) {
       const status = reach === "refused" ? 403 : 404;
-      expect((await answerTo("GET", `webhooks/${id}`)).status).toBe(status);
+      const problem = reach === "refused" ? "forbidden" : "not-found";
+      const read = await answerTo("GET", `webhooks/${id}`);
+      expect([read.status, read.body]).toMatchObject([
+        status,
+        { type: problemType(problem) },
+      ]);
       expect(
         (await answerTo("PATCH", `webhooks/${id}`, { description: "Renamed" }))
           .status,

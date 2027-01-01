@@ -203,74 +203,92 @@ describe("identity provider administration", () => {
     });
   });
 
-  test("the application preset accepts a 2048-character derived issuer and reports either field one character over its limit", async () => {
+  test("preset fields are accepted at their limits, and a missing, unknown, malformed or longer one is refused with 400 at its field", async () => {
     const workspace = await setUpWorkspace();
-    onTestFinished(() => closePool(workspace.pool));
-    const baseUrl = "https://203.0.113.10/".padEnd(1932, "x");
-    const applicationSlug = "a".repeat(100);
-    const body = {
-      ...authentik,
-      fields: { ...authentik.fields, baseUrl, applicationSlug },
-    };
-    const accepted = await createProvider(workspace, body);
-    expect(accepted.status, JSON.stringify(accepted.body)).toBe(201);
-    const issuer = OidcIdentityProvider.parse(accepted.body).config.issuer;
-    expect(issuer).toBe(`${baseUrl}/application/o/${applicationSlug}/`);
-    expect(issuer).toHaveLength(2048);
-
-    for (const name of ["baseUrl", "applicationSlug"] as const) {
-      const refused = await createProvider(workspace, {
-        ...body,
-        fields: { ...body.fields, [name]: `${body.fields[name]}x` },
-      });
-      expect(refused.status).toBe(400);
-      expect(ValidationProblem.parse(refused.body).errors).toEqual([
-        expect.objectContaining({ pointer: `/fields/${name}` }),
-      ]);
-    }
-  });
-
-  test("OIDC presets accept 100-character application slugs and authorization server IDs and refuse 101 with 400", async () => {
-    const workspace = await setUpWorkspace();
-    onTestFinished(() => closePool(workspace.pool));
-    const value = "a".repeat(100);
-    const cases = [
-      {
-        ...authentik,
-        fields: { ...authentik.fields, applicationSlug: value },
-        field: "applicationSlug",
-      },
-      {
-        preset: "okta-oidc",
-        slug: "okta",
-        displayName: "OIDC",
-        fields: {
-          domain: "public.example.test",
-          authorizationServerId: value,
-          clientId: "id",
-          clientSecret,
-        },
-        field: "authorizationServerId",
-      },
-    ];
     stubLookup("public.example.test", () => [
       { address: "203.0.113.10", family: 4 },
     ]);
-    for (const { field, ...provider } of cases) {
-      const create = (value: string) =>
-        createProvider(workspace, {
-          ...provider,
-          fields: { ...provider.fields, [field]: value },
-        });
-      expect((await create(value)).status).toBe(201);
-      const refused = await create(`${value}x`);
-      expect(refused.status).toBe(400);
-      expect(refused.body).toMatchObject({
-        type: "urn:resolay:problem:validation",
-        errors: expect.arrayContaining([
-          expect.objectContaining({ pointer: `/fields/${field}` }),
-        ]),
+    const okta = {
+      preset: "okta-oidc",
+      slug: "okta",
+      displayName: "Okta",
+      fields: {
+        domain: "public.example.test",
+        authorizationServerId: "default",
+        clientId: "resolay-client",
+        clientSecret,
+      },
+    };
+    const create = (
+      provider: { fields: Record<string, string> },
+      fields: Record<string, string | undefined>,
+    ) =>
+      createProvider(workspace, {
+        ...provider,
+        fields: { ...provider.fields, ...fields },
       });
+    const baseUrl = "https://203.0.113.10/".padEnd(1932, "x");
+    const longest = "a".repeat(100);
+    const applicationIssuer = `${baseUrl}/application/o/${longest}/`;
+    expect(applicationIssuer).toHaveLength(2048);
+    for (const [provider, fields, issuer] of [
+      [authentik, { baseUrl, applicationSlug: longest }, applicationIssuer],
+      [
+        okta,
+        { authorizationServerId: longest },
+        `https://public.example.test/oauth2/${longest}`,
+      ],
+    ] as const) {
+      const accepted = await create(provider, fields);
+      expect(accepted.status, JSON.stringify(accepted.body)).toBe(201);
+      expect(OidcIdentityProvider.parse(accepted.body).config.issuer).toBe(
+        issuer,
+      );
+    }
+
+    const generic = genericWithIssuer("https://not a host");
+    for (const [provider, fields, ...names] of [
+      [
+        authentik,
+        { baseUrl: `${baseUrl}x`, applicationSlug: longest },
+        "/baseUrl",
+      ],
+      [
+        authentik,
+        { baseUrl, applicationSlug: `${longest}x` },
+        "/applicationSlug",
+      ],
+      [authentik, { applicationSlug: `${longest}x` }, "/applicationSlug"],
+      [
+        authentik,
+        {
+          applicationSlug: undefined,
+          clientId: undefined,
+          clientSecret: undefined,
+          issuer: "x",
+        },
+        "",
+        "/applicationSlug",
+        "/clientId",
+        "/clientSecret",
+      ],
+      [
+        okta,
+        { authorizationServerId: `${longest}x` },
+        "/authorizationServerId",
+      ],
+      [okta, { authorizationServerId: "default/v1" }, "/authorizationServerId"],
+      [okta, { domain: "acme.okta.example.test:8443" }, "/domain"],
+      [okta, { domain: "xn--a.com" }, "/domain"],
+      [generic, {}, "/issuer"],
+    ] as const) {
+      const refused = await create(provider, fields);
+      expect(refused.status, JSON.stringify(fields)).toBe(400);
+      const { type, errors } = ValidationProblem.parse(refused.body);
+      expect(type).toBe("urn:resolay:problem:validation");
+      expect(errors.map(({ pointer }) => pointer).sort()).toEqual(
+        names.map((name) => `/fields${name}`),
+      );
     }
   });
 
@@ -525,94 +543,6 @@ describe("identity provider administration", () => {
       created.config.issuer,
     );
   });
-
-  test("missing and unknown preset fields are refused with pointers into fields", async () => {
-    const workspace = await setUpWorkspace();
-    const sent = await createProvider(workspace, {
-      ...authentik,
-      fields: { baseUrl: "https://203.0.113.10", issuer: "x" },
-    });
-    expect(sent.status).toBe(400);
-    const pointers = ValidationProblem.parse(sent.body).errors.map(
-      (issue) => issue.pointer,
-    );
-    expect(pointers).toEqual(
-      expect.arrayContaining([
-        "/fields/applicationSlug",
-        "/fields/clientId",
-        "/fields/clientSecret",
-        "/fields",
-      ]),
-    );
-  });
-
-  test.each([
-    [
-      "an Okta domain with a port",
-      {
-        preset: "okta-oidc",
-        fields: {
-          domain: "acme.okta.example.test:8443",
-          authorizationServerId: "default",
-          clientId: "resolay-client",
-          clientSecret,
-        },
-      },
-      "/fields/domain",
-    ],
-    [
-      "an Okta domain with an invalid encoded label",
-      {
-        preset: "okta-oidc",
-        fields: {
-          domain: "xn--a.com",
-          authorizationServerId: "default",
-          clientId: "resolay-client",
-          clientSecret,
-        },
-      },
-      "/fields/domain",
-    ],
-    [
-      "an Okta authorization server ID with a slash",
-      {
-        preset: "okta-oidc",
-        fields: {
-          domain: "acme.okta.example.test",
-          authorizationServerId: "default/v1",
-          clientId: "resolay-client",
-          clientSecret,
-        },
-      },
-      "/fields/authorizationServerId",
-    ],
-    [
-      "a Generic OIDC issuer that is not a URL",
-      {
-        preset: "generic-oidc",
-        fields: {
-          issuer: "https://not a host",
-          clientId: "resolay-client",
-          clientSecret,
-        },
-      },
-      "/fields/issuer",
-    ],
-  ])(
-    "%s is refused as a validation error at its field, not answered with a server error",
-    async (_, provider, pointer) => {
-      const workspace = await setUpWorkspace();
-      const sent = await createProvider(workspace, {
-        slug: "corp",
-        displayName: "Corp",
-        ...provider,
-      });
-      expect(sent.status).toBe(400);
-      expect(ValidationProblem.parse(sent.body).errors).toMatchObject([
-        { pointer },
-      ]);
-    },
-  );
 
   test("a second provider with the same slug is refused", async () => {
     const workspace = await setUpWorkspace();
