@@ -2358,6 +2358,17 @@ export const checks = {
     valueIs("saved", "B", "excludedMilestone", "team"),
     valueIs("saved", "P", "excludedMilestone", "project"),
   ),
+  "formal/mutants/committed-placement-no-original.tla.ts": mutant(
+    "committed-placement",
+    "lastCommittedPlacement",
+    "leaveProject commit",
+    valueIs("task", null, "project"),
+    valueIs("commits", "A", 0, "team"),
+    valueIs("commits", "P", 0, "project"),
+    valueIs("commits", null, 1, "project"),
+    valueIs("saved", null, "hiddenInitiative"),
+    valueIs("saved", null, "excludedMilestone"),
+  ),
   "formal/mutants/task-moves-no-project-lock.tla.ts": mutant(
     "task-moves",
     "aliasesFollowCommitOrder",
