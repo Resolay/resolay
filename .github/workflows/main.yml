@@ -40,13 +40,20 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - id: head
+        name: Only the head of main moves the main image tag
+        run: |
+          git fetch --depth=1 origin refs/heads/main
+          head=$(git rev-parse FETCH_HEAD)
+          if [ "$head" = "$GITHUB_SHA" ]; then current=true; else current=false; fi
+          echo "current=$current" >>"$GITHUB_OUTPUT"
       - id: metadata
         uses: docker/metadata-action@v6
         with:
           images: ghcr.io/resolay/resolay
           flavor: latest=false
           tags: |
-            type=raw,value=main
+            type=raw,value=main,enable=${{ steps.head.outputs.current }}
             type=sha
       - uses: docker/build-push-action@v7
         with:

@@ -59,7 +59,6 @@ When there is no tag or no **Release** run after the version pull request is mer
 
 - **Main failed on the merge commit**: re-run its failed jobs. The tag is created once that run succeeds.
 - **The full checks were skipped**: the title of the commit does not start with `Release `. Release the next patch version.
-- **Main was replaced by the run of a newer push**: start it again with `gh run rerun <run-id>`. The tag is created once that run succeeds.
 - **Release tag failed because GitHub refused the tag**: the workflow's token cannot tag a commit when `main` has since changed a workflow file. Push the tag to the commit that the error names, then re-run the failed job, which keeps the tag and starts the release:
 
   ```sh

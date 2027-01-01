@@ -28,10 +28,9 @@ fi
 read -r result run attempt <<< "$result"
 case "$result" in
   success)
-    if gh api --paginate "repos/$repository/actions/runs/$run/jobs?filter=all" |
+    if gh api --paginate "repos/$repository/actions/runs/$run/jobs?filter=latest" |
       jq -es --arg commit "$commit" --argjson run "$run" --argjson attempt "$attempt" '
         [.[].jobs[] | select(.name | startswith("full / "))]
-        | group_by(.name) | map(max_by(.run_attempt))
         | all(.[]; .head_sha == $commit and .run_id == $run
             and (0 < .run_attempt and .run_attempt <= $attempt)
             and .status == "completed" and .conclusion == "success")

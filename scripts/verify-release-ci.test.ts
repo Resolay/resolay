@@ -81,7 +81,7 @@ case "$*" in
     printf '%s\\n' "$CI_PAGES"
     exit "$CI_API_EXIT"
     ;;
-  "api --paginate repos/$GITHUB_REPOSITORY/actions/runs/123/jobs?filter=all")
+  "api --paginate repos/$GITHUB_REPOSITORY/actions/runs/123/jobs?filter=latest")
     printf '%s\\n' "$JOB_PAGES"
     exit "$JOB_API_EXIT"
     ;;
@@ -230,16 +230,10 @@ test("the release accepts full checks inherited by a rerun", () => {
   expect(result.status).toBe(0);
 });
 
-test("the release refuses a newer failed check despite an earlier success", () => {
+test("the release refuses a check that failed in the latest attempt beside inherited ones", () => {
+  const [failed, ...inherited] = fullChecks;
   const result = verify([[{ ...success, run_attempt: 2 }]], {
-    jobs: [
-      fullChecks.map((job) => ({
-        ...job,
-        run_attempt: 2,
-        conclusion: "failure",
-      })),
-      fullChecks,
-    ],
+    jobs: [[{ ...failed, run_attempt: 2, conclusion: "failure" }], inherited],
   });
   expect(result.status).toBe(1);
   expect(result.output).toContain("A full check did not pass");
