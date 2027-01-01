@@ -431,7 +431,7 @@ test("forwarded MCP requests that manage a project's members, statuses, chat int
   }
 }, 30_000);
 
-test("member sessions, member keys, admin keys without admin, and agents get route-specific refusals on administrative routes", async () => {
+test("member sessions, member keys, admin keys without admin, and agents get route-specific refusals on administrative routes, and no workspace, actor or agent row changes", async () => {
   const workspace = await setUpWorkspace();
   const mia = await addUser(workspace, "mia");
   const coder = await addAgent(workspace, "coder");
@@ -449,6 +449,13 @@ test("member sessions, member keys, admin keys without admin, and agents get rou
       ...scopesHeldBy("agent"),
     ]),
   };
+  const stored = async () => {
+    const { rows } = await workspace.pool.query(
+      "SELECT to_jsonb(workspace) AS row FROM workspace UNION ALL SELECT to_jsonb(actor) FROM actor UNION ALL SELECT to_jsonb(agent) FROM agent ORDER BY row",
+    );
+    return rows;
+  };
+  const before = await stored();
   for (const route of adminRoutes) {
     const path = route.path
       .replace("{id}", coder.id)
@@ -491,6 +498,7 @@ test("member sessions, member keys, admin keys without admin, and agents get rou
       );
     }
   }
+  expect(await stored()).toEqual(before);
 }, 30_000);
 
 async function unjoinedProject() {
