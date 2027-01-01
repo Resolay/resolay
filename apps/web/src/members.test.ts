@@ -137,63 +137,62 @@ describe("memberRowsOf", () => {
 });
 
 describe("filterMembers", () => {
-  test("no filter shows every row", () => {
-    expect(shownNames({})).toHaveLength(6);
-  });
+  const linusOnly = ["Linus Pauling"];
 
-  test("the search matches a person's display name, handle or email, ignoring case and surrounding spaces", () => {
-    expect(shownNames({ query: "  PAULING " })).toEqual(["Linus Pauling"]);
-    expect(shownNames({ query: "lpaul" })).toEqual(["Linus Pauling"]);
-    expect(shownNames({ query: "@lpauling" })).toEqual(["Linus Pauling"]);
-    expect(shownNames({ query: "Chemist@Example" })).toEqual(["Linus Pauling"]);
-  });
-
-  test("the search matches an invite by its email", () => {
-    expect(shownNames({ query: "new.hire" })).toEqual([
-      "new.hire@example.test",
-    ]);
-  });
-
-  test("a search that matches nothing shows no row", () => {
-    expect(shownNames({ query: "nobody" })).toEqual([]);
-  });
-
-  test("the role filter keeps the people and the invites with that role", () => {
-    expect(shownNames({ role: "owner" })).toEqual(["Ada Admin"]);
-    expect(shownNames({ role: "admin" })).toEqual([
-      "Grace Hopper",
-      "boss@example.test",
-    ]);
-    expect(shownNames({ role: "member" })).toEqual([
-      "Linus Pauling",
-      "Otto Gone",
-      "new.hire@example.test",
-    ]);
-  });
-
-  test("the status filter keeps the rows in that status, so Pending invite keeps only invites", () => {
-    expect(shownNames({ status: "suspended" })).toEqual(["Otto Gone"]);
-    expect(shownNames({ status: "pending" })).toEqual([
-      "boss@example.test",
-      "new.hire@example.test",
-    ]);
-    expect(shownNames({ status: "active" })).toEqual([
-      "Ada Admin",
-      "Grace Hopper",
-      "Linus Pauling",
-    ]);
-  });
-
-  test("a row is shown only when it matches the search, the role and the status together", () => {
-    expect(
-      shownNames({ query: "example.test", role: "admin", status: "pending" }),
-    ).toEqual(["boss@example.test"]);
-    expect(shownNames({ query: "otto", status: "active" })).toEqual([]);
+  test.each<[string, Partial<MemberFilter>, string[]]>([
+    [
+      "no filter",
+      {},
+      [
+        "Ada Admin",
+        "Grace Hopper",
+        "Linus Pauling",
+        "Otto Gone",
+        "boss@example.test",
+        "new.hire@example.test",
+      ],
+    ],
+    ["a display name with case and spaces", { query: "  PAULING " }, linusOnly],
+    ["a handle", { query: "lpaul" }, linusOnly],
+    ["a handle with @", { query: "@lpauling" }, linusOnly],
+    ["a person's email", { query: "Chemist@Example" }, linusOnly],
+    ["an invite's email", { query: "new.hire" }, ["new.hire@example.test"]],
+    ["a search that matches nothing", { query: "nobody" }, []],
+    ["the owner role", { role: "owner" }, ["Ada Admin"]],
+    [
+      "the admin role",
+      { role: "admin" },
+      ["Grace Hopper", "boss@example.test"],
+    ],
+    [
+      "the member role",
+      { role: "member" },
+      ["Linus Pauling", "Otto Gone", "new.hire@example.test"],
+    ],
+    ["the suspended status", { status: "suspended" }, ["Otto Gone"]],
+    [
+      "Pending invite",
+      { status: "pending" },
+      ["boss@example.test", "new.hire@example.test"],
+    ],
+    [
+      "the active status",
+      { status: "active" },
+      ["Ada Admin", "Grace Hopper", "Linus Pauling"],
+    ],
+    [
+      "search, role and status together",
+      { query: "example.test", role: "admin", status: "pending" },
+      ["boss@example.test"],
+    ],
+    ["a search outside the status", { query: "otto", status: "active" }, []],
+  ])("%s shows its rows", (_, filter, names) => {
+    expect(shownNames(filter)).toEqual(names);
   });
 });
 
 describe("actionsOf", () => {
-  function actionKinds(handleOrEmail: string, me = grace) {
+  function actionKinds(handleOrEmail: string, me: ListedUser) {
     const row = rowsSeenBy(me).find((each) =>
       each.kind === "person"
         ? each.user.handle === handleOrEmail
@@ -203,22 +202,16 @@ describe("actionsOf", () => {
     return actionsOf(row).map(({ kind }) => kind);
   }
 
-  test("an active person can have their role changed or be suspended", () => {
-    expect(actionKinds("lpauling")).toEqual(["change-role", "suspend"]);
-  });
-
-  test("a suspended person can have their role changed or be unsuspended", () => {
-    expect(actionKinds("otto")).toEqual(["change-role", "unsuspend"]);
-  });
-
-  test("the break-glass admin's row and the signed-in admin's own row offer no action", () => {
-    expect(actionKinds("ada")).toEqual([]);
-    expect(actionKinds("grace")).toEqual([]);
-    expect(actionKinds("ada", ada)).toEqual([]);
-  });
-
-  test("another admin's row offers actions to an admin who is not them", () => {
-    expect(actionKinds("grace", ada)).toEqual(["change-role", "suspend"]);
+  test.each<[string, string, ListedUser, string[]]>([
+    ["an active person", "lpauling", grace, ["change-role", "suspend"]],
+    ["a suspended person", "otto", grace, ["change-role", "unsuspend"]],
+    ["the break-glass admin", "ada", grace, []],
+    ["the signed-in admin", "grace", grace, []],
+    ["the break-glass admin to themself", "ada", ada, []],
+    ["another admin", "grace", ada, ["change-role", "suspend"]],
+    ["an invite", "boss@example.test", grace, ["revoke"]],
+  ])("offers the actions for %s", (_, row, me, actions) => {
+    expect(actionKinds(row, me)).toEqual(actions);
   });
 
   test("an owner's row offers its actions to another owner and none to an admin who is not an owner", () => {
@@ -230,10 +223,6 @@ describe("actionsOf", () => {
       ]);
     expect(seenBy(ada)).toEqual([[null, ["change-role", "suspend"]]]);
     expect(seenBy(grace)).toEqual([["owner", []]]);
-  });
-
-  test("an invite can be revoked", () => {
-    expect(actionKinds("boss@example.test")).toEqual(["revoke"]);
   });
 
   test("a person with two-factor authentication on can also have it reset, whether active or suspended", () => {

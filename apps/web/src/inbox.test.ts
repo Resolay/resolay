@@ -64,24 +64,21 @@ describe("inboxCommandOf", () => {
     expect(inboxCommandOf(optionU)).toBe("readAll");
   });
 
-  test.each<[string, Partial<KeyPress>]>([
-    ["KeyU", { metaKey: true }],
-    ["KeyU", { ctrlKey: true }],
-    ["KeyU", { ctrlKey: true, altKey: true }],
-    ["KeyH", { metaKey: true }],
-    ["Backspace", { metaKey: true }],
-    ["Backspace", { ctrlKey: true, shiftKey: true }],
-  ])("%s with %o belongs to the browser, not the inbox", (code, modifiers) => {
-    expect(inboxCommandOf(press(code, modifiers))).toBeNull();
-  });
-
-  test.each<[string, Partial<KeyPress>]>([
-    ["KeyU", { shiftKey: true }],
-    ["KeyH", { altKey: true }],
-    ["Backspace", { altKey: true }],
-    ["KeyJ", {}],
-    ["Enter", {}],
-  ])("%s with %o is no inbox command", (code, modifiers) => {
+  test.each<[string, string, Partial<KeyPress>]>([
+    ["the browser's", "KeyU", { metaKey: true }],
+    ["the browser's", "KeyU", { ctrlKey: true }],
+    ["the browser's", "KeyU", { ctrlKey: true, altKey: true }],
+    ["the browser's", "KeyH", { metaKey: true }],
+    ["the browser's", "Backspace", { metaKey: true }],
+    ["the browser's", "Backspace", { ctrlKey: true, shiftKey: true }],
+    ["unused", "KeyU", { shiftKey: true }],
+    ["unused", "KeyH", { altKey: true }],
+    ["unused", "Backspace", { altKey: true }],
+    ["unused", "KeyJ", {}],
+    ["unused", "Enter", {}],
+    ["held, so acts once", "KeyU", { repeat: true }],
+    ["held, so never archives row after row", "Backspace", { repeat: true }],
+  ])("a %s key press is no command: %s %o", (_, code, modifiers) => {
     expect(inboxCommandOf(press(code, modifiers))).toBeNull();
   });
 
@@ -98,13 +95,6 @@ describe("inboxCommandOf", () => {
     }
   });
 
-  test.each(["KeyU", "Backspace"])(
-    "holding %s acts once, so a held Backspace never archives row after row",
-    (code) => {
-      expect(inboxCommandOf(press(code, { repeat: true }))).toBeNull();
-    },
-  );
-
   test("keys pressed on a row are inbox commands", () => {
     expect(
       inboxCommandOf(press("KeyU", { target: inside("[data-row]") })),
@@ -119,49 +109,28 @@ describe("snoozeChoices", () => {
     return choice.until;
   }
 
-  test("offers 1 hour, Tomorrow, and Next week, in that order", () => {
-    expect(
-      snoozeChoices(new Date(2026, 11, 9, 15, 30)).map((each) => each.label),
-    ).toEqual(["1 hour", "Tomorrow", "Next week"]);
-  });
-
   test("1 hour is sixty minutes from now", () => {
     const now = new Date(2026, 11, 9, 15, 30);
     expect(until(now, "1 hour").getTime() - now.getTime()).toBe(3_600_000);
   });
 
   test.each([
-    ["in the afternoon", new Date(2026, 11, 9, 15, 30)],
-    ["before nine", new Date(2026, 11, 9, 7, 0)],
-  ])("Tomorrow is nine in the morning of the next day, %s too", (_, now) => {
-    expect(until(now, "Tomorrow")).toEqual(new Date(2026, 11, 10, 9, 0));
-  });
-
-  test.each([
-    ["Monday", new Date(2026, 11, 7, 15, 30), new Date(2026, 11, 14, 9, 0)],
-    [
-      "Monday before nine",
-      new Date(2026, 11, 7, 8, 0),
-      new Date(2026, 11, 14, 9, 0),
-    ],
-    ["Tuesday", new Date(2026, 11, 8, 15, 30), new Date(2026, 11, 14, 9, 0)],
-    ["Wednesday", new Date(2026, 11, 9, 15, 30), new Date(2026, 11, 14, 9, 0)],
-    ["Thursday", new Date(2026, 11, 10, 15, 30), new Date(2026, 11, 14, 9, 0)],
-    ["Friday", new Date(2026, 11, 11, 15, 30), new Date(2026, 11, 14, 9, 0)],
-    ["Saturday", new Date(2026, 11, 12, 15, 30), new Date(2026, 11, 14, 9, 0)],
-    ["Sunday", new Date(2026, 11, 13, 15, 30), new Date(2026, 11, 14, 9, 0)],
-  ])("Next week from %s is the coming Monday at nine", (_, now, monday) => {
-    expect(until(now, "Next week")).toEqual(monday);
-  });
-
-  test("Tomorrow and Next week roll over the end of a month", () => {
-    const lastOfNovember = new Date(2026, 10, 30, 18, 0);
-    expect(until(lastOfNovember, "Tomorrow")).toEqual(
-      new Date(2026, 11, 1, 9, 0),
-    );
-    expect(until(lastOfNovember, "Next week")).toEqual(
-      new Date(2026, 11, 7, 9, 0),
-    );
+    ["Tomorrow", "afternoon", "2026-12-09T15:30", "2026-12-10T09:00"],
+    ["Tomorrow", "before nine", "2026-12-09T07:00", "2026-12-10T09:00"],
+    ["Tomorrow", "end of a month", "2026-11-30T18:00", "2026-12-01T09:00"],
+    ["Tomorrow", "end of a year", "2026-12-31T18:00", "2027-01-01T09:00"],
+    ["Next week", "Monday", "2026-12-07T15:30", "2026-12-14T09:00"],
+    ["Next week", "Monday before nine", "2026-12-07T08:00", "2026-12-14T09:00"],
+    ["Next week", "Tuesday", "2026-12-08T15:30", "2026-12-14T09:00"],
+    ["Next week", "Wednesday", "2026-12-09T15:30", "2026-12-14T09:00"],
+    ["Next week", "Thursday", "2026-12-10T15:30", "2026-12-14T09:00"],
+    ["Next week", "Friday", "2026-12-11T15:30", "2026-12-14T09:00"],
+    ["Next week", "Saturday", "2026-12-12T15:30", "2026-12-14T09:00"],
+    ["Next week", "Sunday", "2026-12-13T15:30", "2026-12-14T09:00"],
+    ["Next week", "end of a month", "2026-11-30T18:00", "2026-12-07T09:00"],
+    ["Next week", "end of a year", "2026-12-31T18:00", "2027-01-04T09:00"],
+  ])("%s from %s, at %s, is %s", (label, _, now, then) => {
+    expect(until(new Date(now), label)).toEqual(new Date(then));
   });
 
   test("offers Later today when three hours from now is at or before 18:00, and omits it after 15:00", () => {
@@ -197,12 +166,6 @@ describe("snoozeChoices", () => {
     expect(nextDay).toMatch(/9:00/);
     expect(nextDay.length).toBeGreaterThan(sameDay.length);
   });
-
-  test("Tomorrow and Next week roll over the end of a year", () => {
-    const newYearsEve = new Date(2026, 11, 31, 18, 0);
-    expect(until(newYearsEve, "Tomorrow")).toEqual(new Date(2027, 0, 1, 9, 0));
-    expect(until(newYearsEve, "Next week")).toEqual(new Date(2027, 0, 4, 9, 0));
-  });
 });
 
 describe("newestShownId", () => {
@@ -225,23 +188,14 @@ describe("newestShownId", () => {
 describe("unreadBadgeOf", () => {
   const rows = (count: number) => Array.from({ length: count }, () => ({}));
 
-  test("shows no badge when nothing is unread", () => {
-    expect(unreadBadgeOf({ data: [], nextCursor: null })).toBeNull();
-  });
-
   test.each([
-    [1, "1"],
-    [99, "99"],
-  ])("shows the exact count for %i unread", (count, badge) => {
-    expect(unreadBadgeOf({ data: rows(count), nextCursor: null })).toBe(badge);
-  });
-
-  test("shows 99+ for a full page of 100 unread, even when no further page follows", () => {
-    expect(unreadBadgeOf({ data: rows(100), nextCursor: null })).toBe("99+");
-  });
-
-  test("shows 99+ when the server says more unread follow", () => {
-    expect(unreadBadgeOf({ data: rows(5), nextCursor: "next" })).toBe("99+");
+    [0, null, null],
+    [1, null, "1"],
+    [99, null, "99"],
+    [100, null, "99+"],
+    [5, "next", "99+"],
+  ])("%i unread, next page %s, shows %s", (count, nextCursor, badge) => {
+    expect(unreadBadgeOf({ data: rows(count), nextCursor })).toBe(badge);
   });
 });
 
@@ -299,184 +253,114 @@ describe("inboxSentence", () => {
     displayName: "Ada Admin",
   };
 
-  test("names the writer and what they did", () => {
-    expect(inboxSentence({ actor, type: "taskAssignedToYou" })).toBe(
-      "Ada Admin assigned you",
-    );
-    expect(inboxSentence({ actor, type: "taskCommentMention" })).toBe(
+  const relay = { ...actor, displayName: "Relay" };
+  const beacon = { ...actor, displayName: "Beacon" };
+  const pr7 = {
+    url: "https://github.com/acme/web/pull/7",
+    repository: "acme/web",
+    number: 7,
+  };
+  const pr128 = {
+    ...pr7,
+    url: "https://github.com/acme/web/pull/128",
+    number: 128,
+  };
+  const review = ActivityStatus.parse({
+    id: "0190f6a0-0000-7000-8000-00000000000b",
+    name: "In Review",
+    type: "started",
+    color: "#4170e9",
+  });
+  const done = { ...review, name: "Done", type: "completed" as const };
+  const server = { actor: null };
+  const moved = { ...server, type: "taskStatusChanged" } as const;
+  const returned = { actor: relay, type: "taskReturnedToYou" } as const;
+  const delegated = { actor: relay, type: "taskDelegatedToYou" } as const;
+  const changed = { actor: beacon, type: "taskStatusChanged" } as const;
+  const completed = { task: { statusType: "completed" } } as const;
+  const canceled = { task: { statusType: "canceled" } } as const;
+  const started = { task: { statusType: "started" } } as const;
+
+  test.each<[string, Parameters<typeof inboxSentence>[0]]>([
+    ["Ada Admin assigned you", { actor, type: "taskAssignedToYou" }],
+    [
       "Ada Admin mentioned you in a comment",
-    );
-  });
-
-  test("names Resolay when the server made the change", () => {
-    expect(inboxSentence({ actor: null, type: "taskUnblocked" })).toBe(
-      "Resolay unblocked it",
-    );
-  });
-
-  test("names the pull request address and what happened without a title from GitHub", () => {
-    const pullRequest = {
-      url: "https://github.com/acme/web/pull/7",
-      repository: "acme/web",
-      number: 7,
-    };
-    expect(
-      inboxSentence({ actor: null, type: "pullRequestApproved", pullRequest }),
-    ).toBe("acme/web#7 was approved");
-    expect(
-      inboxSentence({
-        actor: null,
-        type: "pullRequestChangesRequested",
-        pullRequest,
-      }),
-    ).toBe("Changes were requested on acme/web#7");
-    expect(
-      inboxSentence({ actor: null, type: "pullRequestMerged", pullRequest }),
-    ).toBe("acme/web#7 was merged");
-    expect(
-      inboxSentence({ actor: null, type: "pullRequestClosed", pullRequest }),
-    ).toBe("acme/web#7 was closed");
-    expect(
-      inboxSentence({
-        actor: null,
-        type: "pullRequestChecksFailed",
-        pullRequest,
-      }),
-    ).toBe("Checks failed on acme/web#7");
-  });
-
-  test("names the status and the pull request that moved the task, and the pull request alone when the status is not shown", () => {
-    const pullRequest = {
-      url: "https://github.com/acme/web/pull/128",
-      repository: "acme/web",
-      number: 128,
-    };
-    const status = ActivityStatus.parse({
-      id: "0190f6a0-0000-7000-8000-00000000000b",
-      name: "In Review",
-      type: "started",
-      color: "#4170e9",
-    });
-    const moved = { actor: null, type: "taskStatusChanged" } as const;
-    expect(inboxSentence({ ...moved, pullRequest, status })).toBe(
+      { actor, type: "taskCommentMention" },
+    ],
+    ["Resolay unblocked it", { ...server, type: "taskUnblocked" }],
+    [
+      "acme/web#7 was approved",
+      { ...server, type: "pullRequestApproved", pullRequest: pr7 },
+    ],
+    [
+      "Changes were requested on acme/web#7",
+      { ...server, type: "pullRequestChangesRequested", pullRequest: pr7 },
+    ],
+    [
+      "acme/web#7 was merged",
+      { ...server, type: "pullRequestMerged", pullRequest: pr7 },
+    ],
+    [
+      "acme/web#7 was closed",
+      { ...server, type: "pullRequestClosed", pullRequest: pr7 },
+    ],
+    [
+      "Checks failed on acme/web#7",
+      { ...server, type: "pullRequestChecksFailed", pullRequest: pr7 },
+    ],
+    [
       "Resolay moved it to In Review · acme/web#128",
-    );
-    expect(inboxSentence({ ...moved, pullRequest, status: null })).toBe(
+      { ...moved, pullRequest: pr128, status: review },
+    ],
+    [
       "Resolay changed the status · acme/web#128",
-    );
-    expect(inboxSentence(moved)).toBe("Resolay changed the status");
-  });
-
-  test("adds the present state for completed and canceled tasks, and nothing for an open task", () => {
-    const beacon = { ...actor, displayName: "Beacon" };
-    expect(
-      inboxSentence({
-        actor: beacon,
-        type: "taskStatusChanged",
-        task: { statusType: "completed" },
-      }),
-    ).toBe("Beacon changed the status · now completed");
-    expect(
-      inboxSentence({
-        actor: beacon,
-        type: "taskStatusChanged",
-        task: { statusType: "canceled" },
-      }),
-    ).toBe("Beacon changed the status · now canceled");
-    expect(
-      inboxSentence({
-        actor: beacon,
-        type: "taskStatusChanged",
-        task: { statusType: "started" },
-      }),
-    ).toBe("Beacon changed the status");
-    const pullRequest = {
-      url: "https://github.com/acme/web/pull/128",
-      repository: "acme/web",
-      number: 128,
-    };
-    const done = ActivityStatus.parse({
-      id: "0190f6a0-0000-7000-8000-00000000000b",
-      name: "Done",
-      type: "completed",
-      color: "#4170e9",
-    });
-    expect(
-      inboxSentence({
-        actor: null,
-        type: "taskStatusChanged",
-        pullRequest,
+      { ...moved, pullRequest: pr128, status: null },
+    ],
+    ["Resolay changed the status", moved],
+    ["Beacon changed the status · now completed", { ...changed, ...completed }],
+    ["Beacon changed the status · now canceled", { ...changed, ...canceled }],
+    ["Beacon changed the status", { ...changed, ...started }],
+    [
+      "Resolay moved it to Done · acme/web#128 · now completed",
+      {
+        ...moved,
+        ...completed,
+        pullRequest: pr128,
         status: done,
-        task: { statusType: "completed" },
-      }),
-    ).toBe("Resolay moved it to Done · acme/web#128 · now completed");
-  });
-
-  test("adds the present state for completed and canceled tasks regardless of notification type, and nothing when open", () => {
-    const relay = { ...actor, displayName: "Relay" };
-    expect(
-      inboxSentence({
-        actor: relay,
-        type: "taskReturnedToYou",
-        task: { statusType: "completed" },
-      }),
-    ).toBe("Relay handed it back to you · now completed");
-    expect(
-      inboxSentence({
-        actor: relay,
-        type: "taskReturnedToYou",
-        task: { statusType: "canceled" },
-      }),
-    ).toBe("Relay handed it back to you · now canceled");
-    expect(
-      inboxSentence({
-        actor: relay,
-        type: "taskReturnedToYou",
-        task: { statusType: "started" },
-      }),
-    ).toBe("Relay handed it back to you");
-    expect(
-      inboxSentence({
-        actor: relay,
-        type: "taskDelegatedToYou",
-        task: { statusType: "completed" },
-      }),
-    ).toBe("Relay delegated it to you · now completed");
-    expect(
-      inboxSentence({
-        actor: relay,
-        type: "taskDelegatedToYou",
-        task: { statusType: "canceled" },
-      }),
-    ).toBe("Relay delegated it to you · now canceled");
-    expect(
-      inboxSentence({
-        actor: relay,
-        type: "taskDelegatedToYou",
-        task: { statusType: "unstarted" },
-      }),
-    ).toBe("Relay delegated it to you");
-    expect(
-      inboxSentence({
-        actor: relay,
-        type: "taskNewComment",
-        task: { statusType: "completed" },
-      }),
-    ).toBe("Relay commented · now completed");
-    expect(
-      inboxSentence({
-        actor: relay,
-        type: "taskCommentMention",
-        task: { statusType: "canceled" },
-      }),
-    ).toBe("Relay mentioned you in a comment · now canceled");
-    expect(
-      inboxSentence({
-        actor: relay,
-        type: "taskAssignedToYou",
-        task: { statusType: "completed" },
-      }),
-    ).toBe("Relay assigned you · now completed");
+      },
+    ],
+    [
+      "Relay handed it back to you · now completed",
+      { ...returned, ...completed },
+    ],
+    [
+      "Relay handed it back to you · now canceled",
+      { ...returned, ...canceled },
+    ],
+    ["Relay handed it back to you", { ...returned, ...started }],
+    [
+      "Relay delegated it to you · now completed",
+      { ...delegated, ...completed },
+    ],
+    ["Relay delegated it to you · now canceled", { ...delegated, ...canceled }],
+    [
+      "Relay delegated it to you",
+      { ...delegated, task: { statusType: "unstarted" } },
+    ],
+    [
+      "Relay commented · now completed",
+      { actor: relay, type: "taskNewComment", ...completed },
+    ],
+    [
+      "Relay mentioned you in a comment · now canceled",
+      { actor: relay, type: "taskCommentMention", ...canceled },
+    ],
+    [
+      "Relay assigned you · now completed",
+      { actor: relay, type: "taskAssignedToYou", ...completed },
+    ],
+  ])("says %s", (sentence, notification) => {
+    expect(inboxSentence(notification)).toBe(sentence);
   });
 });
 

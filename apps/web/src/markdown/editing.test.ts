@@ -48,13 +48,6 @@ function type(text: string, after = "", composing = false): string {
 
 describe("typing a Markdown shortcut", () => {
   test.each([
-    ["担当は`@name`です", "担当は`@name`です"],
-    ["cc`@name`", "cc`@name`"],
-  ])("%j keeps the handle in code", (typed, markdown) => {
-    expect(type(typed)).toBe(markdown);
-  });
-
-  test.each([
     ["\\`@ada", "` text", "`@ada` text"],
     ["\\`ask @ada or @bob-b now", "` text", "`ask @ada or @bob-b now` text"],
   ])(
@@ -68,27 +61,22 @@ describe("typing a Markdown shortcut", () => {
     expect(type("`", "``a `b``")).toBe("`` a `b` ``");
   });
 
-  test("a checked marker in a paragraph saves as a checked item", () => {
-    expect(type("[x] Ready")).toBe("- [x] Ready");
-  });
-
-  test("a checklist marker stays text while composing", () => {
-    expect(type("[x] Ready", "", true)).toBe("\\[x\\] Ready");
-  });
-
-  test.each(shortcuts)("%j saves as %j", (typed, markdown) => {
-    expect(type(typed)).toBe(markdown);
-  });
-
-  test.each([
+  test.each<[string, string, boolean?]>([
+    ...shortcuts,
+    ["担当は`@name`です", "担当は`@name`です"],
+    ["cc`@name`", "cc`@name`"],
+    ["[x] Ready", "- [x] Ready"],
+    ["[x] Ready", "\\[x\\] Ready", true],
     ["snake_case_name", "snake_case_name"],
     ["2*3*4", "2\\*3\\*4"],
     ["** not bold **", "\\*\\* not bold \\*\\*"],
     ["` not code `", "\\` not code \\`"],
     ["#Heading", "#Heading"],
     ["##### five", "\\##### five"],
-  ])("%j stays text", (typed, markdown) => {
-    expect(type(typed)).toBe(markdown);
+    ["see https://example.test/path", "see <https://example.test/path>"],
+    ["mail person@example.test", "mail person@example.test"],
+  ])("%j saves as %j", (typed, markdown, composing) => {
+    expect(type(typed, "", composing)).toBe(markdown);
   });
 });
 
@@ -363,34 +351,14 @@ test.each([
 );
 
 test.each([
-  "<https://example.test>",
-  "[https://example.test](https://other.test)",
-])("URL text in %s links again", (markdown) => {
-  const doc = parseMarkdown(markdown);
-  expect(textLinksAgain(doc.textContent)).toBe(true);
+  ["<https://example.test>", true],
+  ["[https://example.test](https://other.test)", true],
+  ["person@example.test", true],
+  ["https://example.test", true],
+  ["See https://example.test for details", false],
+])("only an entire address is locked: %s", (markdown, locked) => {
+  expect(textLinksAgain(parseMarkdown(markdown).textContent)).toBe(locked);
 });
-
-test.each([
-  "https://example.test/a b",
-  "https://example.test/a(b)",
-  "https://example.test/a(b",
-  "https://example.test/a<b>",
-  "https://example.test/a\\b",
-])(
-  "link destination %s retains its label and destination after reload",
-  (href) => {
-    const state = EditorState.create({ doc: parseMarkdown("label") });
-    const normalized = linkDestination(href, "");
-    const linked = state.apply(
-      state.tr.addMark(1, 6, marks.link.create({ href: normalized })),
-    );
-    const loaded = parseMarkdown(serializeMarkdown(linked.doc));
-    expect(loaded.textContent).toBe("label");
-    expect(loaded.firstChild?.firstChild?.marks[0]?.attrs.href).toBe(
-      normalized,
-    );
-  },
-);
 
 test.each([
   ["b", mod],
@@ -445,12 +413,6 @@ test("applying a link range from a replaced document changes nothing", () => {
     linkTransaction(state, range, "https://example.test", null),
   ).toBeNull();
   expect(serializeMarkdown(state.doc)).toBe("replacement");
-});
-
-test("a typed bare URL saves as an autolink", () => {
-  expect(type("see https://example.test/path")).toBe(
-    "see <https://example.test/path>",
-  );
 });
 
 test("linking all text keeps a selection for bold and italic shortcuts", () => {
@@ -567,10 +529,6 @@ test("plain mentions keep their at-sign in Markdown", () => {
   expect(loaded.firstChild?.child(1).attrs.handle).toBe("ada");
 });
 
-test("email addresses keep their at-sign in Markdown", () => {
-  expect(type("mail person@example.test")).toBe("mail person@example.test");
-});
-
 test("protocol-relative text reloads without angle brackets", () => {
   const text = "//example.test/path";
   const saved = type(text);
@@ -634,14 +592,11 @@ test.each(["/old", "/new"])(
 );
 
 test.each([
-  ["person@example.test", true],
-  ["https://example.test", true],
-  ["See https://example.test for details", false],
-])("only an entire address is locked: %s", (label, locked) => {
-  expect(textLinksAgain(label)).toBe(locked);
-});
-
-test.each([
+  ["https://example.test/a b", "https://example.test/a%20b"],
+  ["https://example.test/a(b)", "https://example.test/a%28b%29"],
+  ["https://example.test/a(b", "https://example.test/a%28b"],
+  ["https://example.test/a<b>", "https://example.test/a%3Cb%3E"],
+  ["https://example.test/a\\b", "https://example.test/a%5Cb"],
   ["https://example.test/a\tb", "https://example.test/a%09b"],
   [
     "https://example.test/a b(<c>\\d)",
@@ -660,10 +615,9 @@ test.each([
       null,
     );
     if (!tr) throw new Error("Missing transaction");
-    expect(
-      parseMarkdown(serializeMarkdown(state.apply(tr).doc)).firstChild
-        ?.firstChild?.marks[0]?.attrs.href,
-    ).toBe(href);
+    const loaded = parseMarkdown(serializeMarkdown(state.apply(tr).doc));
+    expect(loaded.textContent).toBe("label");
+    expect(loaded.firstChild?.firstChild?.marks[0]?.attrs.href).toBe(href);
   },
 );
 

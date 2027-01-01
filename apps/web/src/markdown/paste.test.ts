@@ -34,49 +34,64 @@ function paste(
 }
 
 describe("pasting", () => {
-  test("a task identifier of this instance makes a link to the task", () => {
-    expect(paste("See ", "ENG-12")).toBe(
-      "See [ENG-12](https://resolay.example.test/tasks/ENG-12)",
-    );
-  });
+  const task = "[ENG-12](https://resolay.example.test/tasks/ENG-12)";
+  const taskUrl = "https://resolay.example.test/tasks/ENG-12";
+  const elsewhere = "https://other.example.test/tasks/ENG-12";
+  const list = "# Title\n\n- **one**\n- [ ] two";
+  const docs = "https://example.test/docs";
+  const image = "<img src=x onerror=alert(1)>";
+  const word = { from: 10, to: 14 };
 
-  test("HTML does not take priority over task identifiers", () => {
-    expect(paste("", "ENG-12", undefined, "<strong>ENG-12</strong>")).toBe(
-      "[ENG-12](https://resolay.example.test/tasks/ENG-12)",
-    );
-  });
-
-  test("a task URL of this instance makes the same link", () => {
-    expect(
-      paste(
-        "See ",
-        "https://resolay.example.test/tasks/ENG-12",
-        undefined,
-        "<a href='/other'>Other</a>",
-      ),
-    ).toBe("See [ENG-12](https://resolay.example.test/tasks/ENG-12)");
-  });
-
-  test("an identifier of a project key this instance lacks stays text", () => {
-    expect(paste("See ", "OPS-12")).toBe("See OPS-12");
-  });
-
-  test("a task URL of another host stays a plain link", () => {
-    expect(paste("See ", "https://other.example.test/tasks/ENG-12")).toBe(
-      "See <https://other.example.test/tasks/ENG-12>",
-    );
-  });
-
-  test("Markdown converts to rich text", () => {
-    expect(paste("", "# Title\n\n- **one**\n- [ ] two")).toBe(
-      "# Title\n\n- **one**\n- [ ] two",
-    );
-  });
-
-  test("terminal output keeps line breaks in Japanese and English", () => {
-    expect(
-      paste("", "接続に失敗しました\nError at @scope/package\nRetrying"),
-    ).toBe("接続に失敗しました\\\nError at @scope/package\\\nRetrying");
+  test.each<[string, string, ...Parameters<typeof paste>]>([
+    ["a task identifier links to the task", `See ${task}`, "See ", "ENG-12"],
+    [
+      "task identifiers over HTML",
+      task,
+      "",
+      "ENG-12",
+      undefined,
+      "<strong>ENG-12</strong>",
+    ],
+    [
+      "a task URL of this instance",
+      `See ${task}`,
+      "See ",
+      taskUrl,
+      undefined,
+      "<a href='/other'>Other</a>",
+    ],
+    ["an unknown project key", "See OPS-12", "See ", "OPS-12"],
+    ["a task URL of another host", `See <${elsewhere}>`, "See ", elsewhere],
+    ["Markdown as rich text", list, "", list],
+    [
+      "terminal output in Japanese and English",
+      "接続に失敗しました\\\nError at @scope/package\\\nRetrying",
+      "",
+      "接続に失敗しました\nError at @scope/package\nRetrying",
+    ],
+    [
+      "indented Markdown as code",
+      "```\nStarted\n  retrying\n```",
+      "",
+      "    Started\n      retrying",
+    ],
+    [
+      "inline Markdown into a paragraph",
+      "Start *middle* end",
+      "Start ",
+      "*middle* end",
+    ],
+    [
+      "a URL over selected text",
+      `read the [docs](${docs})`,
+      "read the docs",
+      docs,
+      word,
+      "<b>Address</b>",
+    ],
+    ["raw HTML as text", image, "", image],
+  ])("pastes %s", (_, saved, ...input) => {
+    expect(paste(...input)).toBe(saved);
   });
 
   test.each([
@@ -96,32 +111,5 @@ describe("pasting", () => {
     });
     expect(handles).toEqual(expected);
     expect(paste("", text)).toBe(text.trimEnd());
-  });
-
-  test("indented Markdown keeps its code indentation", () => {
-    expect(paste("", "    Started\n      retrying")).toBe(
-      "```\nStarted\n  retrying\n```",
-    );
-  });
-
-  test("inline Markdown joins the paragraph it lands in", () => {
-    expect(paste("Start ", "*middle* end")).toBe("Start *middle* end");
-  });
-
-  test("a URL over selected text links that text", () => {
-    expect(
-      paste(
-        "read the docs",
-        "https://example.test/docs",
-        { from: 10, to: 14 },
-        "<b>Address</b>",
-      ),
-    ).toBe("read the [docs](https://example.test/docs)");
-  });
-
-  test("raw HTML pastes as text", () => {
-    expect(paste("", "<img src=x onerror=alert(1)>")).toBe(
-      "<img src=x onerror=alert(1)>",
-    );
   });
 });
