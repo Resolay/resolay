@@ -368,6 +368,14 @@ function ProjectQuickFilters({
   );
 }
 
+function inTeamPicker(add: Element | null, target: EventTarget | null) {
+  if (!add || !(target instanceof Element)) return false;
+  const menu = target.closest('[role="menu"]');
+  return (
+    add.contains(target) || menu?.getAttribute("aria-labelledby") === add.id
+  );
+}
+
 function OutcomeDetail({
   outcome,
   detail,
@@ -422,20 +430,17 @@ function OutcomeDetail({
   const properties = useRef<HTMLDivElement>(null);
   const addTeam = useRef<HTMLButtonElement>(null);
   const leadTeam = useRef<HTMLButtonElement>(null);
-  const lastChoice = useRef<{ id: ProjectId; previous: ProjectId[] } | null>(
-    null,
-  );
+  const lastChoice = useRef<{
+    id: ProjectId | undefined;
+    previous: ProjectId[];
+  } | null>(null);
   const [teamMenuActive, setTeamMenuActive] = useState(false);
   useLayoutEffect(() => {
     const cancel = () => {
       lastChoice.current = null;
     };
     const outside = ({ target }: Event) => {
-      const trigger = addTeam.current;
-      if (!trigger || !(target instanceof Element)) return cancel();
-      if (trigger.contains(target)) return;
-      const menu = target.closest('[role="menu"]');
-      if (menu?.getAttribute("aria-labelledby") !== trigger.id) cancel();
+      if (!inTeamPicker(addTeam.current, target)) cancel();
     };
     const unsubscribe = router.subscribe("onBeforeNavigate", cancel);
     document.addEventListener("focusin", outside, true);
@@ -618,9 +623,11 @@ function OutcomeDetail({
     focusPageHeading();
   }, [locked, openPicker]);
   const rememberChoice = () => {
-    const [choice] = teamChoices;
-    if (choice && teamChoices.length === 1 && !edit.isPending)
-      lastChoice.current = { id: choice.id, previous: visibleIds };
+    if (edit.isPending) return;
+    lastChoice.current = {
+      id: teamChoices.length === 1 ? teamChoices[0]?.id : undefined,
+      previous: visibleIds,
+    };
   };
   useLayoutEffect(() => {
     const choice = lastChoice.current;
@@ -637,9 +644,11 @@ function OutcomeDetail({
       return;
     }
     if (detail === "reading" || teams.isFetching || edit.isPending) return;
-    if (!visibleIds.includes(choice.id)) {
-      const lost = !openPicker && document.activeElement === document.body;
-      if (addDisabled || lost) lastChoice.current = null;
+    if (!choice.id || !visibleIds.includes(choice.id)) {
+      const active = document.activeElement;
+      if (addDisabled || (!openPicker && active === document.body))
+        lastChoice.current = null;
+      else if (inTeamPicker(addTeam.current, active)) rememberChoice();
       return;
     }
     if (
@@ -673,9 +682,9 @@ function OutcomeDetail({
       if (!(open ? !edit.isPending && !locked : openPicker === name)) return;
       if (open) (document.activeElement as HTMLElement).blur();
       if (name === "addTeam") {
-        const choice = lastChoice.current;
+        const id = lastChoice.current?.id;
         if (open) rememberChoice();
-        else if (!addDisabled || !choice || !visibleIds.includes(choice.id))
+        else if (addDisabled && (!id || !visibleIds.includes(id)))
           lastChoice.current = null;
       }
       setOpenPicker(open ? name : null);
@@ -1160,7 +1169,9 @@ function OutcomeDetail({
                 ref={addTeam}
                 onFocus={rememberChoice}
                 onBlur={({ currentTarget }) => {
-                  if (!currentTarget.disabled) lastChoice.current = null;
+                  const left = currentTarget !== document.activeElement;
+                  if (left && !currentTarget.disabled)
+                    lastChoice.current = null;
                 }}
                 disabled={addDisabled}
                 aria-label="Add team"

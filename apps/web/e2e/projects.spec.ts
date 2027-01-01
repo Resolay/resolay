@@ -678,7 +678,15 @@ test.describe("with the service worker blocked", () => {
   const controls = ["Add team", "the menu item", "Target date"];
   const emptyMenu = "the empty menu before Escape during a directory refresh";
   const transfer = "Add team before Target date takes and releases focus";
-  for (const focus of [...controls, retry, pending, emptyMenu, transfer]) {
+  const early = "Add team after Escape during a title save";
+  for (const focus of [
+    ...controls,
+    retry,
+    pending,
+    emptyMenu,
+    transfer,
+    early,
+  ]) {
     test(`another reader adds the last team while focus is on ${focus}`, async ({
       page,
       context,
@@ -731,7 +739,7 @@ test.describe("with the service worker blocked", () => {
         expect(await position()).toEqual(before);
         await expectNoHorizontalScroll(page);
       };
-      const saving = focus === retry;
+      const saving = focus === retry || focus === early;
       const escaping = focus === emptyMenu;
       if (saving || focus === pending || escaping || focus === transfer) {
         const changes = requestGate();
@@ -742,6 +750,14 @@ test.describe("with the service worker blocked", () => {
           await openSignedIn(page, reader.api, url);
           await expect(add).toBeEnabled();
           const before = await position();
+          const moves = await page.evaluateHandle((id) => {
+            const count = { value: 0 };
+            document.addEventListener("focusin", ({ target }) => {
+              if (target instanceof HTMLElement && target.dataset.remove === id)
+                count.value++;
+            });
+            return count;
+          }, extra.id);
           if (saving) {
             const patches = outcomePatches(page, project.id);
             let attempt = 0;
@@ -756,6 +772,14 @@ test.describe("with the service worker blocked", () => {
             await add.click();
             await first.reached();
             await expect(page.getByRole("menuitem")).toHaveCount(1);
+            if (focus === early) {
+              await expect(page.getByRole("menu")).toBeFocused();
+              await page.keyboard.press("Escape");
+              await expect(page.getByRole("menu")).toHaveCount(0);
+              await expect(add).toBeFocused();
+              await expect(add).toHaveJSProperty("disabled", false);
+              await expect(add).toHaveAttribute("aria-busy", "true");
+            }
             await addElsewhere();
             const conflict = answered(page, "PATCH", path);
             const read = answered(page, "GET", path);
@@ -765,6 +789,7 @@ test.describe("with the service worker blocked", () => {
             await second.reached();
             const chip = page.locator(`[data-remove="${extra.id}"]`);
             await expect(chip).toBeDisabled();
+            expect(await moves.jsonValue()).toEqual({ value: 0 });
             const saved = answered(page, "PATCH", path);
             const fresh = answered(page, "GET", path);
             second.release();
@@ -773,6 +798,7 @@ test.describe("with the service worker blocked", () => {
             expect(response.status()).toBe(200);
             expect((await response.json()).name).toBe("Renamed");
             expect(patches).toEqual(Array(2).fill({ name: "Renamed" }));
+            await expect(add).toHaveAttribute("aria-busy", "false");
           } else {
             await target.press("Tab");
             await expect(add).toBeFocused();
@@ -838,6 +864,7 @@ test.describe("with the service worker blocked", () => {
             expect((await fresh).status()).toBe(200);
           }
           await checkFocus(before);
+          if (saving) expect(await moves.jsonValue()).toEqual({ value: 1 });
           expect(writes).toHaveLength(saving ? 2 : 0);
         } finally {
           first.release();
