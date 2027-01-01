@@ -28,11 +28,9 @@ const mutation = {};
 const handoffOptions = {
   keepReassignedDelegate: false,
   wrongHolder: false,
-  skipDeparture: false,
   dropStoredNote: false,
   wrongAssignment: false,
   dropEmbeddedNote: false,
-  useLeaveMessage: false,
   closeWithoutTeamLock: false,
   ...mutation,
 };
@@ -152,9 +150,7 @@ function apply(name: Operation, members: number) {
   const actualPayload =
     handoffOptions.dropEmbeddedNote && name === "delegate-with-note"
       ? outcome.withoutEmbedded
-      : handoffOptions.useLeaveMessage && name === "deactivated"
-        ? outcome.withLeaveMessage
-        : outcome.actualPayload;
+      : outcome.actualPayload;
   if (actualPayload !== outcome.expectedPayload) {
     actualPayloadId = actualPayload;
     expectedPayloadId = outcome.expectedPayload;
@@ -205,7 +201,7 @@ export const commitDeparture = () => {
         : "left";
   if (delegate === 2) {
     if (taskLock !== null) return;
-    if (!handoffOptions.skipDeparture) apply(departure, 0);
+    apply(departure, 0);
   }
   membership = departure;
 };

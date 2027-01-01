@@ -222,17 +222,17 @@ The search covers two tabs of the author and three saved texts in every order. T
 
 ## Saved answers
 
-| Invariant                        | Property                                                                                 |
-| -------------------------------- | ---------------------------------------------------------------------------------------- |
-| `endedSessionAnswersStayDeleted` | After cleanup, the worker saves no answers from the session that ended.                  |
-| `laterAnswerIsNotReplaced`       | An earlier request cannot replace the saved answer to a later one.                       |
-| `queuedWritesCheckOrder`         | A queued write checks the newest complete answer before saving.                          |
-| `completeAnswerSurvives`         | An interrupted response leaves the complete answer to an earlier request available.      |
-| `lostPersonRequestShowsNothing`  | An unauthenticated session leaves no personal answer after cleanup.                      |
-| `refusalKeepsSession`            | A refused sign-in or a request outside the browser session leaves that session in place. |
-| `onlyDeniedTaskIsRemoved`        | A 403 or 404 removes the task, timeline and subscribers and keeps other tasks.           |
+| Invariant                        | Property                                                                                  |
+| -------------------------------- | ----------------------------------------------------------------------------------------- |
+| `endedSessionAnswersStayDeleted` | After cleanup, the worker saves no answers from the session that ended.                   |
+| `laterAnswerIsNotReplaced`       | An earlier request cannot replace the saved answer to a later one.                        |
+| `queuedWritesCheckOrder`         | A queued write checks the newest complete answer before saving.                           |
+| `completeAnswerSurvives`         | An interrupted response leaves the complete answer to an earlier request available.       |
+| `lostPersonRequestShowsNothing`  | An unauthenticated session leaves no personal answer after cleanup.                       |
+| `refusalKeepsSession`            | A refused sign-in or a request outside the browser session leaves that session in place.  |
+| `onlyDeniedTaskIsRemoved`        | A 403 or 404 removes the task, timeline and subscribers and keeps the other saved answer. |
 
-The [service worker](../apps/web/src/sw.ts) reads response bodies outside the queue of cache writes. The search covers three requests for the person or the team list, two session ends, and every order in which the bodies finish. It also covers an interrupted second response, four kinds of 401, and a 403 or 404 for one of two saved tasks. The [worker tests](../apps/web/src/sw.test.ts) cover comparisons between people and failures of individual cache operations.
+The [service worker](../apps/web/src/sw.ts) reads response bodies outside the queue of cache writes. The search covers three requests for the person or the team list, two session ends, and every order in which the bodies finish. It also covers an interrupted second response, four kinds of 401, and a 403 or 404 for a saved task. The [worker tests](../apps/web/src/sw.test.ts) cover comparisons between people and failures of individual cache operations.
 
 ## Sub-task queue
 

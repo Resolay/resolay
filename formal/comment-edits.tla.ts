@@ -2,7 +2,7 @@ type Comment = { text: number; at: number };
 type Save = { seen: Comment; found: number };
 
 const mutation = {};
-const saveOptions = { readUnderLock: true, laterThanLast: true, ...mutation };
+const saveOptions = { readUnderLock: true, ...mutation };
 
 let clock = 0;
 let comment: Comment = { text: 0, at: 0 };
@@ -41,8 +41,7 @@ export const commitSave = () => {
   if (save && save.found === save.seen.at) {
     unseenTextLost ||= comment.text !== save.seen.text;
     saved += 1;
-    const next = saveOptions.laterThanLast ? comment.at + 1 : 0;
-    comment = { text: saved, at: Math.max(clock, next) };
+    comment = { text: saved, at: Math.max(clock, comment.at + 1) };
   }
   saves[holder] = null;
   holder = null;

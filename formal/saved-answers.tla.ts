@@ -10,7 +10,6 @@ const savedAnswerOptions = {
   endOnUnauthorized: true,
   checkProblemAndCredentials: true,
   removeTaskAnswers: true,
-  matchTask: true,
   ...mutation,
 };
 
@@ -26,7 +25,6 @@ let obsoleteWrite = false;
 let refusal: "expired" | "other" | null = null;
 let denied = false;
 let task = { detail: true, timeline: true, subscribers: true };
-let otherTask = true;
 
 export const startRequest = () => {
   if (answers.length === 3 || refusal || denied || interrupted) return;
@@ -78,7 +76,6 @@ export const denyTask = (status: 403 | 404) => {
   denied = status === 403 || status === 404;
   if (savedAnswerOptions.removeTaskAnswers)
     task = { detail: false, timeline: false, subscribers: false };
-  if (!savedAnswerOptions.matchTask) otherTask = false;
 };
 
 export const runNextWrite = () => {
@@ -135,8 +132,4 @@ export const refusalKeepsSession = () => refusal !== "other" || session === 0;
 
 export const onlyDeniedTaskIsRemoved = () =>
   !denied ||
-  (!task.detail &&
-    !task.timeline &&
-    !task.subscribers &&
-    otherTask &&
-    saved === 0);
+  (!task.detail && !task.timeline && !task.subscribers && saved === 0);
