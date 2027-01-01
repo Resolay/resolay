@@ -5,6 +5,9 @@ import ts from "@typescript/typescript6";
 import { expect, test } from "vitest";
 
 const allowedFiles = [
+  "/screens/initiative-create.tsx",
+  "/screens/initiative.tsx",
+  "/screens/initiatives.tsx",
   "/screens/outcome.tsx",
   "/screens/outcomes.tsx",
   "/shell/outcome-create-dialog.tsx",
