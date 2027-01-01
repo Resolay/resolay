@@ -931,11 +931,7 @@ function OutcomeDetail({
           ))}
         </section>
         {planning && (
-          <planning.Initiatives
-            outcome={outcome}
-            members={actors}
-            editable={!locked}
-          />
+          <planning.Initiatives outcome={outcome} editable={!locked} />
         )}
         <section id="project-tasks" className="mt-6">
           <div className="flex flex-wrap items-center gap-2">
