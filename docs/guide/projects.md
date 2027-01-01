@@ -34,6 +34,12 @@ The page of an initiative shows how much is left. **Completion** is the share of
 
 On its page, choose **Edit** to change the name, goal, owner or target date. Choose **Add task** to require another unarchived task of the Project, and **Exclude** or **Restore** on a task to change what the initiative requires; the **Excluded** number lists what you took out. If someone else edited the initiative since you opened the form, **Save** stores nothing: look at the current values, then save again. An initiative cannot be removed yet.
 
+## Set a milestone
+
+A milestone is a name, a target date and the tasks that must be done by then, in one Project. Use one to see what is left before a date. It changes no due date, and not the progress or health of the Project.
+
+For now, create, read and edit milestones with the [CLI](../cli.md), the [API](../api.md#milestones) or an [agent](../mcp.md#milestones). A task can be in one milestone of a Project at a time. Add or exclude a task later, or move it to another milestone in one step. A milestone cannot be removed yet.
+
 ## Share a Project update
 
 Choose **Write update**, set the Project's health, and say what changed and what you need from others. Everyone who can open the Project can read its updates, including people who join later.
