@@ -33,7 +33,7 @@ export const InitiativeTask = Task.pick({
     }),
     etag: z.string().openapi({
       description:
-        "Send it unchanged, with its quotes, as `If-Match`. It changes with every field except the title and identifier, with each of your own changes, and after a restore of the database.",
+        "Send it unchanged, with its quotes, as `If-Match`. It changes with every field except the title and identifier, with each of your own changes, and when `admin mark-restored` runs after a database restore.",
     }),
   })
   .openapi("InitiativeTask");

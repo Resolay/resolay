@@ -53,7 +53,7 @@ export function registerInitiativeTaskTools(
   register(
     "save_initiative_task",
     {
-      description: `${planningNotice} Add one task to what an initiative requires, exclude it or restore it. Change only a task that you were asked to change. An archived task, or one outside the linked projects, can only be excluded. After a lost answer or a 5xx, repeat the same call with the same idempotencyKey. A 404 on a repeat means that you can no longer open the task or initiative, although the change may be saved. After a 412, call get_initiative_task again before you decide.`,
+      description: `${planningNotice} Add one task to what an initiative requires, exclude it or restore it. Change only a task that you were asked to change. An archived task, or one outside the linked projects, can only be excluded. After a lost answer or a 5xx other than planning-suspended, repeat the same call with the same idempotencyKey. A 404 on a repeat means that you can no longer open the task or initiative, although the change may be saved. After a 412, call get_initiative_task again before you decide.`,
       inputSchema: z.strictObject({
         ...target,
         ...body.content["application/json"].schema.shape,

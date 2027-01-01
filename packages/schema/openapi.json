@@ -4922,7 +4922,7 @@
           },
           "etag": {
             "type": "string",
-            "description": "Send it unchanged, with its quotes, as `If-Match`. It changes with every field except the title and identifier, with each of your own changes, and after a restore of the database."
+            "description": "Send it unchanged, with its quotes, as `If-Match`. It changes with every field except the title and identifier, with each of your own changes, and when `admin mark-restored` runs after a database restore."
           }
         },
         "required": [
