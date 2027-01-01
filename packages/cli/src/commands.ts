@@ -13,12 +13,14 @@ import {
   updateWorkspaceViewRoute,
 } from "@resolay/schema";
 import {
+  type Client,
   type ClientOptions,
   createClient,
   isProblem,
   OAuthTokenError,
   ProblemError,
 } from "@resolay/sdk";
+import { z } from "zod";
 import {
   argumentsOf,
   type Call,
@@ -29,6 +31,7 @@ import {
   onlyId,
   pageOf,
   paging,
+  printableKey,
   text,
   UsageError,
 } from "./command-input.ts";
@@ -42,6 +45,8 @@ import {
   requiredWorkCommands,
   requiredWorkUsage,
 } from "./required-work-command.ts";
+import { taskCommands, taskUsage } from "./task-commands.ts";
+import { writeCommands, writeUsage } from "./write-commands.ts";
 
 export const commandUsage = `  resolay view list [--workspace | --team KEY] [--limit N] [--cursor CURSOR]
   resolay view get ID [--workspace]
@@ -52,16 +57,13 @@ export const commandUsage = `  resolay view list [--workspace | --team KEY] [--l
   resolay project get ID [--time-zone ZONE]
   resolay team list [--limit N] [--cursor CURSOR]
   resolay team get KEY
+${taskUsage}
+${writeUsage}
 ${initiativeUsage}
 ${requiredWorkUsage}
 ${initiativeTaskUsage}`;
 
-const createHeaders = createViewRoute.request.headers
-  .required()
-  .refine(
-    ({ "idempotency-key": key }) => !/[^\x20-\x7e]/.test(key),
-    "Use printable ASCII characters in the idempotency key.",
-  );
+const createHeaders = z.object({ "idempotency-key": printableKey });
 
 function listViews(args: string[]): Call {
   const { values } = argumentsOf({
@@ -181,10 +183,14 @@ const commands = new Map<string, (args: string[]) => Call | Promise<Call>>([
   ["project get", getProject],
   ["team list", listTeams],
   ["team get", getTeam],
+  ...taskCommands,
+  ...writeCommands,
   ...initiativeCommands,
   ...requiredWorkCommands,
   ...initiativeTaskCommands,
 ]);
+
+export const commandNames = [...commands.keys()];
 
 function jsonLine(value: unknown): string {
   const json = JSON.stringify(value).replace(
@@ -206,9 +212,7 @@ function failureOf(error: unknown): object {
   return { title: "The server gave no readable answer." };
 }
 
-function mayHaveSaved(action: string | undefined, error: unknown): boolean {
-  const writes = ["create", "update", "include", "exclude"];
-  if (!action || !writes.includes(action)) return false;
+function mayHaveSaved(error: unknown): boolean {
   if (error instanceof ProblemError)
     return (
       (error.status >= 500 && !isProblem(error, "planning-suspended")) ||
@@ -244,11 +248,16 @@ export async function runCommand(
   const options = mcpClientOptionsFromEnv(env);
   refuseMalformed(options);
   const client = createClient(options);
+  let writing = false;
+  const request: Client["request"] = (route, ...rest) => {
+    writing = route.method !== "get";
+    return client.request(route, ...rest);
+  };
   try {
-    process.stdout.write(jsonLine(await call(client)));
+    process.stdout.write(jsonLine(await call({ ...client, request })));
   } catch (error) {
     const failure = failureOf(error);
-    const unknown = mayHaveSaved(action, error);
+    const unknown = writing && mayHaveSaved(error);
     process.stderr.write(
       jsonLine(unknown ? { ...failure, result: "unknown" } : failure),
     );

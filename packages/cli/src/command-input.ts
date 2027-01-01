@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
 import { buffer } from "node:stream/consumers";
 import { type ParseArgsConfig, parseArgs } from "node:util";
+import { IdempotencyKey } from "@resolay/schema";
 import type { Client, ContractRoute, RequestOptions } from "@resolay/sdk";
 import { z } from "zod";
 
@@ -15,6 +17,15 @@ export function argumentsOf<const Config extends ParseArgsConfig>(
   config: Config,
 ) {
   try {
+    const given = new Set<string>();
+    const { tokens = [] } = parseArgs({ ...config, tokens: true });
+    for (const token of tokens) {
+      if (token.kind !== "option") continue;
+      const { name } = token;
+      if (given.has(name) && !config.options?.[name]?.multiple)
+        throw new UsageError(`Pass --${name} once.`);
+      given.add(name);
+    }
     return parseArgs(config);
   } catch (error) {
     if (!(error instanceof TypeError)) throw error;
@@ -40,13 +51,27 @@ export const onlyId = (positionals: string[]) => ({
   id: only("ID", positionals),
 });
 
+export const printableKey = IdempotencyKey.refine(
+  (key) => !/[^\x20-\x7e]/.test(key),
+  "Use printable ASCII characters in the idempotency key.",
+);
+
+export async function textIn(path: string) {
+  try {
+    const utf8 = new TextDecoder("utf-8", { fatal: true });
+    const bytes = path === "-" ? buffer(process.stdin) : readFileSync(path);
+    const content = utf8.decode(await bytes);
+    if (content.trim()) return content;
+  } catch {}
+  throw new UsageError(`There is no UTF-8 text to read in ${path}.`);
+}
+
 export async function inputAs<Schema extends z.ZodType>(schema: {
   content: { "application/json": { schema: Schema } };
 }) {
   let input: unknown;
   try {
-    const utf8 = new TextDecoder("utf-8", { fatal: true });
-    input = JSON.parse(utf8.decode(await buffer(process.stdin)));
+    input = JSON.parse(await textIn("-"));
   } catch {
     throw new UsageError("Pass one JSON value on standard input.");
   }
