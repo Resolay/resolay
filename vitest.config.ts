@@ -6,16 +6,27 @@ import { balanceShards } from "./scripts/balance-shards.ts";
 import "./scripts/clean-run-direct.ts";
 
 const serverSeconds = new Map([
-  ["github-reader.test.ts", 62],
-  ["mcp.test.ts", 18],
-  ["migrations.test.ts", 30],
-  ["role-recheck-writes.test.ts", 106],
-  ["task-departures.test.ts", 39],
-  ["task-graph-concurrency.test.ts", 43],
-  ["task-model.test.ts", 32],
-  ["team-purge.test.ts", 34],
+  ["audit-log.test.ts", 11],
+  ["database-connection-loss.test.ts", 24],
+  ["email.test.ts", 79],
+  ["github-reader.test.ts", 65],
+  ["initiative-clients.test.ts", 34],
+  ["mcp-http.test.ts", 61],
+  ["mcp-resources.test.ts", 30],
+  ["mcp.test.ts", 24],
+  ["oauth-authorization.test.ts", 70],
+  ["resolay-cli.test.ts", 164],
+  ["role-recheck-writes.test.ts", 132],
+  ["sso.test.ts", 50],
+  ["task-departures.test.ts", 45],
+  ["task-graph-concurrency.test.ts", 53],
+  ["task-model.test.ts", 41],
+  ["task-since.test.ts", 36],
+  ["team-lifecycle.test.ts", 45],
+  ["team-purge.test.ts", 43],
+  ["web-push.test.ts", 44],
 ]);
-const checkTwoExtraWorkerSeconds = 240;
+const checkTwoExtraWorkerSeconds = 150;
 
 class DurationSequencer extends BaseSequencer {
   override async shard(files: TestSpecification[]) {
@@ -24,7 +35,7 @@ class DurationSequencer extends BaseSequencer {
       a.moduleId.localeCompare(b.moduleId),
     );
     const initialLoad = Array.from({ length: count }, (_, lane) =>
-      count === 3 && lane === 1 ? checkTwoExtraWorkerSeconds : 0,
+      count === 2 && lane === 1 ? checkTwoExtraWorkerSeconds : 0,
     );
     const lanes = balanceShards(
       ordered,
@@ -43,5 +54,13 @@ export default defineConfig({
   test: {
     projects: ["scripts", "packages/*", "apps/*"],
     sequence: { sequencer: DurationSequencer },
+    tags: [
+      { name: "full", description: "Runs only in the full checks." },
+      {
+        name: "migrations",
+        description:
+          "With full, also runs on a pull request that changes a migration.",
+      },
+    ],
   },
 });

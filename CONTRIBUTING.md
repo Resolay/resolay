@@ -18,7 +18,7 @@ pnpm docs:build   # build the documentation site from docs/
 
 Run `pnpm check` after a change. Vite+ runs the `lint` and `typecheck` scripts in parallel.
 
-The browser tests need Docker with CPU and memory limits. Rootless Docker requires cgroup v2 and systemd for these limits. This runs those of CI, in Chromium, Firefox and WebKit:
+The browser tests need Docker with CPU and memory limits. Rootless Docker requires cgroup v2 and systemd for these limits. This runs those of the [full checks](#the-full-checks), in Chromium, Firefox and WebKit:
 
 ```sh
 scripts/e2e.sh
@@ -34,7 +34,7 @@ The script passes its arguments to `playwright test`, so `scripts/e2e.sh first-r
 | `E2E_SHARDS`  | `1`     | The parts the tests are split into, which run at the same time |
 | `E2E_PART`    | `1/1`   | Which share of the tests to run, such as `2/4`                 |
 
-CI repeats changed browser tests in Chromium with three seeds that delay API responses. Copy the command from the job log to repeat a run, or choose a test by its first line with `E2E_DELAY_SEED=4 scripts/e2e.sh --project=workspace board-card-drag.spec.ts:289`.
+The full checks repeat the browser tests that changed since the previous release in Chromium, with three seeds that delay API responses. Copy the command from the job log to repeat a run, or choose a test by its first line with `E2E_DELAY_SEED=4 scripts/e2e.sh --project=workspace board-card-drag.spec.ts:289`.
 
 The `first run` tests set up the workspace through its setup page, so they run first. Every other project except `authentik checklist` starts after the `workspace setup` project, which creates the workspace and its first admin through the API when `first run` did not, and turns the admin's two-factor authentication off when `first run` stopped with it on. A failing first-run test therefore skips nothing else.
 
@@ -77,7 +77,7 @@ To work on the web app with hot reload, start the server on port 3000 with `RESO
 
 ## Checks that CI runs
 
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs these checks on every pull request. Run them before you open one.
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs these checks on every pull request and in the merge queue. Run them before you open one. A pull request shows at most 10 check rows, so a new check joins an existing job or the [full checks](#the-full-checks).
 
 | Check                 | Command                                                                           | Fails when                                                                                                  |
 | --------------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
@@ -90,9 +90,23 @@ To work on the web app with hot reload, start the server on port 3000 with `RESO
 | API stability         | `pnpm api:check`                                                                  | `openapi.json` or `tools.json` shows a breaking change since the previous release.                          |
 | Migration drift       | `pnpm --filter @resolay/server db:generate`                                       | The command writes a new migration into `apps/server/drizzle`. Commit the generated migration.              |
 | Documentation         | `pnpm docs:build`                                                                 | VitePress cannot build `docs/`, or a page links to a page that does not exist.                              |
-| Browser tests         | `scripts/e2e.sh`                                                                  | A Playwright test fails. Firefox and WebKit run the Inbox, push, offline, card drag and wide box tests.     |
+| Browser tests         | `scripts/e2e.sh`                                                                  | A Playwright test fails in Chromium.                                                                        |
 | Image and agent tests | `scripts/compose-smoke.sh`, `scripts/agent-e2e.sh`, and `scripts/agent-outage.sh` | The image does not build, the compose stack does not become ready, or an agent run against the stack fails. |
-| Upgrade test          | `scripts/upgrade-test.sh`, as [TESTING.md](TESTING.md#upgrade-test) describes     | Data, a session or a token from an earlier release does not work after the upgrade to the built image.      |
+| Upgrade test          | `scripts/upgrade-test.sh`, as [TESTING.md](TESTING.md#upgrade-test) describes     | Data, a session or a token from the previous release does not work after the upgrade to the built image.    |
+
+### The full checks
+
+[`.github/workflows/full.yml`](.github/workflows/full.yml) runs every check of a pull request and these:
+
+- The Vitest tests with the tag `full`, as in `test("name", { tags: ["full"] }, …)`. Add the tag `migrations` to also run one on pull requests that change a migration.
+- The Inbox, push, offline, card drag and wide box tests in Firefox and WebKit.
+- The [acceptance tests](#web-acceptance-screens) of widths, accessibility and keyboard use.
+- The browser tests that changed since the previous release, with delayed API responses.
+- The upgrade from the newest patch of every earlier minor release.
+- The [formal models](formal/README.md).
+- The [Authentik checklist tests](TESTING.md#the-tests-of-the-script).
+
+It runs nightly at 16:00 UTC on `main`, and on the push of a `Release X.Y.Z` commit, whose tag needs all of it. To run it on a branch that changes one of these areas, use `gh workflow run full.yml --ref <branch>`.
 
 While you plan a change, run `pnpm preflight --plan <file>...` to list the checks those files need. Before you push, run `pnpm preflight`. It runs the fast checks that the changes on your branch need, uncommitted files included, and names the heavy and CI-only checks it did not run. Add `--heavy` to run the heavy checks too.
 
@@ -102,7 +116,7 @@ To review new duration estimates for [the browser reporter](apps/web/scripts/sha
 
 [Steadiness](.github/workflows/steadiness.yml) repeats browser, unit, and server tests at normal speed and with fewer CPUs, with a fresh instance for each first-run round. It runs nightly at 18:00 UTC, and the Actions tab lets you choose the round count and optionally narrow the run by file path. The summary lists failures, and the report artifact includes counts for every test.
 
-`pnpm preflight` exits with 0 when every selected check ran and passed, 1 when a check failed, 2 on a usage error, and 3 when nothing failed but a selected check did not run. CI still runs every check on every pull request, except the Authentik checklist tests, which run [before a release](TESTING.md#the-tests-of-the-script).
+`pnpm preflight` exits with 0 when every selected check ran and passed, 1 when a check failed, 2 on a usage error, and 3 when nothing failed but a selected check did not run. It also selects checks that run only in the full checks.
 
 The docs check writes the same git-ignored build output as running that command by hand.
 

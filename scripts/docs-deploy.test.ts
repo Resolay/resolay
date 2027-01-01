@@ -41,10 +41,7 @@ test("the assets-only Worker serves the custom domain with default HTML handling
 });
 
 test("pushes to main deploy the build artifact in a queued fixed group", () => {
-  expect(workflow.on).toEqual({
-    push: { branches: ["main"] },
-    pull_request: null,
-  });
+  expect(workflow.on).toEqual({ push: { branches: ["main"] } });
   expect(workflow.jobs.deploy.if).toBe(deployCondition);
   expect(workflow.jobs.deploy.needs).toBe("build");
   expect(workflow.jobs.deploy.concurrency).toEqual({

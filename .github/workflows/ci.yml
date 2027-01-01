@@ -1,35 +1,34 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
   merge_group:
     types: [checks_requested]
+  workflow_call:
+    inputs:
+      full:
+        description: Also run the other browsers, the acceptance screens, changed browser tests with delayed responses, and every upgrade
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || !startsWith(github.event.head_commit.message, 'Release ')) && github.ref || github.run_id }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  authentik-checklist:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release ')
-    uses: ./.github/workflows/authentik-checklist.yml
-
   check-parts:
     name: check (${{ matrix.part }})
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        part: [1, 2]
     outputs:
       part-1: ${{ steps.passed.outputs.part-1 }}
       part-2: ${{ steps.passed.outputs.part-2 }}
-      part-3: ${{ steps.passed.outputs.part-3 }}
     steps:
       - name: Check out the full history with its release tags
         uses: actions/checkout@v7
@@ -46,7 +45,12 @@ jobs:
       - run: pnpm lint
         if: matrix.part == 2
       - run: pnpm typecheck ${{ matrix.part != 2 && 'packages/sdk' || '' }}
-      - run: pnpm test --maxWorkers=4 --shard=${{ matrix.part }}/3
+      - name: Unit and server tests, with those tagged full only in the full checks or, if also tagged migrations, when a migration changes
+        env:
+          TAGS: ${{ !inputs.full && '!full' || '' }}
+        run: |
+          [ -z "$TAGS" ] || git diff --quiet HEAD^1 HEAD -- apps/server/drizzle || TAGS='!full || migrations'
+          pnpm test --maxWorkers=4 --shard=${{ matrix.part }}/2 ${TAGS:+"--tags-filter=$TAGS"}
       - name: OpenAPI document matches the schema
         if: matrix.part == 2
         run: |
@@ -70,6 +74,11 @@ jobs:
       - name: Documentation site builds without dead links
         if: matrix.part == 2
         run: pnpm docs:build
+      - name: The documentation site's deployment settings are valid
+        if: matrix.part == 2
+        run: pnpm exec wrangler deploy --dry-run --config docs/wrangler.jsonc
+        env:
+          WRANGLER_SEND_METRICS: "false"
       - id: passed
         run: echo "part-${{ matrix.part }}=1" >> "$GITHUB_OUTPUT"
 
@@ -81,7 +90,7 @@ jobs:
       - env:
           RESULT: ${{ needs.check-parts.result }}
           PASSED: ${{ toJSON(needs.check-parts.outputs) }}
-        run: test "$RESULT $(jq '[.[] | select(. == "1")] | length' <<< "$PASSED")" = "success 3"
+        run: test "$RESULT $(jq '[.[] | select(. == "1")] | length' <<< "$PASSED")" = "success 2"
 
   e2e-parts:
     name: e2e (${{ matrix.tests }} ${{ matrix.part }})
@@ -90,38 +99,34 @@ jobs:
       fail-fast: false
       matrix:
         tests: [workspace]
-        part: [1, 2, 3, 4, 5, 6, 7, 8]
-        parts: [8]
+        part: [1, 2, 3, 4, 5]
+        parts: [5]
         projects: ['--project="first run" --project=workspace']
-        include:
-          - tests: acceptance
-            part: 1
-            parts: 1
-            projects: --project=acceptance
-          - { tests: firefox, part: 1, parts: 1, projects: --project=firefox }
-          - { tests: webkit, part: 1, parts: 1, projects: --project=webkit }
+        include: >-
+          ${{ fromJSON(inputs.full && '[
+            {"tests":"acceptance","part":1,"parts":1,"projects":"--project=acceptance"},
+            {"tests":"firefox","part":1,"parts":1,"projects":"--project=firefox"},
+            {"tests":"webkit","part":1,"parts":1,"projects":"--project=webkit"}
+          ]' || '[]') }}
     outputs:
       workspace-1: ${{ steps.passed.outputs.workspace-1 }}
       workspace-2: ${{ steps.passed.outputs.workspace-2 }}
       workspace-3: ${{ steps.passed.outputs.workspace-3 }}
       workspace-4: ${{ steps.passed.outputs.workspace-4 }}
       workspace-5: ${{ steps.passed.outputs.workspace-5 }}
-      workspace-6: ${{ steps.passed.outputs.workspace-6 }}
-      workspace-7: ${{ steps.passed.outputs.workspace-7 }}
-      workspace-8: ${{ steps.passed.outputs.workspace-8 }}
       acceptance-1: ${{ steps.passed.outputs.acceptance-1 }}
       firefox-1: ${{ steps.passed.outputs.firefox-1 }}
       webkit-1: ${{ steps.passed.outputs.webkit-1 }}
     steps:
       - uses: actions/checkout@v7
-        with: { fetch-depth: 2 }
+        with: { fetch-depth: 0, fetch-tags: true }
       - name: Run the browser tests as two shards at the same time
         id: e2e
         timeout-minutes: 40
         env:
           E2E_VOLUME: "1"
           E2E_SHARDS: "2"
-          E2E_DELAY_CHANGED: ${{ github.event_name == 'pull_request' && matrix.tests == 'workspace' && contains(fromJSON('[1,4,5]'), matrix.part) }}
+          E2E_DELAY_CHANGED: ${{ inputs.full && matrix.tests == 'workspace' && matrix.part <= 3 }}
           E2E_PART: ${{ matrix.part }}/${{ matrix.parts }}
         run: exec scripts/e2e.sh ${{ matrix.projects }}
       - uses: actions/upload-artifact@v7
@@ -147,7 +152,8 @@ jobs:
       - env:
           RESULT: ${{ needs.e2e-parts.result }}
           PASSED: ${{ toJSON(needs.e2e-parts.outputs) }}
-        run: test "$RESULT $(jq '[.[] | select(. == "1")] | length' <<< "$PASSED")" = "success 11"
+          PARTS: ${{ inputs.full && 8 || 5 }}
+        run: test "$RESULT $(jq '[.[] | select(. == "1")] | length' <<< "$PASSED")" = "success $PARTS"
 
   image:
     runs-on: ${{ vars.CI_RUNNER_DOCKER || 'ubuntu-latest' }}
@@ -242,6 +248,7 @@ jobs:
           AGENT_OUTAGE_ACTIVITY_SECONDS: "10"
           AGENT_OUTAGE_RETRY_WAIT_SECONDS: "30"
           GITHUB_TOKEN: ${{ github.token }}
+          UPGRADE_NEWEST_ONLY: ${{ !inputs.full }}
           UPGRADE_IMAGE_UNDER_TEST: resolay-upgrade:under-test-${{ github.run_id }}-${{ github.run_attempt }}
           UPGRADE_IMAGE_UNDER_TEST_ID: ${{ steps.build.outputs.imageid }} ${{ steps.build.outputs.digest }}
         run: bash scripts/ci-image-checks.sh
@@ -251,36 +258,3 @@ jobs:
       - name: Drop this run's image tag
         if: always() && steps.build.outcome == 'success'
         run: docker image rm "resolay-upgrade:under-test-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" || true
-
-  publish:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [check, e2e, image]
-    runs-on: ${{ vars.CI_RUNNER_DOCKER || 'ubuntu-latest' }}
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@v7
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - id: metadata
-        uses: docker/metadata-action@v6
-        with:
-          images: ghcr.io/resolay/resolay
-          flavor: latest=false
-          tags: |
-            type=raw,value=main
-            type=sha
-      - uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: docker/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          tags: ${{ steps.metadata.outputs.tags }}
-          labels: ${{ steps.metadata.outputs.labels }}
-          push: true
-          cache-from: type=gha

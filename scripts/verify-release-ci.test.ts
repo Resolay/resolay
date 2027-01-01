@@ -13,8 +13,8 @@ const release = parse(
 const verifyCI = release.jobs.verify.steps.at(-1).run;
 const commit = "a".repeat(40);
 const repository = "example/project";
-const checklistReference = {
-  path: `${repository}/.github/workflows/authentik-checklist.yml@${commit}`,
+const fullReference = {
+  path: `${repository}/.github/workflows/full.yml@${commit}`,
   sha: commit,
 };
 const success = {
@@ -22,29 +22,48 @@ const success = {
   head_sha: commit,
   event: "push",
   head_branch: "main",
-  path: ".github/workflows/ci.yml",
+  path: ".github/workflows/main.yml",
   repository: { full_name: repository },
   head_repository: { full_name: repository },
-  referenced_workflows: [checklistReference],
+  referenced_workflows: [fullReference],
   status: "completed",
   conclusion: "success",
   run_number: 1,
   run_attempt: 1,
 };
-const checklist = {
-  name: "authentik-checklist / authentik-checklist",
+type Jobs = Record<string, { uses?: string; needs?: string | string[] }>;
+
+function jobsOf(file: string): Jobs {
+  return parse(readFileSync(join(root, file), "utf8")).jobs;
+}
+
+const jobsThatNothingNeeds = Object.entries(
+  jobsOf(".github/workflows/full.yml"),
+).flatMap(([caller, { uses = "" }]) => {
+  const jobs = jobsOf(uses);
+  const needed = Object.values(jobs).flatMap(({ needs = [] }) => needs);
+  return Object.keys(jobs)
+    .filter((job) => !needed.includes(job))
+    .map((job) => `full / ${caller} / ${job}`);
+});
+const fullChecks = [
+  ...jobsThatNothingNeeds,
+  "full / ci / e2e (firefox 1)",
+  "publish",
+].map((name) => ({
+  name,
   head_sha: commit,
   run_id: success.id,
   run_attempt: success.run_attempt,
   status: "completed",
   conclusion: "success",
-};
+}));
 
 function verify(
   pages: Record<string, unknown>[][],
   {
     exit = 0,
-    jobs = [[checklist]],
+    jobs = [fullChecks],
     jobsExit = 0,
   }: {
     exit?: number;
@@ -58,7 +77,7 @@ function verify(
     join(directory, "gh"),
     `#!/usr/bin/env bash
 case "$*" in
-  "api --method GET --paginate repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs -f head_sha=$GITHUB_SHA -f event=push -f branch=main")
+  "api --method GET --paginate repos/$GITHUB_REPOSITORY/actions/workflows/main.yml/runs -f head_sha=$GITHUB_SHA -f event=push -f branch=main")
     printf '%s\\n' "$CI_PAGES"
     exit "$CI_API_EXIT"
     ;;
@@ -90,11 +109,11 @@ esac
   return { status: result.status, output: result.stdout + result.stderr };
 }
 
-test("the release accepts successful CI and Authentik for the exact push to main", () => {
+test("the release accepts a push to main of the exact commit that passed every full check", () => {
   const result = verify([[success]]);
   expect(result.status).toBe(0);
   expect(result.output).toContain(
-    `CI and the Authentik checklist passed for ${commit} on main in run 123`,
+    `Every full check passed for ${commit} on main in run 123`,
   );
 });
 
@@ -102,6 +121,7 @@ test.each([
   { kind: "no run", runs: [] },
   { kind: "another commit", runs: [{ ...success, head_sha: "b".repeat(40) }] },
   { kind: "a pull request", runs: [{ ...success, event: "pull_request" }] },
+  { kind: "a scheduled run", runs: [{ ...success, event: "schedule" }] },
   { kind: "another branch", runs: [{ ...success, head_branch: "other" }] },
   {
     kind: "another workflow file",
@@ -115,13 +135,13 @@ test.each([
     kind: "another source repository",
     runs: [{ ...success, head_repository: { full_name: "other/project" } }],
   },
-])("the release refuses $kind without matching CI", ({ runs }) => {
+])("the release refuses $kind without a push run of the commit", ({ runs }) => {
   const result = verify([runs]);
   expect(result.status).toBe(1);
   expect(result.output).toContain("release the next patch version");
 });
 
-test("the release waits for a CI rerun even if an earlier attempt succeeded", () => {
+test("the release waits for a rerun even if an earlier attempt succeeded", () => {
   const result = verify([
     [{ ...success, run_attempt: 2, status: "in_progress", conclusion: null }],
     [success],
@@ -131,19 +151,17 @@ test("the release waits for a CI rerun even if an earlier attempt succeeded", ()
 });
 
 test.each(["failure", "cancelled", "skipped"])(
-  "the release refuses CI when the latest run concluded with %s",
+  "the release refuses a commit whose latest run concluded with %s",
   (conclusion) => {
     const result = verify([
       [{ ...success, run_number: 2, conclusion }, success],
     ]);
     expect(result.status).toBe(1);
-    expect(result.output).toContain(
-      `concluded with ${conclusion}. Re-run that CI`,
-    );
+    expect(result.output).toContain(`concluded with ${conclusion}. Re-run it`);
   },
 );
 
-test("an API error blocks the release even after a page reports successful CI", () => {
+test("an API error blocks the release even after a page reports a successful run", () => {
   const result = verify([[success]], { exit: 1 });
   expect(result.status).toBe(1);
   expect(result.output).toContain(
@@ -154,67 +172,81 @@ test("an API error blocks the release even after a page reports successful CI", 
 test.each([
   { kind: "an absent reference", references: [] },
   {
-    kind: "another checklist file",
+    kind: "another workflow",
     references: [
       {
-        ...checklistReference,
+        ...fullReference,
         path: "example/project/.github/workflows/other.yml",
       },
     ],
   },
   {
-    kind: "another checklist revision",
-    references: [{ ...checklistReference, sha: "b".repeat(40) }],
+    kind: "another revision of the full checks",
+    references: [{ ...fullReference, sha: "b".repeat(40) }],
   },
-])("the release refuses CI with $kind", ({ references }) => {
+])("the release refuses a run with $kind", ({ references }) => {
   const result = verify([[{ ...success, referenced_workflows: references }]]);
   expect(result.status).toBe(1);
-  expect(result.output).toContain("no successful Authentik checklist");
+  expect(result.output).toContain("A full check did not pass");
 });
 
-test("the release refuses CI with an absent checklist job", () => {
-  const result = verify([[success]], { jobs: [[]] });
-  expect(result.status).toBe(1);
-  expect(result.output).toContain("no successful Authentik checklist");
-});
+test.each(jobsThatNothingNeeds)(
+  "the release refuses a run without %s",
+  (name) => {
+    const result = verify([[success]], {
+      jobs: [fullChecks.filter((job) => job.name !== name)],
+    });
+    expect(result.status).toBe(1);
+    expect(result.output).toContain("A full check did not pass");
+  },
+);
 
 test.each([
-  { kind: "with another name", changes: { name: "some other job" } },
   { kind: "for another commit", changes: { head_sha: "b".repeat(40) } },
   { kind: "in another run", changes: { run_id: 456 } },
-  { kind: "from a newer attempt than CI", changes: { run_attempt: 2 } },
+  { kind: "from a newer attempt than the run", changes: { run_attempt: 2 } },
   { kind: "without an attempt", changes: { run_attempt: null } },
   { kind: "that has not completed", changes: { status: "in_progress" } },
   ...["failure", "cancelled", "skipped"].map((conclusion) => ({
     kind: `with conclusion ${conclusion}`,
     changes: { conclusion },
   })),
-])("the release refuses a checklist job $kind", ({ changes }) => {
-  const result = verify([[success]], {
-    jobs: [[{ ...checklist, ...changes }]],
-  });
-  expect(result.status).toBe(1);
-  expect(result.output).toContain("no successful Authentik checklist");
+])("the release refuses any full check $kind", ({ changes }) => {
+  for (const { name } of fullChecks.filter((job) => job.name !== "publish")) {
+    const result = verify([[success]], {
+      jobs: [
+        fullChecks.map((job) =>
+          job.name === name ? { ...job, ...changes } : job,
+        ),
+      ],
+    });
+    expect(result.status, name).toBe(1);
+    expect(result.output).toContain("A full check did not pass");
+  }
 });
 
-test("the release accepts a successful checklist inherited by a CI rerun", () => {
+test("the release accepts full checks inherited by a rerun", () => {
   const result = verify([[{ ...success, run_attempt: 2 }]]);
   expect(result.status).toBe(0);
 });
 
-test("the release refuses a newer failed checklist despite an earlier success", () => {
+test("the release refuses a newer failed check despite an earlier success", () => {
   const result = verify([[{ ...success, run_attempt: 2 }]], {
     jobs: [
-      [{ ...checklist, run_attempt: 2, conclusion: "failure" }],
-      [checklist],
+      fullChecks.map((job) => ({
+        ...job,
+        run_attempt: 2,
+        conclusion: "failure",
+      })),
+      fullChecks,
     ],
   });
   expect(result.status).toBe(1);
-  expect(result.output).toContain("no successful Authentik checklist");
+  expect(result.output).toContain("A full check did not pass");
 });
 
-test("a checklist API error blocks the release even after a page reports success", () => {
+test("an API error for the jobs blocks the release even after a page reports success", () => {
   const result = verify([[success]], { jobsExit: 1 });
   expect(result.status).toBe(1);
-  expect(result.output).toContain("no successful Authentik checklist");
+  expect(result.output).toContain("A full check did not pass");
 });

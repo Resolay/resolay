@@ -6,7 +6,7 @@ umask 077
   exec node scripts/clean-run.ts --let-finish scripts/e2e.sh "$@"
 
 if [[ ${E2E_DELAY_CHANGED:-} == true ]]; then
-  E2E_DELAY_LINES=$(git diff --unified=0 HEAD^1 HEAD -- 'apps/web/e2e/*.spec.ts' |
+  E2E_DELAY_LINES=$(git diff --unified=0 "$(git describe --tags --abbrev=0 --match 'v*' HEAD^1)" HEAD -- 'apps/web/e2e/*.spec.ts' |
     awk '/^\+\+\+ b\// {file=substr($0,7)}
          /^@@ / && $3 !~ /,0$/ {n=split(substr($3,2),a,","); print file "\t" a[1] "\t" a[1]+(n==1?1:a[2])-1}' |
     jq -Rnc '[inputs | split("\t") | [.[0], (.[1,2] | tonumber)]] | select(length > 0)')
