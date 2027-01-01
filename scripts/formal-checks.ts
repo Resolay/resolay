@@ -184,6 +184,10 @@ export const inventory = {
     actions: ["startUndo", "finishArchive", "finishUndo"],
     invariants: ["undoRestoresFocus"],
   },
+  "inbox-return-focus": {
+    actions: ["notify", "openLast", "confirmArchive", "goBack", "finishRead"],
+    invariants: ["keepsNeighborFocused"],
+  },
   "inbox-return-scroll": {
     actions: ["scrollInbox", "noticeScroll", "openTask", "returnToInbox"],
     invariants: ["restoresInboxPosition"],
@@ -1080,6 +1084,11 @@ export const checks = {
     minimumStates: 5,
     singleWorker: true,
   },
+  "formal/inbox-return-focus.tla.ts": {
+    inventory: inventory["inbox-return-focus"],
+    minimumStates: 52,
+    singleWorker: true,
+  },
   "formal/inbox-return-scroll.tla.ts": {
     inventory: inventory["inbox-return-scroll"],
     minimumStates: 6,
@@ -1907,6 +1916,21 @@ export const checks = {
     "undoRestoresFocus",
     "startUndo finishArchive finishUndo",
     valueIs("focus", "listTab"),
+  ),
+  "formal/mutants/inbox-return-focus-stale.tla.ts": mutant(
+    "inbox-return-focus",
+    "keepsNeighborFocused",
+    "openLast(true) confirmArchive goBack finishRead",
+    describes("Back focused the archived row", (_, before) => {
+      const opened = field(before, "opened");
+      return (
+        field(before, "focus") === opened &&
+        tuple(field(before, "cached")).includes(opened) &&
+        !tuple(field(before, "server")).includes(opened)
+      );
+    }),
+    valueIs("focus", null),
+    valueIs("pending", false),
   ),
   "formal/mutants/inbox-return-scroll-missing-event.tla.ts": mutant(
     "inbox-return-scroll",
