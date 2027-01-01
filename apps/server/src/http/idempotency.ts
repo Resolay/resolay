@@ -4,6 +4,7 @@ import type { Context } from "hono";
 import { sha256 } from "../auth/secrets.ts";
 import type { Database, Transaction } from "../db/client.ts";
 import { tryLockIdempotencyKey } from "../db/locks.ts";
+import { saveRequiredTaskPlaces } from "../db/required-tasks.ts";
 import { idempotencyKey, replayWindow } from "../db/schema.ts";
 import { type Refusable, transactWithEvents } from "../events/log.ts";
 import type { AppEnv } from "./caller.ts";
@@ -143,6 +144,7 @@ export async function transactRefusable<Result, Refusal>(
     const { result } = await transactWithEvents<Result>(db, async (tx) => {
       const outcome = await work(tx);
       if ("refusal" in outcome) throw new RolledBack(outcome.refusal);
+      await saveRequiredTaskPlaces(tx, outcome.events);
       return outcome;
     });
     return { result };
