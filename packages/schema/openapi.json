@@ -4562,7 +4562,7 @@
           },
           "etag": {
             "type": "string",
-            "description": "Send it unchanged, with its quotes, as `If-Match`. It changes after each restore of the database."
+            "description": "Send it unchanged, with its quotes, as `If-Match`. Running `admin mark-restored` after a database restore changes it."
           }
         },
         "required": [
@@ -4603,7 +4603,7 @@
           },
           "etag": {
             "type": "string",
-            "description": "Send it unchanged, with its quotes, as `If-Match`. It changes after each restore of the database."
+            "description": "Send it unchanged, with its quotes, as `If-Match`. Running `admin mark-restored` after a database restore changes it."
           }
         },
         "required": [

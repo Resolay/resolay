@@ -4,7 +4,12 @@ import { expect, test } from "vitest";
 import { runAdminCommand } from "./admin-run.ts";
 import { send } from "./client.ts";
 import { addAgent, createProject, personalToken } from "./fixtures.ts";
-import { heldTransaction, runInLockOrder } from "./held-locks.ts";
+import {
+  heldTransaction,
+  runInLockOrder,
+  settledBeforeTeardown,
+  untilWaitingOnALock,
+} from "./held-locks.ts";
 import { initiativeOf, planningWorld } from "./initiative-fixtures.ts";
 import { act, person, refused, taskAction } from "./task-fixtures.ts";
 
@@ -223,6 +228,45 @@ test("a hidden, foreign or unknown task, owner or home gets one 404 without a hi
   );
 });
 
+test("a creation that names a hidden task gets its 404 while that task is locked", async () => {
+  const w = await planningWorld();
+  const tag = await w.setTag(w.mia);
+  const gate = await heldTransaction(w.workspace);
+  const taskIds = [w.tasks.hidden];
+  await gate.query("select from task where id = $1 for update", taskIds);
+  const creation = w.create(w.mia, tag, "key", { taskIds });
+  settledBeforeTeardown(creation);
+  await expect(
+    untilWaitingOnALock(w.workspace, {
+      waiters: [creation],
+      blockedBy: gate.pid,
+    }),
+  ).rejects.toThrow("finished without waiting");
+  refused(await creation, "not-found");
+});
+
+test.each([
+  ["leaves the project", "update task set outcome_id = null where id = $1"],
+  [
+    "moves to a hidden team",
+    `with place as (insert into task_alias (project_id, number, task_id) select project_id, 99, $1 from task where title = 'Hidden')
+     update task set (project_id, status_id, number) = (select project_id, status_id, 99 from task where title = 'Hidden') where id = $1`,
+  ],
+])("a waiting creation is refused when its task %s", async (_, change) => {
+  const w = await planningWorld();
+  const tag = await w.setTag(w.mia);
+  const gate = await heldTransaction(w.workspace);
+  await gate.query(change, [w.tasks.sign]);
+  const creation = w.create(w.mia, tag, "key");
+  settledBeforeTeardown(creation);
+  await untilWaitingOnALock(w.workspace, {
+    waiters: [creation],
+    blockedBy: gate.pid,
+  });
+  await gate.end("COMMIT");
+  refused(await creation, "not-found");
+});
+
 test("an archived home, an archived task and an ineligible owner get 422", async () => {
   const w = await planningWorld();
   const { workspace } = w;
@@ -260,6 +304,29 @@ test("a public team makes any active person eligible as owner, and no agent", as
     201,
   );
   expect(item.ownerNeedsReassignment).toBe(false);
+  initiativeOf(await w.get(zoe.credentials, item.id), 200);
+});
+
+test.each([
+  [
+    "a deactivated person",
+    "miaId",
+    "update actor set deactivated_at = now() where id = $1",
+  ],
+  [
+    "an agent that left a public team",
+    "coderId",
+    "with opened as (update project set visibility = 'public') delete from project_member where actor_id = $1",
+  ],
+] as const)("%s is flagged as owner", async (_, owner, change) => {
+  const w = await planningWorld();
+  const tag = await w.setTag(w.lou);
+  const sent = await w.create(w.lou, tag, "key", { ownerId: w[owner] });
+  const { id, ownerNeedsReassignment } = initiativeOf(sent, 201);
+  expect(ownerNeedsReassignment).toBe(false);
+  await w.workspace.pool.query(change, [w[owner]]);
+  const now = initiativeOf(await w.get(w.lou, id), 200);
+  expect(now.ownerNeedsReassignment).toBe(true);
 });
 
 test("a departed owner is kept and flagged from the teams that each reader sees", async () => {

@@ -130,7 +130,7 @@ A successful `delete_comment` returns empty `content`. The API answers `204` wit
 
 Planning is not available yet, so the [initiative](api.md#initiatives) tools and resources return a `503 planning-suspended` error.
 
-To create an initiative, call `list_initiatives` and pass its `etag` as `ifMatch` to `save_initiative`, with a new `idempotencyKey`. After a lost answer or a `5xx`, repeat the same call with the same key. An answer with a `notice` was saved by an earlier call and may have changed since. After a `412`, list again before you decide.
+To create an initiative, call `list_initiatives` and pass its `etag` as `ifMatch` to `save_initiative`, with a new `idempotencyKey`. An answer with a `notice` was saved by an earlier call and may have changed since. After a `412`, list again before you decide.
 
 ## Resources
 
