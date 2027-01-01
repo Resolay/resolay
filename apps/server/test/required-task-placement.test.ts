@@ -6,9 +6,8 @@ import { expect, test, vi } from "vitest";
 import { database, type Transaction } from "../src/db/client.ts";
 import { updateTask } from "../src/db/tasks.ts";
 import { findUserRow, toUser } from "../src/db/users.ts";
-import type { NewEvent } from "../src/events/log.ts";
+import { type NewEvent, transactWithEvents } from "../src/events/log.ts";
 import type { Caller } from "../src/http/caller.ts";
-import { transactRefusable } from "../src/http/idempotency.ts";
 import {
   adminId,
   createProject,
@@ -98,7 +97,7 @@ async function setup() {
     ) => Promise<NewEvent[]>,
     taskId: Parameters<typeof updateTask>[2],
   ) =>
-    transactRefusable(database(pool), async (tx) => ({
+    transactWithEvents(database(pool), async (tx) => ({
       result: null,
       events: await work(tx, async (on, body) => {
         const done = await updateTask(on, caller, taskId, body, null);

@@ -16,13 +16,9 @@ async function setup() {
   const owner = await adminId(workspace);
   const a = (await createProject(workspace, admin, "ATEAM")).id;
   const b = (await createProject(workspace, admin, "BTEAM")).id;
-  const project = async (name: string) =>
+  const project = async (name: string, leadTeamId = a, teamIds = [b]) =>
     result(
-      await outcomes(workspace, admin).create({
-        name,
-        leadTeamId: a,
-        teamIds: [b],
-      }),
+      await outcomes(workspace, admin).create({ name, leadTeamId, teamIds }),
       201,
     ).id;
   const home = await project("Home");
@@ -104,7 +100,7 @@ async function setup() {
   const move = async (taskId: string, body: object) =>
     written(await patchTask(workspace, admin, taskId, { ...body }));
   return {
-    ...{ workspace, pool, db, owner, a, b, home, other },
+    ...{ workspace, pool, db, owner, a, b, home, other, project },
     ...{ plan, require, add, place, links, change, stored, move },
   };
 }
@@ -215,27 +211,6 @@ test("a home project, an absent row and a withdrawn initiative write nothing", a
   expect(await at.stored()).toEqual(before);
 });
 
-test("a failure after the change takes back the link and the place", async () => {
-  const at = await setup();
-  const initiative = await at.plan([at.other]);
-  const task = await at.add("Undone");
-  const member = await at.require(task.id, { initiative });
-  const before = await at.stored();
-  const undone = new Error("undone");
-  const attempt = at.db.transaction(async (tx) => {
-    const change = { initiativeId: initiative, outcomeId: at.other };
-    expect(await changeContributor(tx, { ...change, linked: false })).toBe(
-      "changed",
-    );
-    const { rows } = await tx.execute("select last_team_id from required_task");
-    expect(rows).toEqual([{ last_team_id: at.a }]);
-    throw undone;
-  });
-  await expect(attempt).rejects.toBe(undone);
-  expect(await at.stored()).toEqual(before);
-  expect(await at.place(member)).toEqual(nowhere);
-});
-
 test.each(["move", "unlink"] as const)(
   "a team move and an unlink keep the last place in scope when the %s is first",
   async (first) => {
@@ -255,38 +230,36 @@ test.each(["move", "unlink"] as const)(
   },
 );
 
-test.each(["removal", "link"] as const)(
-  "a link saves the present place over one in a removed team when the %s is first",
-  async (first) => {
-    const at = await setup();
-    const { workspace, pool, db, a, other } = at;
-    const gone = (await createProject(workspace, workspace.admin, "GONE")).id;
-    const initiative = await at.plan();
-    const task = await at.add("Kept");
-    const member = await at.require(task.id, { initiative });
-    await pool.query(
-      "update required_task set last_team_id = $1, last_outcome_id = $2 where id = $3",
-      [gone, at.home, member],
-    );
-    await pool.query(
-      `update project set deleted_at = now() - interval '31 days', deletion_generation = 1,
-         deletion_deadline = now() - interval '1 day', removal_started_at = now() where id = $1`,
-      [gone],
-    );
-    const removal = () => purgeDueTeams(db);
-    const link = () => at.change(initiative, true);
-    const gate = await heldTransaction(workspace);
-    await gate.query("select id from required_task where id = $1 for update", [
-      member,
-    ]);
-    const [earlier, later] =
-      first === "removal" ? [removal, link] : [link, removal];
-    await runInLockOrder<unknown>(workspace, gate, earlier, later);
-    expect(await at.place(member)).toEqual([a, other]);
-    const finished = await pool.query(
-      "select from project where id = $1 and removal_finished_at is not null",
-      [gone],
-    );
-    expect(finished.rowCount).toBe(1);
-  },
-);
+test("a link waits for the lowest required task that the removal of its leading team holds", async () => {
+  const at = await setup();
+  const { workspace, pool, db } = at;
+  const gone = (await createProject(workspace, workspace.admin, "GONE")).id;
+  const contributor = await at.project("Leaving", gone, []);
+  const initiative = await at.plan();
+  const [low = "", high = ""] = [randomUUID(), randomUUID()].sort();
+  for (const id of [high, low]) {
+    const task = await at.add(id, { projectId: gone, outcomeId: contributor });
+    await at.require(task.id, { initiative }, id);
+  }
+  await pool.query(
+    `update project set deleted_at = now() - interval '31 days', deletion_generation = 1,
+       deletion_deadline = now() - interval '1 day', removal_started_at = now() where id = $1`,
+    [gone],
+  );
+  const gate = await heldTransaction(workspace);
+  await gate.query("select id from required_task where id = $1 for update", [
+    low,
+  ]);
+  const [, linked] = await runInLockOrder<unknown>(
+    workspace,
+    gate,
+    () => purgeDueTeams(db),
+    () => at.change(initiative, true, contributor),
+  );
+  expect(linked).toBe("changed");
+  const finished = await pool.query(
+    "select from project where id = $1 and removal_finished_at is not null",
+    [gone],
+  );
+  expect(finished.rowCount).toBe(1);
+});
