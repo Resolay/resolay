@@ -5,6 +5,7 @@ import {
   createOutcomeRoute,
   createOutcomeUpdateRoute,
   createProjectRoute,
+  deleteOutcomeUpdateRoute,
   editOutcomeUpdateRoute,
   listOutcomeUpdatesRoute,
   removeProjectMemberRoute,
@@ -15,7 +16,7 @@ import { agentApi, answered, returnToWindow } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { openWithoutChanges } from "./sign-in.ts";
+import { openSignedIn, openWithoutChanges } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
 import { setWorkerOffline } from "./worker-network.ts";
@@ -233,6 +234,81 @@ for (const width of [1280, 390]) {
       }
       await expectNoHorizontalScroll(page);
     }
+  });
+}
+
+for (const [width, focus] of [
+  [1280, "preview"],
+  [390, "preview"],
+  [390, "trigger"],
+  [1280, "search"],
+] as const) {
+  test(`last update removed with ${focus} focused at ${width}px`, async ({
+    page,
+  }) => {
+    const { api, second, project, params, add } = await projectFixture();
+    const reader = await newReader(api, second);
+    const only = await add("Ready for review");
+    if (width === 390) {
+      for (const name of ["Planning", "Delivery"])
+        await api.request(createOutcomeRoute, {
+          body: { name, leadTeamId: second.id },
+        });
+    }
+    await page.setViewportSize({ width, height: 600 });
+    await openSignedIn(page, reader.api, "/projects");
+    const link = page.getByRole("link", { name: project.name, exact: true });
+    const trigger = page.getByRole("button", {
+      name: new RegExp(`, latest update for ${project.name},`),
+    });
+    const preview = page.getByRole("dialog", {
+      name: `Latest update for ${project.name}`,
+    });
+    const search = page.getByRole("searchbox", { name: "Search" });
+    await expect(trigger).toBeVisible();
+    await activate(
+      page,
+      page.getByRole("link", { name: "Skip to main content" }),
+    );
+    await activate(page, trigger);
+    await expect(preview).toContainText(only.body);
+    await moveFocusTo(
+      page,
+      "Tab",
+      preview.getByRole("link", { name: "Open updates" }),
+    );
+    if (focus === "trigger") {
+      await page.keyboard.press("Escape");
+      await expect(trigger).toBeFocused();
+    } else if (focus === "search") {
+      await search.click();
+      await expect(search).toBeFocused();
+      await expect(preview).toBeHidden();
+    }
+    const scroll = await page.evaluate(() => window.scrollY);
+    if (width === 390) expect(scroll).toBeGreaterThan(0);
+    const target = focus === "search" ? search : link;
+    await api.request(deleteOutcomeUpdateRoute, {
+      params: { ...params, updateId: only.id },
+      headers: { "if-match": `"${only.version}"` },
+    });
+    await returnToWindow(page);
+    await expect(trigger).toHaveCount(0);
+    await expect(preview).toBeHidden();
+    await expect(target).toBeFocused();
+    await expect(target).toBeInViewport();
+    await expect(page).toHaveURL("/projects");
+    expect(await page.evaluate(() => window.scrollY)).toBe(scroll);
+    await expectNoHorizontalScroll(page);
+
+    await add("Ready to publish");
+    await returnToWindow(page);
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expect(preview).toBeHidden();
+    await expect(target).toBeFocused();
+    await expect(page).toHaveURL("/projects");
+    expect(await page.evaluate(() => window.scrollY)).toBe(scroll);
+    await expectNoHorizontalScroll(page);
   });
 }
 
