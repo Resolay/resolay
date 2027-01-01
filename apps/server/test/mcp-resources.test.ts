@@ -22,9 +22,13 @@ type Transport = (typeof transports)[number];
 type Token = Credentials & { kind: "token" };
 
 const kinds = ["views", "workspace-views", "outcomes"] as const;
-const unknownUris = kinds.map(
-  (kind) => `resolay://${kind}/00000000-0000-7000-8000-000000000000`,
-);
+const teamUri = (key: string) => `resolay://teams/${key}`;
+const unknownUris = [
+  ...kinds.map(
+    (kind) => `resolay://${kind}/00000000-0000-7000-8000-000000000000`,
+  ),
+  teamUri("GONE"),
+];
 const cli = fileURLToPath(
   new URL("../../../packages/cli/src/main.ts", import.meta.url),
 );
@@ -59,6 +63,7 @@ async function world(transport: Transport) {
     view: await add("views", lou, { teamId: eng.id, shared: true }),
     all: await add("workspace-views", lou, { shared: true, filter: [teams] }),
     project: await add("outcomes", lou, joint),
+    team: teamUri("ENG"),
   };
   const own = {
     view: await add("views", mia, { teamId: eng.id }),
@@ -71,6 +76,8 @@ async function world(transport: Transport) {
     await add("views", lou, { teamId: eng.id }),
     await add("workspace-views", lou, {}),
     await add("outcomes", lou, { leadTeamId: hid.id }),
+    teamUri("HID"),
+    teamUri("OPEN"),
   ];
 
   const url = await listen(app);
@@ -146,19 +153,22 @@ test.each(transports)(
     const w = await world(transport);
     const { workspace, mia, coder, shared, own, hidden } = w;
     const { app, admin } = workspace;
-    const forMia = [own.view, shared.view, own.all, shared.all, shared.project];
-    const forOthers = [shared.view, shared.all, shared.project];
+    const items = [shared.view, shared.all, shared.project];
+    const forOthers = [...items, shared.team];
+    const forMia = [own.view, shared.view, own.all, ...forOthers.slice(1)];
     const adminScopes = [...scopesHeldBy("admin")];
-    const path = w.openView.replace("resolay://", "/api/v1/");
-    const fullAuthority = await send(app, "GET", path, { as: mia.credentials });
-    expect(fullAuthority.status).toBe(200);
+    for (const uri of [w.openView, teamUri("OPEN")]) {
+      const path = uri.replace("resolay://", "/api/v1/");
+      const visit = await send(app, "GET", path, { as: mia.credentials });
+      expect(visit.status).toBe(200);
+    }
 
     for (const [as, visible, others] of [
       [await personalToken(workspace, mia.credentials, ["read"]), forMia, []],
       [await agentToken(workspace, coder), forOthers, Object.values(own)],
       [
         await personalToken(workspace, admin, adminScopes),
-        forOthers,
+        [...items, teamUri("ACM"), shared.team],
         Object.values(own),
       ],
     ] satisfies [Token, string[], string[]][]) {
@@ -173,18 +183,28 @@ test.each(transports)(
           ["Team view", "resolay://views/{id}"],
           ["Workspace view", "resolay://workspace-views/{id}"],
           ["Project", "resolay://outcomes/{id}"],
+          ["Team", "resolay://teams/{key}"],
         ].map(([name, uriTemplate]) => ({ name, uriTemplate, mimeType })),
       });
 
       const listed = (await walk(mcp)).flat();
       expect(listed).toEqual(visible);
       const fromRest: string[] = [];
-      for (const kind of kinds) {
+      for (const kind of [...kinds, "teams"]) {
         const { body } = await w.rest(as, `resolay://${kind}`);
-        for (const { id } of (body as { data: { id: string }[] }).data)
-          fromRest.push(`resolay://${kind}/${id}`);
+        const { data } = body as { data: { id: string; key?: string }[] };
+        for (const { id, key = id } of data)
+          fromRest.push(`resolay://${kind}/${key}`);
       }
       expect(listed).toEqual(fromRest);
+      for (const [name, query, uri] of [
+        ["list_teams", {}, "resolay://teams"],
+        ["get_team", { query: "ENG" }, shared.team],
+      ] as const) {
+        const tool = await mcp.callTool({ name, arguments: query });
+        const { body } = await w.rest(as, uri);
+        expect(tool.structuredContent).toEqual(body);
+      }
       for (const uri of listed) {
         const { status, text } = await w.rest(as, uri);
         expect(status).toBe(200);
@@ -207,7 +227,7 @@ test.each(transports)(
     const { workspace, mia, shared, own, connect } = await world(transport);
     const as = await personalToken(workspace, mia.credentials, ["read"]);
     const mcp = await connect(as);
-    const gone = [shared.view, own.view, shared.project];
+    const gone = [shared.view, own.view, shared.project, shared.team];
     expect((await walk(mcp)).flat()).toEqual(expect.arrayContaining(gone));
     const membership = `/api/v1/teams/ENG/members/${mia.id}`;
     await act(workspace, workspace.admin, "DELETE", membership);
@@ -228,7 +248,8 @@ test.each(transports)(
     const { status, body: data } = await rest(as, shared.view);
     expect(status).toBe(403);
     const refused = { code: -32603, data };
-    expect(await refusalOf(mcp.listResources())).toMatchObject(refused);
+    for (const page of [{}, { cursor: "teams." }])
+      expect(await refusalOf(mcp.listResources(page))).toMatchObject(refused);
     for (const uri of Object.values(shared))
       expect(await refusalOf(mcp.readResource({ uri }))).toMatchObject(refused);
   },
@@ -250,10 +271,55 @@ test.each(transports)(
     const added = await w.add("views", mia, { teamId: eng.id });
     const later = await walk(mcp, first.nextCursor);
     const pages = [first.resources.map(({ uri }) => uri), ...later];
-    expect(pages.map(({ length }) => length)).toEqual([50, 3, 2, 1]);
+    expect(pages.map(({ length }) => length)).toEqual([50, 3, 2, 1, 1]);
     const team = [...many, own.view, shared.view];
-    const rest = [own.all, shared.all, shared.project];
+    const rest = [own.all, shared.all, shared.project, shared.team];
     expect(pages.flat()).toEqual([...team, ...rest]);
     expect((await walk(mcp)).flat()).toEqual([added, ...team, ...rest]);
+  },
+);
+
+test.each(transports)(
+  "Team pages over %s name every Team once when one is created in between",
+  { timeout: 30_000 },
+  async (transport) => {
+    const { workspace, mia, connect } = await world(transport);
+    const keys = ["ENG"];
+    const create = async (key: string) => {
+      await createProject(workspace, mia.credentials, key);
+      keys.push(key);
+    };
+    while (keys.length < 51) await create(`T${keys.length}`);
+    const mcp = await connect(
+      await personalToken(workspace, mia.credentials, ["read"]),
+    );
+    const first = await mcp.listResources({ cursor: "teams." });
+    await create("LATER");
+    const later = await walk(mcp, first.nextCursor);
+    const pages = [first.resources.map(({ uri }) => uri), ...later];
+    expect(pages.map(({ length }) => length)).toEqual([50, 2]);
+    expect(pages.flat()).toEqual(keys.map(teamUri));
+  },
+);
+
+test.each(transports)(
+  "a renamed Team over %s is listed by its new key and read by either key",
+  { timeout: 30_000 },
+  async (transport) => {
+    const { workspace, coder, shared, connect, rest } = await world(transport);
+    const as = await agentToken(workspace, coder);
+    const mcp = await connect(as);
+    const before = (await rest(as, shared.team)).body as { id: string };
+    const key = "CORE";
+    await act(workspace, workspace.admin, "PATCH", "/api/v1/teams/ENG", {
+      key,
+    });
+    expect((await walk(mcp)).at(-1)).toEqual([teamUri(key)]);
+    const { body, text } = await rest(as, teamUri(key));
+    expect(body).toEqual({ ...before, key });
+    for (const uri of [shared.team, teamUri(key)])
+      expect((await mcp.readResource({ uri })).contents).toMatchObject([
+        { uri, text },
+      ]);
   },
 );

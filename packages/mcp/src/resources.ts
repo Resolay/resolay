@@ -8,12 +8,15 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import {
   getOutcomeRoute,
+  getTeamRoute,
   getViewRoute,
   getWorkspaceViewRoute,
   listOutcomesRoute,
+  listTeamsRoute,
   listViewsRoute,
   listWorkspaceViewsRoute,
   OutcomeId,
+  TeamKey,
   ViewId,
 } from "@resolay/schema";
 import { type Client, isProblem, ProblemError } from "@resolay/sdk";
@@ -30,7 +33,8 @@ type ListOptions = {
 type Source = {
   kind: string;
   label: string;
-  id: typeof ViewId | typeof OutcomeId;
+  variable?: "key";
+  id: typeof ViewId | typeof OutcomeId | typeof TeamKey;
   list: (options: ListOptions) => Promise<{
     data: { id: string; name: string }[];
     nextCursor: string | null;
@@ -64,6 +68,19 @@ function sourcesOf(client: Client): Source[] {
       read: (id, signal) =>
         client.request(getOutcomeRoute, { params: { id }, query: {}, signal }),
     },
+    {
+      kind: "teams",
+      label: "Team",
+      variable: "key",
+      id: TeamKey,
+      list: async (options) => {
+        const page = await client.request(listTeamsRoute, options);
+        const data = page.data.map(({ key, name }) => ({ id: key, name }));
+        return { ...page, data };
+      },
+      read: (key, signal) =>
+        client.request(getTeamRoute, { params: { key }, signal }),
+    },
   ];
 }
 
@@ -88,9 +105,9 @@ export function registerResources(
   server.setRequestHandler(ListResourceTemplatesRequestSchema, (request) => {
     if (request.params?.cursor !== undefined) throw unknownCursor();
     return {
-      resourceTemplates: sources.map(({ kind, label }) => ({
+      resourceTemplates: sources.map(({ kind, label, variable = "id" }) => ({
         name: label,
-        uriTemplate: `resolay://${kind}/{id}`,
+        uriTemplate: `resolay://${kind}/{${variable}}`,
         mimeType,
       })),
     };

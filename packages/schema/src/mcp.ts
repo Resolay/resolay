@@ -18,7 +18,7 @@ function mcpEndpointRoute<Path extends string>(
   return createRoute({
     method: "post",
     path,
-    description: `Serves ${tools}, and saved views and Projects as MCP resources, over the MCP Streamable HTTP transport, without sessions. The body is one MCP JSON-RPC message, sent with \`Accept: application/json, text/event-stream\`. Each tool call, page of resources, and resource read is an API call of the caller, under the token's scopes and the caller's permissions.`,
+    description: `Serves ${tools}, and saved views, Projects, and Teams as MCP resources, over the MCP Streamable HTTP transport, without sessions. The body is one MCP JSON-RPC message, sent with \`Accept: application/json, text/event-stream\`. Each tool call, page of resources, and resource read is an API call of the caller, under the token's scopes and the caller's permissions.`,
     security: [{ bearerAuth: [] }],
     request: { body: { required: true, ...jsonRpcBody } },
     responses: {

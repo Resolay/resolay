@@ -125,17 +125,18 @@ A successful `delete_comment` returns empty `content`. The API answers `204` wit
 
 ## Resources
 
-Saved views and Projects are also MCP resources:
+Saved views, Projects, and Teams are also MCP resources:
 
 | URI                              | API call                            |
 | -------------------------------- | ----------------------------------- |
 | `resolay://views/{id}`           | `GET /api/v1/views/{id}`.           |
 | `resolay://workspace-views/{id}` | `GET /api/v1/workspace-views/{id}`. |
 | `resolay://outcomes/{id}`        | `GET /api/v1/outcomes/{id}`.        |
+| `resolay://teams/{key}`          | `GET /api/v1/teams/{key}`.          |
 
-Projects use `outcomes`, their name in API version 1. The older tools `list_projects` and `get_project` return Teams, which are not resources.
+Projects use `outcomes`, their name in API version 1. The older tools `list_projects` and `get_project` return Teams. A key the Team used before still reads the Team, and the answer carries the current `key`. The Team's `id` never changes.
 
-`resources/templates/list` returns these three URIs. `resources/list` lists team views, then workspace views, then Projects, with up to 50 on a page. Pass each `nextCursor` as the next `cursor` until an answer has none. A page can be empty and still have a `nextCursor`. Items that the MCP server cannot read are left out, and `_meta["resolay/unreadableCount"]` counts those on the page.
+`resources/templates/list` returns these four URIs. `resources/list` lists team views, then workspace views, then Projects, then Teams, with up to 50 on a page. Pass each `nextCursor` as the next `cursor` until an answer has none. A page can be empty and still have a `nextCursor`. Items that the MCP server cannot read are left out, and `_meta["resolay/unreadableCount"]` counts those on the page.
 
 `resources/read` returns the API's JSON as text. The `overdueCount` of a Project uses UTC; for another time zone, call `get_outcome` with `timeZone`. Archived Projects are not listed, but you can read one by its ID.
 
