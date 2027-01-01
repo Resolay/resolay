@@ -21,7 +21,7 @@ export type CommitmentId = z.infer<typeof CommitmentId>;
 
 const { goal } = CreateInitiative.shape;
 const { etag } = Initiative.shape;
-const audience =
+export const commitmentAudience =
   "Everyone who can open the project, now or later, reads it. It can never be edited or deleted.";
 
 export const Commitment = z
@@ -45,7 +45,7 @@ export type CommitmentList = z.infer<typeof CommitmentList>;
 export const CreateCommitment = z
   .strictObject({
     text: goal.describe(
-      `What the project itself commits to, in Markdown and in its own words. ${audience}`,
+      `What the project itself commits to, in Markdown and in its own words. ${commitmentAudience}`,
     ),
   })
   .openapi("CreateCommitment");
@@ -53,7 +53,7 @@ export const CreateCommitment = z
 export const SettleCommitment = z
   .strictObject({
     settlement: goal.describe(
-      `How the commitment ended and why, in Markdown. ${audience}`,
+      `How the commitment ended and why, in Markdown. ${commitmentAudience}`,
     ),
   })
   .openapi("SettleCommitment");
@@ -93,8 +93,7 @@ export const createCommitmentRoute = createRoute({
   ...ofProject,
   method: "post",
   operationId: "createCommitment",
-  description:
-    "Writes down what a project itself commits to. The commitment stays when other teams, projects, initiatives or tasks are deleted, and changes no task and no count. Needs the `read` and `tasks:write` scopes.",
+  description: `Writes down what a project itself commits to. ${commitmentAudience} The commitment stays when other teams, projects, initiatives or tasks are deleted, and changes no task and no count. Needs the \`read\` and \`tasks:write\` scopes.`,
   request: {
     params,
     headers: writeHeaders(
@@ -125,8 +124,7 @@ export const settleCommitmentRoute = createRoute({
   method: "post",
   path: "/api/v1/outcomes/{id}/commitments/{commitmentId}/settle",
   operationId: "settleCommitment",
-  description:
-    "Settles an open commitment, once and for good. Its text stays. Needs the `read` and `tasks:write` scopes.",
+  description: `Settles an open commitment, once, with a settlement. ${commitmentAudience} The text of the commitment stays. Needs the \`read\` and \`tasks:write\` scopes.`,
   request: {
     params: getCommitmentRoute.request.params,
     headers: writeHeaders("commitment", "The `etag` of the commitment."),

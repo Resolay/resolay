@@ -1,6 +1,7 @@
 import {
   CommitmentId,
   CreateCommitment,
+  commitmentAudience,
   createCommitmentRoute,
   getCommitmentRoute,
   listCommitmentsRoute,
@@ -69,7 +70,7 @@ export function registerCommitmentTools(
   register(
     "create_commitment",
     {
-      description: `Write down what a project itself commits to, so that it stays when other teams, projects or tasks are deleted. Do this only when you were asked to. Leave out facts from private teams and IDs of other work. ${again} After a 412, call list_commitments again before you decide.`,
+      description: `Write down what a project itself commits to, so that it stays when other teams, projects or tasks are deleted. ${commitmentAudience} Do this only when you were asked to. Leave out facts from private teams and IDs of other work. ${again} After a 412, call list_commitments again before you decide.`,
       inputSchema: z.strictObject({
         outcomeId,
         ...CreateCommitment.shape,
@@ -88,7 +89,7 @@ export function registerCommitmentTools(
   register(
     "settle_commitment",
     {
-      description: `Settle an open commitment of a project. This is final. Do this only when you were asked to, and leave out facts from private teams. ${again} After a 412, call get_commitment again before you decide.`,
+      description: `Settle an open commitment of a project, once, with a settlement. ${commitmentAudience} Do this only when you were asked to, and leave out facts from private teams. ${again} After a 412, call get_commitment again before you decide.`,
       inputSchema: z.strictObject({
         ...one,
         ...SettleCommitment.shape,

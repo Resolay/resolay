@@ -117,7 +117,7 @@ test("a test client that knows only the /mcp URL registers, sends the person to 
     await expect(
       page.getByRole("radio", { name: "Full access" }),
     ).toHaveAccessibleDescription(
-      "Read what your account can see; create and update tasks, projects, initiatives, milestones, commitments, and task labels; create, edit, and delete comments; and mark notifications.",
+      "Read what your account can see; create and update tasks, projects, initiatives, milestones, and task labels; create and settle commitments; create, edit, and delete comments; and mark notifications.",
     );
     await expect(page.getByRole("radio", { name: "Read only" })).toBeChecked();
     await page.getByRole("radio", { name: "Full access" }).check();

@@ -93,13 +93,13 @@ describe("what the app can do", () => {
       "Read what your account can see, and change nothing.",
     );
     expect(accessHint("full", asSelf)).toBe(
-      "Read what your account can see; create and update tasks, projects, initiatives, milestones, commitments, and task labels; create, edit, and delete comments; and mark notifications.",
+      "Read what your account can see; create and update tasks, projects, initiatives, milestones, and task labels; create and settle commitments; create, edit, and delete comments; and mark notifications.",
     );
     expect(accessHint("read", asCoder)).toBe(
       "Read what @coder can see, and change nothing.",
     );
     expect(accessHint("full", asCoder)).toBe(
-      "Read what @coder can see; create and update tasks, projects, initiatives, milestones, commitments, and task labels; and create, edit, and delete comments.",
+      "Read what @coder can see; create and update tasks, projects, initiatives, milestones, and task labels; create and settle commitments; and create, edit, and delete comments.",
     );
   });
 });

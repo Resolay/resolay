@@ -61,7 +61,7 @@ export function accessHint(
   const reads = `Read what ${agent === null ? "your account" : `@${agent.handle}`} can see`;
   if (access === "read") return `${reads}, and change nothing.`;
   const tasks =
-    "create and update tasks, projects, initiatives, milestones, commitments, and task labels";
+    "create and update tasks, projects, initiatives, milestones, and task labels; create and settle commitments";
   const comments = "create, edit, and delete comments";
   return agent === null
     ? `${reads}; ${tasks}; ${comments}; and mark notifications.`

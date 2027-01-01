@@ -31998,7 +31998,7 @@
           }
         ],
         "operationId": "createCommitment",
-        "description": "Writes down what a project itself commits to. The commitment stays when other teams, projects, initiatives or tasks are deleted, and changes no task and no count. Needs the `read` and `tasks:write` scopes.",
+        "description": "Writes down what a project itself commits to. Everyone who can open the project, now or later, reads it. It can never be edited or deleted. The commitment stays when other teams, projects, initiatives or tasks are deleted, and changes no task and no count. Needs the `read` and `tasks:write` scopes.",
         "parameters": [
           {
             "schema": {
@@ -32280,7 +32280,7 @@
           }
         ],
         "operationId": "settleCommitment",
-        "description": "Settles an open commitment, once and for good. Its text stays. Needs the `read` and `tasks:write` scopes.",
+        "description": "Settles an open commitment, once, with a settlement. Everyone who can open the project, now or later, reads it. It can never be edited or deleted. The text of the commitment stays. Needs the `read` and `tasks:write` scopes.",
         "parameters": [
           {
             "schema": {

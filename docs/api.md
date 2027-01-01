@@ -445,7 +445,9 @@ A commitment is what one project itself promises, in its own words. Write one do
 | `GET /outcomes/{id}/commitments/{commitmentId}`         | One commitment. `settlement` is `null` while it is open.                                                                                    |
 | `POST /outcomes/{id}/commitments/{commitmentId}/settle` | Settles an open commitment with a `settlement` (Markdown) that says how it ended and why.                                                   |
 
-The scopes, `If-Match`, `Idempotency-Key` and the `412` and `404` answers work as for [initiatives](#initiatives), with the `etag` of the project's list of commitments for a creation and of the commitment for its settlement. When two people settle at the same time, one settlement is saved and the other request gets `412`.
+The scopes, `If-Match`, `Idempotency-Key` and the `404` answers work as for [initiatives](#initiatives), with the `etag` of the project's list of commitments for a creation and of the commitment for its settlement.
+
+After a `412` to a creation, list the commitments without `state`, and create again only if yours is not there. After a `412` to a settlement, get the commitment and settle it only if it is still open. When two people settle at the same time, one settlement is saved and the other request gets `412`.
 
 Nobody can edit or delete a commitment or its settlement, and a settled one returns `422 commitment-settled`. The commitments of an archived project can be read. A creation or settlement there returns `422 outcome-archived`.
 
