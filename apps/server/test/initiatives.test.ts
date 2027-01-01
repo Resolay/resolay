@@ -245,6 +245,21 @@ test("a creation that names a hidden task gets its 404 while that task is locked
   refused(await creation, "not-found");
 });
 
+test("an edit of a hidden initiative gets its 404 while its team is locked", async () => {
+  const w = await planningWorld();
+  const sent = await w.create(w.mia, await w.setTag(w.mia), "key");
+  const item = initiativeOf(sent, 201);
+  await leaveTeam(w);
+  const gate = await heldTransaction(w.workspace);
+  await gate.query("select from project where id = $1 for update", [w.eng.id]);
+  const edit = w.edit(w.mia, item, { name: "Renamed" });
+  settledBeforeTeardown(edit);
+  await expect(
+    untilWaitingOnALock(w.workspace, { waiters: [edit], blockedBy: gate.pid }),
+  ).rejects.toThrow("finished without waiting");
+  refused(await edit, "not-found");
+});
+
 test.each([
   ["leaves the project", "update task set outcome_id = null where id = $1"],
   [

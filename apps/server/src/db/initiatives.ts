@@ -51,8 +51,13 @@ import {
 } from "./schema.ts";
 
 type Refusal =
-  | { problem: "not-found" | "outcome-archived" | "task-archived" }
-  | { problem: "initiative-withdrawn" }
+  | {
+      problem:
+        | "not-found"
+        | "outcome-archived"
+        | "task-archived"
+        | "initiative-withdrawn";
+    }
   | { problem: "precondition-failed" | "actor-not-member"; title: string };
 
 const ineligibleOwner = {
@@ -256,7 +261,12 @@ export async function updateInitiative(
   const [stored] = await tx
     .select({ home: initiative.homeOutcomeId })
     .from(initiative)
-    .where(eq(initiative.id, id));
+    .where(
+      and(
+        eq(initiative.id, id),
+        canReadOutcome(authenticated, initiative.homeOutcomeId),
+      ),
+    );
   const access =
     stored &&
     (await lockOutcomeWrite(tx, authenticated, {
