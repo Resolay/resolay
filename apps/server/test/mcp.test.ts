@@ -142,6 +142,7 @@ const toolFields = {
     "idempotencyKey",
     "ifMatch",
     ...fieldsOf(CreateInitiative),
+    "withdrawn",
   ],
   list_milestones: [
     "outcomeId",

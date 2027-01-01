@@ -127,8 +127,8 @@ function LoadedPlan({ kind, id }: { kind: PlanKind; id: PlanId }) {
         action={<Button onClick={again}>Try again</Button>}
       />
     );
-  const editable =
-    home && !home.archivedAt && !("withdrawn" in data && data.withdrawn);
+  const withdrawn = "withdrawn" in data && data.withdrawn;
+  const editable = home && !home.archivedAt && !withdrawn;
   return (
     <div className="mx-auto grid max-w-4xl gap-6 px-6 py-8">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -158,6 +158,12 @@ function LoadedPlan({ kind, id }: { kind: PlanKind; id: PlanId }) {
         <FormAlert>
           This initiative needs a new owner. The current one is no longer active
           in the teams of its project that you can see.
+        </FormAlert>
+      )}
+      {withdrawn && (
+        <FormAlert>
+          This initiative is withdrawn. It can be changed again after it is
+          reinstated through the API, the CLI or an agent.
         </FormAlert>
       )}
       <section aria-label="Properties" className="grid gap-2">
