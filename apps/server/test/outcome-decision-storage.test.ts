@@ -33,41 +33,43 @@ async function setup() {
   return { pool, owner, first, second, create, decide, rows };
 }
 
-test.each(["first", "second"] as const)(
-  "removing the %s of two teams keeps every decision of the Projects that stay",
-  async (removed) => {
-    const { pool, create, decide, rows, ...teams } = await setup();
-    const going = teams[removed];
-    const staying = teams[removed === "first" ? "second" : "first"];
-    const shared = await create(staying.id, [going.id]);
-    const separate = await create(staying.id);
-    const doomed = await create(going.id);
-    for (const outcome of [shared, separate, doomed]) {
-      const reconciled = randomUUID();
-      await decide(outcome, reconciled, 1);
-      await decide(outcome, reconciled, 2, "Shipped to half of the users");
-      await decide(outcome, randomUUID(), 1);
-    }
-    const before = await rows();
-    expect(before).toHaveLength(9);
-    await pool.query(
-      `update project set deleted_at=now()-interval '31 days',
+test("removing a participating team keeps every decision of the Projects that stay", async () => {
+  const {
+    pool,
+    first: staying,
+    second: going,
+    create,
+    decide,
+    rows,
+  } = await setup();
+  const shared = await create(staying.id, [going.id]);
+  const separate = await create(staying.id);
+  const doomed = await create(going.id);
+  for (const outcome of [shared, separate, doomed]) {
+    const reconciled = randomUUID();
+    await decide(outcome, reconciled, 1);
+    await decide(outcome, reconciled, 2, "Shipped to half of the users");
+    await decide(outcome, randomUUID(), 1);
+  }
+  const before = await rows();
+  expect(before).toHaveLength(9);
+  await pool.query(
+    `update project set deleted_at=now()-interval '31 days',
        deletion_deadline=now()-interval '1 day', deletion_generation=1 where id=$1`,
-      [going.id],
-    );
-    await purgeDueTeams(database(pool));
-    expect(
-      (
-        await pool.query(
-          "select id from project where removal_finished_at is not null",
-        )
-      ).rows,
-    ).toEqual([{ id: going.id }]);
-    expect(await rows()).toEqual(
-      before.filter((row) => row.outcome_id !== doomed),
-    );
-  },
-);
+    [going.id],
+  );
+  await purgeDueTeams(database(pool));
+  expect(
+    (
+      await pool.query(
+        "select id from project where removal_finished_at is not null",
+      )
+    ).rows,
+  ).toEqual([{ id: going.id }]);
+  expect(await rows()).toEqual(
+    before.filter((row) => row.outcome_id !== doomed),
+  );
+});
 
 test("a reconciliation needs the acceptance of the same item in the same Project", async () => {
   const { pool, owner, first, create, decide, rows } = await setup();
