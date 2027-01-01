@@ -151,6 +151,7 @@ export function listInitiatives(
   db: Database,
   authenticated: Caller,
   home: OutcomeId,
+  withdrawn: boolean,
   after: string | null,
   limit: number,
 ): Promise<InitiativeList | null> {
@@ -163,6 +164,7 @@ export function listInitiatives(
       caller,
       and(
         eq(initiative.homeOutcomeId, home),
+        eq(initiative.withdrawn, withdrawn),
         after ? lt(initiative.id, after) : undefined,
       ),
       limit + 1,
@@ -288,7 +290,8 @@ export async function updateInitiative(
     return { refusal: staleInitiative };
   if (access.row.archivedAt)
     return { refusal: { problem: "outcome-archived" } };
-  if (row.withdrawn) return { refusal: { problem: "initiative-withdrawn" } };
+  if (row.withdrawn && patch.withdrawn !== false)
+    return { refusal: { problem: "initiative-withdrawn" } };
   const next = { ...row, ...patch, ownerKind };
   if (
     next.ownerId !== row.ownerId &&

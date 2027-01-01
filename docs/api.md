@@ -328,10 +328,10 @@ An initiative is a goal with an owner, a target date and the tasks it requires. 
 
 | Request under `/api/v1`                | Result                                                                                                                                                                        |
 | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /outcomes/{id}/initiatives`       | A page of the project's initiatives, newest first, and an `etag` that covers all of them.                                                                                     |
+| `GET /outcomes/{id}/initiatives`       | A page of the project's initiatives, newest first, and an `etag` that covers all of them. Withdrawn ones are left out, and `withdrawn=true` lists only those.                 |
 | `POST /outcomes/{id}/initiatives`      | Creates an initiative from `name`, `goal` (Markdown), `ownerId`, `targetOn` and `taskIds`, with status `201`. Name 1 to 1,000 unarchived tasks of the project by their UUIDs. |
 | `GET /initiatives/{id}`                | One initiative.                                                                                                                                                               |
-| `PATCH /initiatives/{id}`              | Changes any of `name`, `goal`, `ownerId` and `targetOn`. An edit equal to the stored values changes nothing and keeps the `etag`.                                             |
+| `PATCH /initiatives/{id}`              | Changes any of `name`, `goal`, `ownerId` and `targetOn`, or only `withdrawn`. An edit equal to the stored values changes nothing and keeps the `etag`.                        |
 | `GET /initiatives/{id}/tasks`          | The counts of the tasks that the initiative requires, and a page of these tasks. See [Remaining work](#remaining-work).                                                       |
 | `GET /initiatives/{id}/tasks/{taskId}` | One task and its place in the initiative, also before the initiative requires it.                                                                                             |
 | `PUT /initiatives/{id}/tasks/{taskId}` | Adds, restores or excludes one task. See [Change what an initiative requires](#change-what-an-initiative-requires).                                                           |
@@ -343,7 +343,7 @@ Reads need `read`. Creation and edits need `read` and `tasks:write`, and these t
 
 The owner must be an active member of a participating team you can see, or an active person when such a team is public. `ownerNeedsReassignment` is `true` when that no longer holds. An edit that keeps the owner is still accepted then.
 
-An edit of a withdrawn initiative returns `422 initiative-withdrawn`, and a creation or edit in an archived project returns `422 outcome-archived`.
+Send `withdrawn: true` on its own to withdraw an initiative that is not wanted, and `withdrawn: false` to reinstate it. Until then, any other change to it or to what it requires returns `422 initiative-withdrawn`. You can still read it, its counts stay current, and its tasks do not change. A creation or edit in an archived project returns `422 outcome-archived`.
 
 #### Remaining work
 

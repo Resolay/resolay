@@ -286,6 +286,42 @@ test("REST, the CLI and MCP edit an initiative with the same result", {
   );
 });
 
+test("REST, the CLI and MCP withdraw, list and reinstate an initiative with the same result", {
+  timeout: 60_000,
+}, async () => {
+  const w = await planningWorld();
+  const as = await personalToken(w.workspace, w.mia, scopes);
+  const { cli, connect } = clientsOf(await listen(w.workspace.app), as.secret);
+  const [stdio, http] = await Promise.all([connect("stdio"), connect("/mcp")]);
+  const created = await w.create(as, await w.setTag(as), "creation");
+  const item = initiativeOf(created, 201);
+  const agreed = async (withdrawn: boolean) => {
+    const path = `${w.path()}?withdrawn=${withdrawn}`;
+    const { body } = await send(w.workspace.app, "GET", path, { as });
+    const only = withdrawn ? ["--withdrawn"] : [];
+    expect(await cli(["list", "--project", w.home, ...only])).toEqual(body);
+    const input = { outcomeId: w.home, withdrawn };
+    for (const mcp of [stdio, http])
+      expect(await toolAnswer(mcp, "list_initiatives", input)).toEqual(body);
+    return InitiativeList.parse(body).data;
+  };
+  const headers = ["--idempotency-key", "cli", "--if-match", item.etag];
+  const gone = Initiative.parse(
+    await cli(["update", item.id, ...headers], { withdrawn: true }),
+  );
+  expect(gone).toEqual({ ...item, withdrawn: true, etag: gone.etag });
+  expect(await agreed(false)).toEqual([]);
+  expect(await agreed(true)).toEqual([gone]);
+  const back = await toolAnswer(http, "save_initiative", {
+    ...{ id: item.id, withdrawn: false },
+    ...{ idempotencyKey: "tool", ifMatch: gone.etag },
+  });
+  const [active] = await agreed(false);
+  expect(back).toEqual(active);
+  expect(active).toEqual({ ...item, etag: active?.etag });
+  expect(await agreed(true)).toEqual([]);
+});
+
 async function startServer(databaseUrl: string) {
   const probe = createServer().listen(0, "127.0.0.1");
   await once(probe, "listening");

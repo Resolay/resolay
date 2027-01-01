@@ -138,6 +138,7 @@ const toolFields = {
     "idempotencyKey",
     "ifMatch",
     ...fieldsOf(CreateInitiative),
+    "withdrawn",
   ],
   list_templates: fieldsOf(listTemplatesRoute.request.query),
   list_views: [...fieldsOf(listViewsRoute.request.query), "scope"],

@@ -10,7 +10,7 @@ import { fromYearOne } from "./dates.ts";
 import { OutcomeId } from "./outcome-id.ts";
 import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
-import { IdempotencyKey, TaskId } from "./tasks.ts";
+import { BooleanQuery, IdempotencyKey, TaskId } from "./tasks.ts";
 
 export const planningNotice =
   "Planning is not available yet, so this answers 503 planning-suspended.";
@@ -74,9 +74,19 @@ export const CreateInitiative = z
 export type CreateInitiative = z.infer<typeof CreateInitiative>;
 
 export const UpdateInitiative = z
-  .strictObject(fields)
+  .strictObject({
+    ...fields,
+    withdrawn: z.boolean().openapi({
+      description:
+        "`true` withdraws the initiative and `false` reinstates it. Send it on its own.",
+    }),
+  })
   .partial()
   .refine((value) => Object.keys(value).length > 0)
+  .refine(
+    (value) => value.withdrawn === undefined || Object.keys(value).length === 1,
+    { path: ["withdrawn"], message: "Send withdrawn on its own." },
+  )
   .openapi("UpdateInitiative", { minProperties: 1 });
 export type UpdateInitiative = z.infer<typeof UpdateInitiative>;
 
@@ -123,15 +133,23 @@ const writeHeaders = (etagDescription: string) =>
       .openapi({ description: etagDescription }),
   });
 
+const ListQuery = PageQuery.extend({
+  withdrawn: BooleanQuery.default(false).openapi({
+    type: "string",
+    enum: ["true", "false"],
+    description: "Set to true for withdrawn initiatives only.",
+  }),
+});
+
 export const listInitiativesRoute = createRoute({
   ...ofProject,
   method: "get",
   operationId: "listInitiatives",
-  description: `${planningNotice} Lists the initiatives of a home project, newest first, withdrawn ones included.`,
-  request: { params, query: PageQuery },
+  description: `${planningNotice} Lists the initiatives of a home project, newest first. Withdrawn ones are left out unless \`withdrawn=true\`.`,
+  request: { params, query: ListQuery },
   responses: {
     200: answer(
-      "A page of initiatives. The `etag` covers all initiatives of the project.",
+      "A page of initiatives. The `etag` covers all initiatives of the project, withdrawn ones included.",
       InitiativeList,
     ),
     ...errors,
@@ -176,7 +194,7 @@ export const updateInitiativeRoute = createRoute({
   method: "patch",
   path: getInitiativeRoute.path,
   operationId: "updateInitiative",
-  description: `${planningNotice} Changes the name, goal, owner or target date of an initiative. Everyone who can open its home project sees them. An edit that changes nothing keeps the \`etag\`. Needs the \`read\` and \`tasks:write\` scopes.`,
+  description: `${planningNotice} Changes the name, goal, owner or target date of an initiative, or withdraws or reinstates it. Everyone who can open its home project sees them. A withdrawn initiative accepts only \`withdrawn: false\`. An edit that changes nothing keeps the \`etag\`. Needs the \`read\` and \`tasks:write\` scopes.`,
   request: {
     params: getInitiativeRoute.request.params,
     headers: writeHeaders("The `etag` of the initiative."),
