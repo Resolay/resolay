@@ -85,6 +85,7 @@ import {
 import type { ContractRoute, RequestOptions } from "@resolay/sdk";
 import { type Client, ProblemError } from "@resolay/sdk";
 import { z } from "zod";
+import { registerResources } from "./resources.ts";
 import {
   scopesOfTaskUpdates,
   TaskUpdates,
@@ -448,6 +449,7 @@ export function createMcpServer(
   } = {},
 ): McpServer {
   const server = new McpServer({ name: "resolay", version });
+  registerResources(server, client, signal);
   const isAgent = agent || actor?.kind === "agent";
   let resolvedActorId: Promise<ActorId> | undefined = actor
     ? Promise.resolve(actor.id)
