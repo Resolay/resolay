@@ -650,7 +650,7 @@ test("a member sees no Agents item, /settings/admin/agents and its details show 
   ).rejects.toMatchObject({ status: 403 });
 });
 
-test("a task shows its agent delegate with the agent's owner, and folds runs of progress updates into one row that opens, before and after close", async ({
+test("a task links its agent delegate to the agent's page, and folds runs of progress updates into one row that opens, before and after close", async ({
   page,
 }) => {
   const { api, project } = await workspace();
@@ -689,8 +689,8 @@ test("a task shows its agent delegate with the agent's owner, and folds runs of 
   await expect(
     page
       .getByRole("region", { name: "Properties" })
-      .getByText(`${planner} · agent of Ada Admin`),
-  ).toBeVisible();
+      .getByRole("link", { name: planner, exact: true }),
+  ).toHaveAttribute("href", `/agents?agent=${agent.id}`);
 
   const timeline = page.getByRole("region", { name: "Activity" });
   const run = timeline.getByText(`${planner} posted 3 progress updates`);

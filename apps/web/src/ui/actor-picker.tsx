@@ -1,5 +1,6 @@
 import type { ActorId } from "@resolay/schema";
 import { type KeyboardEvent, useLayoutEffect, useRef, useState } from "react";
+import { useActorNames } from "../names.ts";
 import { hits } from "../people-search.ts";
 import { composing } from "../shell-keys.ts";
 import {
@@ -7,7 +8,6 @@ import {
   type EligibleActor,
   type useTeamActors,
 } from "../team-actors.ts";
-import { useActorText } from "./actor-name.tsx";
 import { focusMenuStart, MenuItem, MenuLabel, MenuSeparator } from "./menu.tsx";
 
 const limit = 50;
@@ -17,13 +17,13 @@ export function DelegateOptions({
   others,
   prefix = "",
 }: ReturnType<typeof useTeamActors> & { prefix?: string }) {
-  const actorText = useActorText();
+  const actorName = useActorNames();
   const people = members.filter((actor) => actor.kind === "human");
   const agents = members.filter((actor) => actor.kind === "agent");
   const both = (people.length > 0 || others.length > 0) && agents.length > 0;
   const duplicates = duplicateNames([...members, ...others]);
   const option = ({ id, handle, displayName }: EligibleActor) => {
-    const name = prefix + actorText(id);
+    const name = prefix + actorName(id);
     return (
       <option key={id} value={id}>
         {duplicates.has(displayName) ? `${name} (@${handle})` : name}
