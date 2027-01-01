@@ -44,6 +44,12 @@ The list shows how many tasks of each milestone are done. The page of a mileston
 
 You can also work with milestones through the [CLI](../cli.md), the [API](../api.md#milestones) or an [agent](../mcp.md#milestones).
 
+## Write down a commitment
+
+When the work in a Project relies on a promise of another Team, write down what this Project itself commits to. The commitment stays in the Project when the other Team and its work are deleted. Settle it later with a reason. Everyone who can open the Project, now or later, reads both texts, and nobody can edit or delete them.
+
+Commitments have no page in the web app yet. Use the [CLI](../cli.md), the [API](../api.md#commitments) or an [agent](../mcp.md#commitments).
+
 ## Share a Project update
 
 Choose **Write update**, set the Project's health, and say what changed and what you need from others. Everyone who can open the Project can read its updates, including people who join later.

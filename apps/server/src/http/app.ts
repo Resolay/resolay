@@ -36,6 +36,7 @@ import { registerAuditRoutes } from "./routes/audit.ts";
 import { registerAuthRoutes } from "./routes/auth.ts";
 import { registerChatIntegrationRoutes } from "./routes/chat-integrations.ts";
 import { registerCommentRoutes } from "./routes/comments.ts";
+import { registerCommitmentRoutes } from "./routes/commitments.ts";
 import { registerEventRoutes } from "./routes/events.ts";
 import { registerFavoriteRoutes } from "./routes/favorites.ts";
 import { registerGitHubRoutes } from "./routes/github.ts";
@@ -187,6 +188,7 @@ export function createApp(dependencies: AppDependencies) {
   registerRequiredWorkRoutes(app, dependencies);
   registerPlannedTaskRoutes(app, dependencies);
   registerMilestoneRoutes(app, dependencies);
+  registerCommitmentRoutes(app, dependencies);
   registerStatusRoutes(app, dependencies);
   registerLabelRoutes(app, dependencies);
   registerTaskRoutes(app, dependencies);

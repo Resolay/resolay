@@ -161,6 +161,7 @@ The server defines these problems in [`packages/schema/src/problem.ts`](https://
 | `task-in-milestone`          | 422    | A task is already in another milestone of the project                        |
 | `task-not-in-milestone`      | 422    | The milestone to move the task from does not include it                      |
 | `initiative-withdrawn`       | 422    | The initiative is withdrawn                                                  |
+| `commitment-settled`         | 422    | The commitment is already settled                                            |
 | `lead-team-required`         | 422    | The lead team must take part in the project                                  |
 | `handoff-without-change`     | 422    | A handoff note needs a write that changes the assignee or delegate           |
 | `status-not-in-project`      | 422    | A task's status belongs to the task's project                                |
@@ -416,6 +417,21 @@ To move a task, get it in both milestones. Then send the `PUT` to the new milest
 ```
 
 The old milestone excludes the task and the new one requires it, or nothing changes. Resolay records one change in each. A `412` means that the task or its place in one of the two changed, so get both again. `422 task-not-in-milestone` means that the old milestone does not include the task. An old milestone of another project answers `404`.
+
+### Commitments
+
+A commitment is what one project itself promises, in its own words. Write one down when the project relies on a promise that must outlast the other team. It stays when every other team, project, initiative and task is deleted. Everyone who can open the project, now or later, reads it. It enters no count and changes no task.
+
+| Request under `/api/v1`                                 | Result                                                                                                                                      |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /outcomes/{id}/commitments`                        | A page of the project's commitments, newest first, and an `etag` that covers all of them. `state=open` or `state=settled` lists only those. |
+| `POST /outcomes/{id}/commitments`                       | Creates a commitment from `text` (Markdown), with status `201`.                                                                             |
+| `GET /outcomes/{id}/commitments/{commitmentId}`         | One commitment. `settlement` is `null` while it is open.                                                                                    |
+| `POST /outcomes/{id}/commitments/{commitmentId}/settle` | Settles an open commitment with a `settlement` (Markdown) that says how it ended and why.                                                   |
+
+The scopes, `If-Match`, `Idempotency-Key` and the `412` and `404` answers work as for [initiatives](#initiatives), with the `etag` of the project's list of commitments for a creation and of the commitment for its settlement. When two people settle at the same time, one settlement is saved and the other request gets `412`.
+
+Nobody can edit or delete a commitment or its settlement, and a settled one returns `422 commitment-settled`. The commitments of an archived project can be read. A creation or settlement there returns `422 outcome-archived`.
 
 ### Tasks in a project
 

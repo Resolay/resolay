@@ -22,6 +22,7 @@ const initiative = {
   targetOn: "2027-02-01",
 };
 const requirement = { initiativeId: id, taskId: id };
+const commitment = { outcomeId: id, commitmentId: id };
 const bulk = (item: Record<string, unknown>) => ({
   idempotencyKey: "retry",
   items: [{ identifier: task, ...item }],
@@ -99,6 +100,12 @@ const stepsByTool: Record<string, Step[]> = {
       "saveMilestoneTask",
       { ...write, milestoneId: id, taskId: id, included: true },
     ],
+  ],
+  list_commitments: [["listCommitments", { outcomeId: id }]],
+  get_commitment: [["getCommitment", commitment]],
+  create_commitment: [["createCommitment", { ...write, outcomeId: id, text }]],
+  settle_commitment: [
+    ["settleCommitment", { ...write, ...commitment, settlement: text }],
   ],
   list_templates: [["listTemplates", { team: key }]],
   list_views: [

@@ -214,6 +214,11 @@ test.each(transports)(
             "resolay://milestones/{id}/tasks",
             expect.stringContaining(requiredWorkPagesNotice),
           ],
+          [
+            "Commitments of a Project",
+            "resolay://outcomes/{id}/commitments",
+            "The first 200 commitments of a project, newest first, open and settled.",
+          ],
         ].map(([name, uriTemplate, description]) => ({
           name,
           uriTemplate,

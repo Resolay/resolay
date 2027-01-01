@@ -77,6 +77,8 @@ const readTools = [
   "get_milestone",
   "list_milestone_tasks",
   "get_milestone_task",
+  "list_commitments",
+  "get_commitment",
   "list_templates",
   "list_views",
 ];

@@ -122,6 +122,10 @@ export const problemCatalog = {
     status: 422,
     title: "The initiative is withdrawn",
   },
+  "commitment-settled": {
+    status: 422,
+    title: "The commitment is already settled",
+  },
   "lead-team-required": {
     status: 422,
     title: "The lead team must take part in the project",

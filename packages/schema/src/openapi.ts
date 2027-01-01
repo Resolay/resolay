@@ -51,6 +51,12 @@ import {
   setCommentReactionRoute,
   updateCommentRoute,
 } from "./comments.ts";
+import {
+  createCommitmentRoute,
+  getCommitmentRoute,
+  listCommitmentsRoute,
+  settleCommitmentRoute,
+} from "./commitments.ts";
 import { getActorRoute, listActorsRoute } from "./directory.ts";
 import { listConnectionEventsRoute, listEventsRoute } from "./events.ts";
 import {
@@ -439,6 +445,10 @@ export const contractRoutes = [
   listMilestoneTasksRoute,
   getMilestoneTaskRoute,
   saveMilestoneTaskRoute,
+  listCommitmentsRoute,
+  createCommitmentRoute,
+  getCommitmentRoute,
+  settleCommitmentRoute,
   getAgentTaskCountsRoute,
   listAgentTasksRoute,
   listTasksRoute,

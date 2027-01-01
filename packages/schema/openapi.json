@@ -5197,6 +5197,97 @@
         ],
         "additionalProperties": false
       },
+      "CommitmentList": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Commitment"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "etag": {
+            "type": "string",
+            "description": "Send it unchanged, with its quotes, as `If-Match`. Running `admin mark-restored` after a database restore changes it."
+          }
+        },
+        "required": [
+          "data",
+          "nextCursor",
+          "etag"
+        ]
+      },
+      "Commitment": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/CommitmentId"
+          },
+          "outcomeId": {
+            "$ref": "#/components/schemas/OutcomeId"
+          },
+          "text": {
+            "type": "string",
+            "description": "Markdown."
+          },
+          "settlement": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How it was settled, in Markdown. `null` while it is open."
+          },
+          "etag": {
+            "type": "string",
+            "description": "Send it unchanged, with its quotes, as `If-Match`. Running `admin mark-restored` after a database restore changes it."
+          }
+        },
+        "required": [
+          "id",
+          "outcomeId",
+          "text",
+          "settlement",
+          "etag"
+        ]
+      },
+      "CommitmentId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "CreateCommitment": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "pattern": "[^\\s\\u0085]",
+            "description": "What the project itself commits to, in Markdown and in its own words. Everyone who can open the project, now or later, reads it. It can never be edited or deleted."
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "SettleCommitment": {
+        "type": "object",
+        "properties": {
+          "settlement": {
+            "type": "string",
+            "pattern": "[^\\s\\u0085]",
+            "description": "How the commitment ended and why, in Markdown. Everyone who can open the project, now or later, reads it. It can never be edited or deleted."
+          }
+        },
+        "required": [
+          "settlement"
+        ],
+        "additionalProperties": false
+      },
       "AgentTasksPage": {
         "type": "object",
         "properties": {
@@ -31262,6 +31353,602 @@
           },
           "422": {
             "description": "outcome-archived, task-archived, task-in-milestone, task-not-in-milestone or idempotency-key-reused",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "description": "planning-suspended",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/outcomes/{id}/commitments": {
+      "get": {
+        "tags": [
+          "Planning"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "operationId": "listCommitments",
+        "description": "Lists the commitments of a project, newest first, open and settled ones.",
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/OutcomeId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "open",
+                "settled"
+              ],
+              "description": "Keeps only the open or only the settled commitments."
+            },
+            "required": false,
+            "description": "Keeps only the open or only the settled commitments.",
+            "name": "state",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of commitments. The `etag` covers all commitments of the project and stays when one is settled.",
+            "headers": {
+              "ETag": {
+                "description": "The `etag` of the body.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommitmentList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The project or commitment is unknown or hidden.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "description": "planning-suspended",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Planning"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "operationId": "createCommitment",
+        "description": "Writes down what a project itself commits to. The commitment stays when other teams, projects, initiatives or tasks are deleted, and changes no task and no count. Needs the `read` and `tasks:write` scopes.",
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/OutcomeId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "pattern": "^[\\x20-\\x7e]+$",
+              "description": "Repeat the same request within 24 hours to get the commitment as it is now with `Idempotency-Replayed: true`, or 404 when you can no longer open it."
+            },
+            "required": true,
+            "description": "Repeat the same request within 24 hours to get the commitment as it is now with `Idempotency-Replayed: true`, or 404 when you can no longer open it.",
+            "name": "idempotency-key",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\"[^\"]+\"$",
+              "description": "The `etag` of the project's list of commitments."
+            },
+            "required": true,
+            "description": "The `etag` of the project's list of commitments.",
+            "name": "if-match",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCommitment"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The commitment.",
+            "headers": {
+              "ETag": {
+                "description": "The `etag` of the body.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Commitment"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The project or commitment is unknown or hidden.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency-key-in-use",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "precondition-failed, without a version. List the commitments again before you decide.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "outcome-archived or idempotency-key-reused",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "description": "planning-suspended",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/outcomes/{id}/commitments/{commitmentId}": {
+      "get": {
+        "tags": [
+          "Planning"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "operationId": "getCommitment",
+        "description": "Gets one commitment of a project.",
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/OutcomeId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/CommitmentId"
+            },
+            "required": true,
+            "name": "commitmentId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The commitment.",
+            "headers": {
+              "ETag": {
+                "description": "The `etag` of the body.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Commitment"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The project or commitment is unknown or hidden.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "description": "planning-suspended",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/outcomes/{id}/commitments/{commitmentId}/settle": {
+      "post": {
+        "tags": [
+          "Planning"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "operationId": "settleCommitment",
+        "description": "Settles an open commitment, once and for good. Its text stays. Needs the `read` and `tasks:write` scopes.",
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/OutcomeId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/CommitmentId"
+            },
+            "required": true,
+            "name": "commitmentId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "pattern": "^[\\x20-\\x7e]+$",
+              "description": "Repeat the same request within 24 hours to get the commitment as it is now with `Idempotency-Replayed: true`, or 404 when you can no longer open it."
+            },
+            "required": true,
+            "description": "Repeat the same request within 24 hours to get the commitment as it is now with `Idempotency-Replayed: true`, or 404 when you can no longer open it.",
+            "name": "idempotency-key",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\"[^\"]+\"$",
+              "description": "The `etag` of the commitment."
+            },
+            "required": true,
+            "description": "The `etag` of the commitment.",
+            "name": "if-match",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettleCommitment"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The commitment.",
+            "headers": {
+              "ETag": {
+                "description": "The `etag` of the body.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Commitment"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The project or commitment is unknown or hidden.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency-key-in-use",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "precondition-failed, without a version. Get the commitment again before you decide.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "outcome-archived, commitment-settled or idempotency-key-reused",
             "content": {
               "application/problem+json": {
                 "schema": {

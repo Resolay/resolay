@@ -37,6 +37,10 @@ Each valid tool call makes one API call, except [`update_tasks`](#many-tasks-in-
 | `list_milestone_tasks`  | `GET /api/v1/milestones/{id}/tasks`, with the milestone ID in `milestoneId` and optional `bucket`, `teamId`, `cursor` and `limit`.                                                                                                                                                                                                              |
 | `get_milestone_task`    | `GET /api/v1/milestones/{id}/tasks/{taskId}`, with the IDs in `milestoneId` and `taskId`.                                                                                                                                                                                                                                                       |
 | `save_milestone_task`   | `PUT /api/v1/milestones/{id}/tasks/{taskId}`, with `included`, the required `idempotencyKey` and `ifMatch`, and `from` to move a task.                                                                                                                                                                                                          |
+| `list_commitments`      | `GET /api/v1/outcomes/{id}/commitments`, with the Project ID in `outcomeId` and optional `state`, `cursor` and `limit`. See [Commitments](#commitments).                                                                                                                                                                                        |
+| `get_commitment`        | `GET /api/v1/outcomes/{id}/commitments/{commitmentId}`, with the IDs in `outcomeId` and `commitmentId`.                                                                                                                                                                                                                                         |
+| `create_commitment`     | `POST /api/v1/outcomes/{id}/commitments`, with `text` and the required `idempotencyKey` and `ifMatch`.                                                                                                                                                                                                                                          |
+| `settle_commitment`     | `POST /api/v1/outcomes/{id}/commitments/{commitmentId}/settle`, with `settlement` and the required `idempotencyKey` and `ifMatch`.                                                                                                                                                                                                              |
 | `list_templates`        | Pass the Team key as `team` to find [task templates](api.md#task-templates). Copy the text you want into `save_task`.                                                                                                                                                                                                                           |
 | `list_views`            | `GET /api/v1/views` with optional `team`, or `GET /api/v1/workspace-views` with `scope: "workspace"` and no `team`. Both take `cursor` and `limit`.                                                                                                                                                                                             |
 | `save_view`             | `POST /api/v1/views` without `id`. `PATCH /api/v1/views/{id}` with `id` and the `version` read from the view.                                                                                                                                                                                                                                   |
@@ -149,9 +153,13 @@ A [milestone](api.md#milestones) belongs to one Project. To create one, call `li
 
 To add, exclude or restore one task, call `get_milestone_task` and pass its `etag` as `ifMatch` to `save_milestone_task`, with a new `idempotencyKey` and `included`. To move a task, call `get_milestone_task` for both milestones. Then call `save_milestone_task` for the new one with `included: true`, and pass `milestoneId` and `etag` of the old one in `from`. See [what can be changed](api.md#change-what-a-milestone-requires).
 
+### Commitments
+
+A [commitment](api.md#commitments) is what one Project itself promises. To write one down, call `list_commitments` and pass its `etag` as `ifMatch` to `create_commitment`, with a new `idempotencyKey`. To settle one for good, pass its own `etag` to `settle_commitment`. Repeats and a `412` work as for an [initiative](#initiatives).
+
 ## Resources
 
-Saved views, Projects, Teams, initiatives, and milestones are also MCP resources:
+Saved views, Projects, Teams, initiatives, milestones, and the commitments of a Project are also MCP resources:
 
 | URI                                   | API call                                           |
 | ------------------------------------- | -------------------------------------------------- |
@@ -164,6 +172,7 @@ Saved views, Projects, Teams, initiatives, and milestones are also MCP resources
 | `resolay://outcomes/{id}/milestones`  | `GET /api/v1/outcomes/{id}/milestones?limit=200`.  |
 | `resolay://milestones/{id}`           | `GET /api/v1/milestones/{id}`.                     |
 | `resolay://milestones/{id}/tasks`     | `GET /api/v1/milestones/{id}/tasks?limit=200`.     |
+| `resolay://outcomes/{id}/commitments` | `GET /api/v1/outcomes/{id}/commitments?limit=200`. |
 | `resolay://teams/{key}`               | `GET /api/v1/teams/{key}`.                         |
 
 Projects use `outcomes`, their name in API version 1. The older tools `list_projects` and `get_project` return Teams. A key the Team used before still reads the Team, and the answer carries the current `key`. The Team's `id` never changes.
@@ -240,7 +249,7 @@ The person chooses the access:
 
 | Choice          | Scopes                                  | The client can                                                                                                                                                                                      |
 | --------------- | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Full access** | `read`, `tasks:write`, `comments:write` | Read what the account it acts as can see; create and update tasks, projects, initiatives, milestones, and task labels; and create, edit, and delete comments. As a person, also mark notifications. |
+| **Full access** | `read`, `tasks:write`, `comments:write` | Read what the account it acts as can see; create and update tasks, projects, initiatives, milestones, commitments, and task labels; and create, edit, and delete comments. As a person, also mark notifications. |
 | **Read only**   | `read`                                  | Read what the account it acts as can see. A tool that writes answers `403 insufficient_scope`. See [Answers](#answers).                                                                             |
 
 **Read only** is selected at the start. The client asks with `scope`: `read`, or `read write`, the default. When it asks for `read write` on `/mcp` and the client’s maximum allows write access, the page offers both choices. The page offers **Read only** alone when the client asks only for `read`, connects to `/mcp/readonly`, or an admin limits the client to Read only. When the admin sets that limit, the page also shows “A workspace admin allows this app to read only.” An OAuth token never holds `webhooks:manage` or `admin`.

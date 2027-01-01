@@ -88,6 +88,10 @@ import type { ContractRoute, RequestOptions } from "@resolay/sdk";
 import { type Client, ProblemError } from "@resolay/sdk";
 import { z } from "zod";
 import {
+  commitmentToolScopes,
+  registerCommitmentTools,
+} from "./commitments.ts";
+import {
   initiativeTaskToolScopes,
   registerInitiativeTaskTools,
 } from "./initiative-tasks.ts";
@@ -155,6 +159,8 @@ const strictReadTools = new Set<ToolName>([
   "get_milestone",
   "list_milestone_tasks",
   "get_milestone_task",
+  "list_commitments",
+  "get_commitment",
   "list_templates",
   "list_views",
 ]);
@@ -426,6 +432,7 @@ const toolScopes = {
   ...initiativeTaskToolScopes,
   ...milestoneToolScopes,
   ...milestoneTaskToolScopes,
+  ...commitmentToolScopes,
   list_templates: "read",
   list_views: "read",
   save_view: "tasks:write",
@@ -1218,6 +1225,7 @@ export function createMcpServer(
     answer(() => list(listMilestoneTasksRoute, { ...options, signal })),
   );
   registerMilestoneTaskTools(register, answer, client, signal);
+  registerCommitmentTools(register, answer, client, signal);
 
   register(
     "list_templates",

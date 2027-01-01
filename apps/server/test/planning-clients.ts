@@ -14,7 +14,7 @@ const resolay = [source, at("../../../packages/cli/src/main.ts")];
 export function clientsOf(
   url: string,
   token: string,
-  resource: "initiative" | "milestone",
+  resource: "initiative" | "milestone" | "commitment",
 ) {
   const env = { RESOLAY_URL: url, RESOLAY_TOKEN: token };
   const cli = async (args: string[], input?: object) => {

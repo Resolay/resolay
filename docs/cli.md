@@ -22,7 +22,7 @@ printf '%s\n' \
   | jq -e 'select(.id == 2) | (.error == null and .result.isError != true)'
 ```
 
-## Tasks, views, projects, teams, initiatives and milestones
+## Tasks, views, projects, teams, initiatives, milestones and commitments
 
 These commands call the API with the same variables as [`resolay mcp`](mcp.md#over-stdio). `--help` after any of them prints the usage.
 
@@ -60,6 +60,10 @@ These commands call the API with the same variables as [`resolay mcp`](mcp.md#ov
 | `resolay milestone task ID TASK_ID`         | Prints a task and its place in a milestone.                                              |
 | `resolay milestone include ID TASK_ID`      | Adds a task to a milestone, restores an excluded one, or moves one with `--from`.        |
 | `resolay milestone exclude ID TASK_ID`      | Excludes a task from a milestone.                                                        |
+| `resolay commitment list --project ID`      | Lists a project's commitments. `--state open` or `--state settled` narrows the list.     |
+| `resolay commitment get ID --project ID`    | Prints one commitment.                                                                   |
+| `resolay commitment create --project ID`    | Creates a commitment from JSON on standard input.                                        |
+| `resolay commitment settle ID`              | Settles a commitment for good. Needs `--project ID` and JSON on standard input.          |
 
 `TASK` is an identifier such as `ENG-42` or a task ID. `task list` takes the query parameters of `GET /api/v1/tasks` in the [OpenAPI document](api.md#openapi-document), written like `--updated-after`. `--team KEY` picks a team and `--project ID` a project, or `none` for tasks without one. Repeat `--status-type` for several types. An option that takes one value is refused when you give it twice. `--open`, `--blocked` and `--waiting` also have a negative form such as `--no-open`. This lists the open tasks that are with the caller:
 
@@ -92,6 +96,8 @@ To withdraw an initiative, pass `{"withdrawn": true}` to `initiative update`, an
 
 `milestone include` and `milestone exclude` take the same two options, with the `etag` that `milestone task` prints. To move a task, include it in the new milestone and name the old one with `--from MILESTONE_ID` and `--from-if-match ETAG`, the `etag` that `milestone task` prints for the old one. See [what can be changed](api.md#change-what-a-milestone-requires).
 
+`commitment create` and `commitment settle` take the same two options, with the `etag` that `commitment list` or `commitment get` prints. The JSON is `{"text": "..."}` or `{"settlement": "..."}`. See [Commitments](api.md#commitments).
+
 Here `project` is a [project that teams share](api.md#projects-outcomes), which API version 1 names `outcome`. That version names a Team `project`, but the CLI names it `team`.
 
 A list prints one page. `--limit` takes 1 to 200 and is 50 by default. Pass `nextCursor` as `--cursor` for the next page, until it is `null`.
@@ -115,4 +121,4 @@ Reading needs the `read` scope, comments need `comments:write` and other writes 
 | 1    | Nothing          | One line of JSON with a `title`. A server's refusal prints its [problem](api.md#errors). |
 | 2    | Nothing          | Text that says what to fix. The CLI sent no request.                                     |
 
-`"result":"unknown"` in an error means the change may have been saved, and the CLI does not try again. This follows a lost answer, a `408`, a `5xx`, or `409 idempotency-key-in-use` while an earlier request with that key still runs. Repeat a create, a `task update`, an `initiative update`, a `milestone update`, `include` or `exclude` with the same key and input within 24 hours, and it is saved only once. Without `--idempotency-key`, every run of a task or comment command is a new write. Before you repeat a `view update`, get the view again. A `412` error for a view or a task carries the current `version`, and `retryAfterSeconds` says how long to wait when the server gives a time.
+`"result":"unknown"` in an error means the change may have been saved, and the CLI does not try again. This follows a lost answer, a `408`, a `5xx`, or `409 idempotency-key-in-use` while an earlier request with that key still runs. Repeat a create, a `commitment settle`, a `task update`, an `initiative update`, a `milestone update`, `include` or `exclude` with the same key and input within 24 hours, and it is saved only once. Without `--idempotency-key`, every run of a task or comment command is a new write. Before you repeat a `view update`, get the view again. A `412` error for a view or a task carries the current `version`, and `retryAfterSeconds` says how long to wait when the server gives a time.

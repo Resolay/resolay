@@ -1,6 +1,7 @@
-import type { Scope } from "@resolay/schema";
-import type { Context } from "hono";
+import type { ProblemSlug, Scope } from "@resolay/schema";
+import type { Context, TypedResponse } from "hono";
 import { createMiddleware } from "hono/factory";
+import type { JSONParsed } from "hono/utils/types";
 import type { Database, Transaction } from "../db/client.ts";
 import { isOfCurrentGeneration } from "../db/planning-tag.ts";
 import type { Refusable } from "../events/log.ts";
@@ -9,9 +10,11 @@ import { type AppEnv, authorize, visiting } from "./caller.ts";
 import {
   type IdempotentRun,
   idempotencyRequest,
+  replayHeaders,
   transactIdempotently,
+  unanswered,
 } from "./idempotency.ts";
-import { problem } from "./problem.ts";
+import { type ProblemResponse, problem } from "./problem.ts";
 
 export const admitPlanning = (
   planning: AppDependencies["planning"],
@@ -56,4 +59,25 @@ export async function transactPlanned<
     (tx) => work(tx, sent.body, tag),
     (saved) => ({ status: 200, body: saved }),
   );
+}
+
+export async function answerPlanned<
+  Saved extends { etag: string },
+  Status extends 200 | 201,
+  Refusal extends { problem: ProblemSlug },
+>(
+  c: Context<AppEnv>,
+  run: IdempotentRun<Refusal>,
+  status: Status,
+  read: (receipt: unknown) => Promise<Saved | null>,
+): Promise<
+  | ReturnType<typeof unanswered<Refusal>>
+  | ProblemResponse<"not-found", Record<never, never>>
+  | (Response & TypedResponse<JSONParsed<Saved>, Status, "json">)
+> {
+  if (run.outcome !== "answered") return unanswered(c, run);
+  const saved = await read(run.response.body);
+  if (!saved) return problem(c, "not-found");
+  const headers = { ETag: saved.etag, ...replayHeaders(run.replayed) };
+  return c.json(saved, status, headers);
 }

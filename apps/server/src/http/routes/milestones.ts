@@ -18,9 +18,8 @@ import {
 import { listMilestoneTasks } from "../../db/required-work.ts";
 import type { AppDependencies } from "../app.ts";
 import type { AppEnv } from "../caller.ts";
-import { replayHeaders, unanswered } from "../idempotency.ts";
 import { decodeCursor } from "../pagination.ts";
-import { admitPlanning, transactPlanned } from "../planning.ts";
+import { admitPlanning, answerPlanned, transactPlanned } from "../planning.ts";
 import { problem } from "../problem.ts";
 
 const receipt = Milestone.pick({ id: true });
@@ -54,14 +53,9 @@ export function registerMilestoneRoutes(
       staleMilestones,
       (tx, body, tag) => createMilestone(tx, caller, outcomeId, body, tag),
     );
-    if (run.outcome !== "answered") return unanswered(c, run);
-    const { id } = receipt.parse(run.response.body);
-    const saved = await findMilestone(db, caller, id);
-    if (!saved) return problem(c, "not-found");
-    return c.json(saved, 201, {
-      ETag: saved.etag,
-      ...replayHeaders(run.replayed),
-    });
+    return answerPlanned(c, run, 201, (saved) =>
+      findMilestone(db, caller, receipt.parse(saved).id),
+    );
   });
 
   app.openapi({ ...getMilestoneRoute, middleware: reads }, async (c) => {
@@ -82,13 +76,7 @@ export function registerMilestoneRoutes(
       staleMilestone,
       (tx, body, tag) => updateMilestone(tx, caller, id, body, tag),
     );
-    if (run.outcome !== "answered") return unanswered(c, run);
-    const saved = await findMilestone(db, caller, id);
-    if (!saved) return problem(c, "not-found");
-    return c.json(saved, 200, {
-      ETag: saved.etag,
-      ...replayHeaders(run.replayed),
-    });
+    return answerPlanned(c, run, 200, () => findMilestone(db, caller, id));
   });
 
   app.openapi({ ...listMilestoneTasksRoute, middleware: reads }, async (c) => {
