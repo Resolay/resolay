@@ -89,11 +89,11 @@ async function checkLinks(tx: Transaction, id: ProjectId, batch?: SQL) {
 const anyOf = (rows: { id: string }[]) =>
   sql`any(${sql.param(rows.map(({ id }) => id))}::uuid[])`;
 
-async function lockRequiredTasks(tx: Transaction, removed: SQL) {
-  await tx
+async function lockRequiredTasks(tx: Transaction, affected: SQL) {
+  return tx
     .select({ id: requiredTask.id })
     .from(requiredTask)
-    .where(removed)
+    .where(affected)
     .orderBy(requiredTask.id)
     .for("update");
 }
@@ -132,10 +132,17 @@ async function lockPlans(tx: Transaction, id: ProjectId) {
     )
     .orderBy(initiativeOutcome.initiativeId, initiativeOutcome.outcomeId)
     .for("update");
-  await lockRequiredTasks(
-    tx,
-    sql`${requiredTask.initiativeId} = ${initiatives} or ${requiredTask.milestoneId} = ${milestones}`,
+  const lost = sql`(${requiredTask.lastTeamId} = ${id} or ${requiredTask.lastOutcomeId} = ${outcomes})`;
+  const locked = anyOf(
+    await lockRequiredTasks(
+      tx,
+      sql`${requiredTask.initiativeId} = ${initiatives} or ${requiredTask.milestoneId} = ${milestones} or ${lost}`,
+    ),
   );
+  await tx
+    .update(requiredTask)
+    .set({ lastTeamId: null, lastOutcomeId: null })
+    .where(and(sql`${requiredTask.id} = ${locked}`, lost));
 }
 
 async function removeTasks(tx: Transaction, id: ProjectId, batch: SQL) {

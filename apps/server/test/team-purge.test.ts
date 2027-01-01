@@ -733,6 +733,50 @@ test.each(["tasks", "projects"] as const)(
   },
 );
 
+test.each(["team", "project"] as const)(
+  "clearing a saved place by its %s waits for it before holding removed memberships",
+  async (end) => {
+    const { workspace, admin, pool, db, team, live, owner, expire } =
+      await setup();
+    const api = outcomes(workspace, admin);
+    const makeOutcome = async (leadTeamId: string) =>
+      result(await api.create({ name: "Work", leadTeamId }), 201).id;
+    const task = await newTask(workspace, admin, {
+      teamId: live.id,
+      title: "Stay",
+    });
+    const ids = Array.from({ length: 3 }, () => randomUUID()).sort();
+    const [lowest, ...higher] = ids;
+    const kept = await makeOutcome(live.id);
+    const [parent] = await addPlan(pool, owner, kept);
+    await addMembers(pool, owner, [
+      { ...parent, id: lowest, task_id: task.id, included: false },
+    ]);
+    const before = await planRows(pool);
+    const doomed = await makeOutcome(team.id);
+    const leaving = await addPlan(pool, owner, doomed);
+    await addMembers(
+      pool,
+      owner,
+      leaving.map((plan, i) => ({
+        ...plan,
+        id: higher[i],
+        task_id: task.id,
+        included: true,
+      })),
+    );
+    await pool.query(
+      "update required_task set last_team_id=$1, last_outcome_id=$2 where id=$3",
+      end === "team" ? [team.id, kept, lowest] : [live.id, doomed, lowest],
+    );
+    await expire();
+    expect(
+      await purgeBehindLowest(workspace, db, team.id, "required_task.id", ids),
+    ).toBe("free");
+    expect(await planRows(pool)).toEqual(before);
+  },
+);
+
 test("removing a project waits for the lowest crossed initiative link before holding others", async () => {
   const { workspace, admin, pool, db, live, owner, expire } = await setup();
   const api = outcomes(workspace, admin);
