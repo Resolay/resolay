@@ -13,6 +13,7 @@ ${commandUsage}
   resolay --version  Show the version.
 
 The view and project commands print one page or item as JSON.
+"unreadableCount" in a page counts items that this version cannot read.
 view create and view update read the fields to save as JSON from standard input.
 An error with "result":"unknown" means the view may have been saved. Repeat a
 create with the same key and input within 24 hours. Before you repeat an update,

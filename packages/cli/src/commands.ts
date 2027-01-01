@@ -14,8 +14,10 @@ import {
 } from "@resolay/schema";
 import {
   type Client,
+  type ClientOptions,
   type ContractRoute,
   createClient,
+  isProblem,
   OAuthTokenError,
   ProblemError,
   type RequestOptions,
@@ -220,8 +222,26 @@ function failureOf(error: unknown): object {
 
 function mayHaveSaved(action: string | undefined, error: unknown): boolean {
   if (action !== "create" && action !== "update") return false;
-  if (error instanceof ProblemError) return error.status >= 500;
+  if (error instanceof ProblemError)
+    return (
+      error.status >= 500 ||
+      error.status === 408 ||
+      isProblem(error, "idempotency-key-in-use")
+    );
   return !(error instanceof OAuthTokenError);
+}
+
+function refuseMalformed({ baseUrl = "", token = "" }: ClientOptions): void {
+  const url = URL.parse(baseUrl);
+  if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password)
+    throw new UsageError(
+      "Set RESOLAY_URL to an http or https URL without a user name or password.",
+    );
+  try {
+    new Headers({ authorization: `Bearer ${token}` });
+  } catch {
+    throw new UsageError("Set RESOLAY_TOKEN to the token alone, on one line.");
+  }
 }
 
 export async function runCommand(
@@ -234,7 +254,9 @@ export async function runCommand(
     throw new UsageError(`Unknown command: ${name}\n\nUsage:\n${commandUsage}`);
   }
   const call = await parse(args);
-  const client = createClient(mcpClientOptionsFromEnv(env));
+  const options = mcpClientOptionsFromEnv(env);
+  refuseMalformed(options);
+  const client = createClient(options);
   try {
     process.stdout.write(jsonLine(await call(client)));
   } catch (error) {

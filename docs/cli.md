@@ -41,6 +41,8 @@ Here `project` is a [project that teams share](api.md#projects-outcomes), which 
 
 A list prints one page. `--limit` takes 1 to 200 and is 50 by default. Pass `nextCursor` as `--cursor` for the next page, until it is `null`.
 
+A newer server can send items with values that this CLI does not know. The page leaves them out and counts them in `unreadableCount`. The command still exits 0, and `nextCursor` still leads to the next page. Update the CLI to read them.
+
 ```sh
 resolay view create --idempotency-key urgent-1 <<'EOF'
 {"teamId":"<team ID>","name":"Urgent","filter":[{"field":"priority","operator":"is","values":["1"]}]}
@@ -58,4 +60,4 @@ Reading needs the `read` scope and saving needs `tasks:write`. As [over MCP](mcp
 | 1    | Nothing          | One line of JSON with a `title`. A server's refusal prints its [problem](api.md#errors). |
 | 2    | Nothing          | Text that says what to fix. The CLI sent no request.                                     |
 
-`"result":"unknown"` in an error means the view may have been saved, and the CLI does not try again. Repeat a create with the same key and JSON within 24 hours, and it is saved only once. Before you repeat an update, get the view again. A `412` error carries the current `version`, and `retryAfterSeconds` says how long to wait when the server gives a time.
+`"result":"unknown"` in an error means the view may have been saved, and the CLI does not try again. This follows a lost answer, a `408`, a `5xx`, or `409 idempotency-key-in-use` while an earlier create with that key still runs. Repeat a create with the same key and JSON within 24 hours, and it is saved only once. Before you repeat an update, get the view again. A `412` error carries the current `version`, and `retryAfterSeconds` says how long to wait when the server gives a time.

@@ -20,7 +20,9 @@ import {
   Workspace,
 } from "@resolay/schema";
 import { describe, expect, onTestFinished, test } from "vitest";
+import { lockUserAccount } from "../src/db/locks.ts";
 import { type Credentials, listen, send } from "./client.ts";
+import { requestDuringChange } from "./during-lock.ts";
 import {
   addAgentCreatedBy,
   agentToken,
@@ -308,6 +310,8 @@ async function readers() {
     RESOLAY_TOKEN: secret,
   });
   return {
+    workspace,
+    miaId: mia.id,
     app,
     team,
     hidden,
@@ -484,9 +488,12 @@ describe("reading views and projects", { timeout: 60_000 }, () => {
   });
 });
 
-async function dropFirstAnswer(url: string) {
-  let dropped = false;
+type Reply = { status: number; type: string; body: string };
+
+async function relay(url: string, change: (reply: Reply) => Reply | null) {
+  const keys: unknown[] = [];
   const server = createServer(async (request, response) => {
+    keys.push(request.headers["idempotency-key"]);
     const headers = new Headers();
     for (const name of [
       "authorization",
@@ -498,24 +505,39 @@ async function dropFirstAnswer(url: string) {
       const value = request.headers[name];
       if (typeof value === "string") headers.set(name, value);
     }
+    const sent = await text(request);
     const answer = await fetch(`${url}${request.url}`, {
       method: request.method ?? "GET",
       headers,
-      body: await text(request),
+      ...(sent && { body: sent }),
     });
-    const body = await answer.text();
-    if (!dropped) {
-      dropped = true;
+    const reply = change({
+      status: answer.status,
+      type: answer.headers.get("content-type") ?? "",
+      body: await answer.text(),
+    });
+    if (!reply) {
       response.destroy();
       return;
     }
-    const type = answer.headers.get("content-type") ?? "";
-    response.writeHead(answer.status, { "content-type": type }).end(body);
+    response.writeHead(reply.status, { "content-type": reply.type });
+    response.end(reply.body);
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   onTestFinished(() => void server.close());
-  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const { port } = server.address() as AddressInfo;
+  return { url: `http://127.0.0.1:${port}`, keys };
+}
+
+async function dropFirstAnswer(url: string) {
+  let dropped = false;
+  const relayed = await relay(url, (reply) => {
+    if (dropped) return reply;
+    dropped = true;
+    return null;
+  });
+  return relayed.url;
 }
 
 type Ran = Awaited<ReturnType<typeof runAsync>>;
@@ -614,6 +636,77 @@ describe.each([
     expect(await api(writer.as, path)).toEqual(before);
   });
 
+  test("a create whose key is still running is unknown, and no other key is sent", async () => {
+    const { workspace, miaId, writer, body, save, api } = await writers();
+    const { url, keys } = await relay(writer.env.RESOLAY_URL, (reply) => reply);
+    const env = { ...writer.env, RESOLAY_URL: url };
+    const first = await requestDuringChange(workspace, {
+      lock: (tx) => lockUserAccount(tx, miaId, "change"),
+      request: () => save.create(writer.env, "once", body),
+      timeout: 15_000,
+      beforeCommit: async () => {
+        const second = await save.create(env, "once", body);
+        expect(second).toMatchObject({ status: 1, stdout: "" });
+        expect(JSON.parse(second.stderr)).toMatchObject({
+          type: problemType("idempotency-key-in-use"),
+          result: "unknown",
+        });
+        expect(keys).toEqual(["once"]);
+      },
+    });
+    const made = saved(first);
+    expect(saved(await save.create(env, "once", body)).id).toBe(made.id);
+    expect((await api(writer.as, path)).data).toMatchObject([{ id: made.id }]);
+  });
+
+  test("a create answered with 408 or 503 is unknown, and the view was saved once", async () => {
+    const { writer, body, save, api } = await writers();
+    for (const status of [408, 503]) {
+      const key = `status-${status}`;
+      const before = (await api(writer.as, path)).data.length;
+      const { url, keys } = await relay(writer.env.RESOLAY_URL, () => ({
+        status,
+        type: "text/html",
+        body: "",
+      }));
+      const env = { ...writer.env, RESOLAY_URL: url };
+      const ran = await save.create(env, key, body);
+      expect(ran).toMatchObject({ status: 1, stdout: "" });
+      expect(JSON.parse(ran.stderr)).toMatchObject({
+        status,
+        result: "unknown",
+      });
+      expect(keys).toEqual([key]);
+      saved(await save.create(writer.env, key, body));
+      expect((await api(writer.as, path)).data).toHaveLength(before + 1);
+    }
+  });
+
+  test("view list counts the views of a newer server that it skips, and the cursor goes on", async () => {
+    const { writer, body, api, create } = await writers();
+    for (const name of ["A", "B", "C"])
+      await create(writer.as, path, { ...body, name });
+    const [newest, middle, oldest] = (await api(writer.as, path)).data;
+    const { url } = await relay(writer.env.RESOLAY_URL, (reply) => {
+      const page = JSON.parse(reply.body) as { data: { id: string }[] };
+      const data = page.data.map((view) =>
+        view.id === newest?.id ? { ...view, viewType: "timeline" } : view,
+      );
+      return { ...reply, body: JSON.stringify({ ...page, data }) };
+    });
+    const env = { ...writer.env, RESOLAY_URL: url };
+    const list = ["view", "list", ...flags, "--limit", "2"];
+    const page = await read(list, env);
+    expect(page).toEqual({
+      data: [middle],
+      nextCursor: expect.any(String),
+      unreadableCount: 1,
+    });
+    expect(
+      await read([...list, "--cursor", `${page.nextCursor}`], env),
+    ).toEqual({ data: [oldest], nextCursor: null });
+  });
+
   test("an update with an old version changes nothing, also after a lost answer", async () => {
     const { writer, body, save, stored, create } = await writers();
     const { id } = await create(writer.as, path, body);
@@ -684,3 +777,16 @@ test.each([
     expect(ran.stderr).toContain(part);
   },
 );
+
+test.each([
+  ["a URL without a scheme", "RESOLAY_URL", "hush.example.test"],
+  ["a URL of another scheme", "RESOLAY_URL", "ftp://hush.example.test"],
+  ["a URL with a password", "RESOLAY_URL", "http://mia:hush@127.0.0.1"],
+  ["a token of two lines", "RESOLAY_TOKEN", "rsp_hush\nhush"],
+])("a save with %s is refused before any request", (_, variable, value) => {
+  const valid = { RESOLAY_URL: "http://127.0.0.1", RESOLAY_TOKEN: "rsp_x" };
+  const ran = run(update, { ...valid, [variable]: value }, named);
+  expect(ran).toMatchObject({ status: 2, stdout: "" });
+  expect(ran.stderr).toContain(variable);
+  expect(ran.stderr).not.toContain("hush");
+});
