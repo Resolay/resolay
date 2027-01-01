@@ -55,7 +55,7 @@ export function LeaveTeam({ team, showPages, sidebar }: Props) {
     "Team settings": `${base}/settings/general`,
   };
   const pages = sidebar
-    ? { ...settings, Members: `${base}/members`, Views: `${base}/views` }
+    ? { ...settings, Members: `${base}/members` }
     : {
         Members: `${base}/members`,
         ...settings,
