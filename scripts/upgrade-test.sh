@@ -191,6 +191,7 @@ require_newest_release_to_work_on_the_updated_database() {
     ' "$drizzle/$tag.impact.json")
     if [ -n "$oldest" ]; then declared+=" $tag.impact.json declares rollback.oldest $oldest."; fi
   done
+  added=${added//$'\n'/, }
   if [ -n "$declared" ]; then
     echo "::notice::Basic work with $newest_release on the updated database is not checked:$declared"
     return 0
