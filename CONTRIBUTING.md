@@ -89,6 +89,7 @@ To work on the web app with hot reload, start the server on port 3000 with `RESO
 | MCP tool list drift   | `pnpm --filter @resolay/mcp tools`                                                | The command changes `packages/mcp/tools.json`. Commit the regenerated file.                                 |
 | API stability         | `pnpm api:check`                                                                  | `openapi.json` or `tools.json` shows a breaking change since the previous release.                          |
 | Migration drift       | `pnpm --filter @resolay/server db:generate`                                       | The command writes a new migration into `apps/server/drizzle`. Commit the generated migration.              |
+| Migration impact      | `pnpm test`                                                                       | A migration lacks its valid [impact file](#migration-impact), or an impact file has no migration.           |
 | Documentation         | `pnpm docs:build`                                                                 | VitePress cannot build `docs/`, or a page links to a page that does not exist.                              |
 | Browser tests         | `scripts/e2e.sh`                                                                  | A Playwright test fails in Chromium.                                                                        |
 | Image and agent tests | `scripts/compose-smoke.sh`, `scripts/agent-e2e.sh`, and `scripts/agent-outage.sh` | The image does not build, the compose stack does not become ready, or an agent run against the stack fails. |
@@ -137,6 +138,31 @@ The API under `/api/v1`, the events, the webhook headers, and the MCP tools are 
 - A breaking change is allowed only as the removal of an item that an earlier release already marked as deprecated.
 - To deprecate an item, set `deprecated: true` on it in the route definition and start its description with "Deprecated: use `x` instead." [API stability check](docs/api-stability.md) shows the helpers that do both, and how to run the check that CI applies.
 - Say in the pull request description when the change adds, deprecates, or removes anything in the contract.
+
+## Migration impact
+
+Commit a file `apps/server/drizzle/<tag>.impact.json` with each new migration, where `<tag>` is its tag in `meta/_journal.json`. The image contains it, so an operator can read what an update does to a database before running it:
+
+```json
+{
+  "data": "none",
+  "rewrites": ["workspace"],
+  "rollback": { "oldest": "0.30.0", "breaksWhen": [] }
+}
+```
+
+- `data`: the most destructive effect that applies to existing data.
+  - `delete`: removes rows, or drops a column or a table, even when no row is deleted.
+  - `rewrite`: changes existing values.
+  - `backfill`: fills an added column with a statement such as `UPDATE`.
+  - `none`: none of these. A column that gets its value only from `ADD COLUMN ... DEFAULT` belongs here.
+- `rewrites`: the existing tables that PostgreSQL rewrites in full, also when `data` is `none`.
+- `rollback.oldest`: the oldest release that runs on the migrated database by changing only the image. It runs when its features work and no data is lost, not only when it starts. When no earlier release does, name the release that will contain the migration, which is the next minor release.
+- `rollback.breaksWhen`: sentences that state when that rollback stops being possible. Include what depends on use after the update, such as a new kind of value that an older release cannot read.
+
+The file does not change the advice to operators: [going back](docs/operating/upgrade.md#go-back-to-the-earlier-version) means restoring the backup.
+
+Nothing compares the file with the SQL, so derive each value from the SQL and from the code of the releases you name.
 
 ## License of contributions
 
