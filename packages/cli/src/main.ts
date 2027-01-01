@@ -17,8 +17,8 @@ The view, project, team and initiative commands print JSON.
 "unreadableCount" in a page counts items that this version cannot read.
 The create and update commands read the fields to save as JSON from standard input.
 An error with "result":"unknown" means the change may have been saved. Repeat a
-create or an initiative update with the same key and input within 24 hours.
-Before you repeat a view update, get the view again.
+create, an initiative update, include or exclude with the same key and input
+within 24 hours. Before you repeat a view update, get the view again.
 
 Commands that contact the server read RESOLAY_URL, and RESOLAY_TOKEN or the
 agent's client pair:

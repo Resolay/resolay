@@ -13,14 +13,11 @@ import {
   updateWorkspaceViewRoute,
 } from "@resolay/schema";
 import {
-  type Client,
   type ClientOptions,
-  type ContractRoute,
   createClient,
   isProblem,
   OAuthTokenError,
   ProblemError,
-  type RequestOptions,
 } from "@resolay/sdk";
 import {
   argumentsOf,
@@ -30,12 +27,21 @@ import {
   inputAs,
   only,
   onlyId,
+  pageOf,
   paging,
   text,
   UsageError,
 } from "./command-input.ts";
 import { initiativeCommands, initiativeUsage } from "./initiative-commands.ts";
+import {
+  initiativeTaskCommands,
+  initiativeTaskUsage,
+} from "./initiative-task-commands.ts";
 import { mcpClientOptionsFromEnv } from "./mcp-client.ts";
+import {
+  requiredWorkCommands,
+  requiredWorkUsage,
+} from "./required-work-command.ts";
 
 export const commandUsage = `  resolay view list [--workspace | --team KEY] [--limit N] [--cursor CURSOR]
   resolay view get ID [--workspace]
@@ -46,7 +52,9 @@ export const commandUsage = `  resolay view list [--workspace | --team KEY] [--l
   resolay project get ID [--time-zone ZONE]
   resolay team list [--limit N] [--cursor CURSOR]
   resolay team get KEY
-${initiativeUsage}`;
+${initiativeUsage}
+${requiredWorkUsage}
+${initiativeTaskUsage}`;
 
 const createHeaders = createViewRoute.request.headers
   .required()
@@ -54,17 +62,6 @@ const createHeaders = createViewRoute.request.headers
     ({ "idempotency-key": key }) => !/[^\x20-\x7e]/.test(key),
     "Use printable ASCII characters in the idempotency key.",
   );
-
-async function pageOf<R extends ContractRoute>(
-  client: Client,
-  route: R,
-  options: RequestOptions<R>,
-) {
-  let unreadableCount = 0;
-  const onUnreadable = () => unreadableCount++;
-  const page = await client.request(route, { ...options, onUnreadable });
-  return unreadableCount ? Object.assign({}, page, { unreadableCount }) : page;
-}
 
 function listViews(args: string[]): Call {
   const { values } = argumentsOf({
@@ -185,6 +182,8 @@ const commands = new Map<string, (args: string[]) => Call | Promise<Call>>([
   ["team list", listTeams],
   ["team get", getTeam],
   ...initiativeCommands,
+  ...requiredWorkCommands,
+  ...initiativeTaskCommands,
 ]);
 
 function jsonLine(value: unknown): string {
@@ -208,7 +207,8 @@ function failureOf(error: unknown): object {
 }
 
 function mayHaveSaved(action: string | undefined, error: unknown): boolean {
-  if (action !== "create" && action !== "update") return false;
+  const writes = ["create", "update", "include", "exclude"];
+  if (!action || !writes.includes(action)) return false;
   if (error instanceof ProblemError)
     return (
       (error.status >= 500 && !isProblem(error, "planning-suspended")) ||

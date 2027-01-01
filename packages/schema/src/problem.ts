@@ -110,7 +110,10 @@ export const problemCatalog = {
   },
   "outcome-archived": { status: 422, title: "The project is archived" },
   "task-archived": { status: 422, title: "The task is archived" },
-  "initiative-withdrawn": { status: 422, title: "The initiative is withdrawn" },
+  "initiative-withdrawn": {
+    status: 422,
+    title: "The initiative is withdrawn",
+  },
   "lead-team-required": {
     status: 422,
     title: "The lead team must take part in the project",

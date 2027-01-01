@@ -71,6 +71,8 @@ const readTools = [
   "list_outcome_updates",
   "list_initiatives",
   "get_initiative",
+  "list_initiative_tasks",
+  "get_initiative_task",
   "list_templates",
   "list_views",
 ];
@@ -652,7 +654,7 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     );
     const http = await overHttp(url, asMia.secret);
     const { tools } = await stdio.listTools();
-    expect(tools).toHaveLength(36);
+    expect(tools).toHaveLength(39);
     expect((await http.listTools()).tools).toEqual(tools);
   });
 

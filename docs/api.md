@@ -326,12 +326,15 @@ Planning is not available yet. Until it is, each of these requests answers `503 
 
 An initiative is a goal with an owner, a target date and the tasks it requires. Everyone who can open its home project, now or later, sees its name, goal, owner and target date.
 
-| Request under `/api/v1`           | Result                                                                                                                                                                        |
-| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /outcomes/{id}/initiatives`  | A page of the project's initiatives, newest first, and an `etag` that covers all of them.                                                                                     |
-| `POST /outcomes/{id}/initiatives` | Creates an initiative from `name`, `goal` (Markdown), `ownerId`, `targetOn` and `taskIds`, with status `201`. Name 1 to 1,000 unarchived tasks of the project by their UUIDs. |
-| `GET /initiatives/{id}`           | One initiative.                                                                                                                                                               |
-| `PATCH /initiatives/{id}`         | Changes any of `name`, `goal`, `ownerId` and `targetOn`. An edit equal to the stored values changes nothing and keeps the `etag`.                                             |
+| Request under `/api/v1`                | Result                                                                                                                                                                        |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /outcomes/{id}/initiatives`       | A page of the project's initiatives, newest first, and an `etag` that covers all of them.                                                                                     |
+| `POST /outcomes/{id}/initiatives`      | Creates an initiative from `name`, `goal` (Markdown), `ownerId`, `targetOn` and `taskIds`, with status `201`. Name 1 to 1,000 unarchived tasks of the project by their UUIDs. |
+| `GET /initiatives/{id}`                | One initiative.                                                                                                                                                               |
+| `PATCH /initiatives/{id}`              | Changes any of `name`, `goal`, `ownerId` and `targetOn`. An edit equal to the stored values changes nothing and keeps the `etag`.                                             |
+| `GET /initiatives/{id}/tasks`          | The counts of the tasks that the initiative requires, and a page of these tasks. See [Remaining work](#remaining-work).                                                       |
+| `GET /initiatives/{id}/tasks/{taskId}` | One task and its place in the initiative, also before the initiative requires it.                                                                                             |
+| `PUT /initiatives/{id}/tasks/{taskId}` | Adds, restores or excludes one task. See [Change what an initiative requires](#change-what-an-initiative-requires).                                                           |
 
 Reads need `read`. Creation and edits need `read` and `tasks:write`, and these two headers:
 
@@ -341,6 +344,40 @@ Reads need `read`. Creation and edits need `read` and `tasks:write`, and these t
 The owner must be an active member of a participating team you can see, or an active person when such a team is public. `ownerNeedsReassignment` is `true` when that no longer holds. An edit that keeps the owner is still accepted then.
 
 An edit of a withdrawn initiative returns `422 initiative-withdrawn`, and a creation or edit in an archived project returns `422 outcome-archived`.
+
+#### Remaining work
+
+`GET /initiatives/{id}/tasks` answers the nine `counts` of the whole initiative, `completion`, and a page of tasks, newest first. Only work visible to you is counted, as the `notice` in each answer says.
+
+| Count         | Tasks                                                                                                                                                             |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `initial`     | Named when the initiative was created, excluded ones included.                                                                                                    |
+| `added`       | Added later, excluded ones included.                                                                                                                              |
+| `excluded`    | Taken out of the initiative.                                                                                                                                      |
+| `required`    | `initial` + `added` - `excluded`, which is also `eligible` + `needsReview`.                                                                                       |
+| `eligible`    | `completed` + `remaining` + `canceled`.                                                                                                                           |
+| `needsReview` | Required tasks outside the initiative's linked projects, and archived ones that are neither completed nor canceled. `reviewReasons` of the task says which it is. |
+| `completed`   | Eligible and completed.                                                                                                                                           |
+| `remaining`   | Eligible and neither completed nor canceled.                                                                                                                      |
+| `canceled`    | Eligible and canceled.                                                                                                                                            |
+
+`completion` is `completed` / (`completed` + `remaining`), or `null` when both are zero.
+
+`bucket` names the count whose tasks are listed and is `required` by default. `teamId` and `outcomeId` list only tasks that are now in that team or that linked project. These filters never change the counts. An initiative, team or project that is unknown or hidden answers `404 not-found`, and so does a project that is not linked to the initiative.
+
+What is left is `remaining` together with `needsReview`, which can also hold unfinished tasks. A list is complete for its moment only when the first answer has `nextCursor: null`. Over several pages a task can be missed even when no count changes, so never report such a list as all the remaining work.
+
+#### Change what an initiative requires
+
+Get the task with `GET /initiatives/{id}/tasks/{taskId}`, using UUIDs. `inScope` says whether it is in a project linked to the initiative, `origin` is `initial`, `added` or `null` when the initiative never required it, and `included` says whether it is required now.
+
+Then send `{ "included": true }` to the same path with `PUT` to add the task or restore an excluded one, or `{ "included": false }` to exclude it. This needs `read` and `tasks:write`, a new `Idempotency-Key`, and the task's `etag` as `If-Match`. The counts follow at once, and the origin stays. Resolay keeps who made each change and when. A request that changes nothing is not recorded.
+
+- `412 precondition-failed` means that the task's team, project, status, archive state or place in the initiative changed, or that you changed it yourself since. Get the task again before you decide. A new title does not matter.
+- `404 not-found` means that the initiative or task is unknown or hidden, or that you add or restore a task outside the linked projects. You can still exclude a required task outside them when you can also open the team and project where it last was in one.
+- `422` means that the initiative is withdrawn, that its home project or the task's project is archived (for a task outside the linked projects, the linked project it was last in), or that you add or restore an archived task. An archived task can still be excluded.
+
+A repeat with the same key within 24 hours answers the task as it is now, with `Idempotency-Replayed: true`, and changes nothing.
 
 ### Tasks in a project
 
