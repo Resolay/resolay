@@ -1,11 +1,153 @@
 name: Steadiness
 on:
   workflow_dispatch:
-permissions:
-  contents: read
+    inputs:
+      rounds:
+        description: Total rounds (2 to 99)
+        type: number
+        default: 5
+      seed:
+        description: Response delay seed for browser tests
+        type: string
+      file:
+        description: File path substring (cannot begin with a hyphen)
+        type: string
+  schedule:
+    - cron: "0 18 * * *"
+permissions: { contents: read }
+concurrency:
+  group: steadiness
+  cancel-in-progress: false
 jobs:
-  full:
-    uses: ./.github/workflows/full.yml
-    permissions:
-      contents: read
-      packages: read
+  trials:
+    name: ${{ matrix.speed }}-${{ matrix.suite }}
+    runs-on: ${{ (startsWith(matrix.suite, 'vitest') && vars.CI_RUNNER || vars.CI_RUNNER_DOCKER) || 'ubuntu-latest' }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        speed: [normal, slow]
+        suite:
+          [
+            workspace-1,
+            workspace-2,
+            workspace-3,
+            workspace-4,
+            first-run,
+            acceptance,
+            firefox,
+            webkit,
+            vitest-1,
+            vitest-2,
+          ]
+    outputs:
+      expected: ${{ strategy.job-total }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0, fetch-tags: true, persist-credentials: false }
+      - uses: actions/setup-node@v7
+        with: { node-version-file: .nvmrc }
+      - if: startsWith(matrix.suite, 'vitest')
+        run: npm install --global --loglevel=http --fetch-retry-mintimeout=1000 --fetch-timeout=15000 pnpm@12.26.0 && pnpm install --frozen-lockfile && pnpm typecheck
+      - name: Run tests
+        timeout-minutes: 110
+        env:
+          ROUNDS: ${{ inputs.rounds }}
+          FILTER: ${{ inputs.file }}
+          E2E_DELAY_SEED: ${{ inputs.seed }}
+          SUITE: ${{ matrix.suite }}
+          SPEED: ${{ matrix.speed }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/steadiness" "$RUNNER_TEMP/steadiness-failures"
+          ROUNDS=${ROUNDS:-5}
+          [[ $ROUNDS =~ ^[1-9][0-9]?$ && $ROUNDS -ge 2 && $FILTER != -* ]]
+          [[ -z $E2E_DELAY_SEED || $E2E_DELAY_SEED =~ ^[0-9]+$ ]]
+          rounds=$(((ROUNDS + 1) / 2)) offset=0
+          limit=()
+          if [[ $SPEED == slow ]]; then
+            offset=$rounds rounds=$((ROUNDS / 2))
+            cpu=$(taskset -pc $$ | awk '{split($NF, cpus, /[-,]/); print cpus[1]}')
+            limit=(taskset -c "$cpu")
+            export E2E_CPUS=1.5
+          fi
+          part=${SUITE##*-}
+          case $SUITE in
+            vitest-*) args=(--shard="$part/2");;
+            workspace-*) export E2E_PART="$part/4" E2E_SHARDS=2; args=(--project=workspace);;
+            first-run) args=(--project="first run");;
+            *) args=(--project="$SUITE");;
+          esac
+          if [[ -n $FILTER ]]; then args+=(--pass-with-no-tests); fi
+          failed=0
+          if [[ $SUITE == vitest* && $RUNNER_ENVIRONMENT == github-hosted ]]; then df -h -- "$HOME"; fi
+          for ((i=1; i<=rounds; i++)); do
+            code=0
+            if [[ $SUITE == vitest* ]]; then
+              export RESOLAY_TEST_SEED=$((GITHUB_RUN_NUMBER * 100 + offset + i))
+              echo "RESOLAY_TEST_SEED=$RESOLAY_TEST_SEED"
+              "${limit[@]}" pnpm test ${FILTER:+"$FILTER"} --maxWorkers=3 --retry=0 --sequence.shuffle.files --sequence.seed="$((offset+i))" \
+                --reporter=default --reporter=./scripts/steadiness-reporter.ts --outputFile="$RUNNER_TEMP/steadiness/$i.json" "${args[@]}" || code=$?
+              if [[ $RUNNER_ENVIRONMENT == github-hosted ]]; then
+                find "$HOME" -maxdepth 1 -type d -name 'resolay-test-??????' -exec rm -r -- {} +
+                df -h -- "$HOME"
+              fi
+            else
+              pattern=$(node -p 'RegExp.escape(process.argv[1])' -- "$FILTER")
+              output="$RUNNER_TEMP/e2e-output-$i"
+              export E2E_REPORT_DIR="$RUNNER_TEMP/steadiness/$i"
+              mkdir "$E2E_REPORT_DIR"
+              GITHUB_OUTPUT="$output" E2E_TIMEOUT=105m scripts/e2e.sh --reporter=list,json --max-failures=0 \
+                --retries=0 --repeat-each=1 "${args[@]}" ${pattern:+"$pattern"} || code=$?
+              if [[ -s $output ]]; then mv -- "$(sed -n 's/^results=//p' "$output")" "$RUNNER_TEMP/steadiness-failures/"; fi
+            fi
+            if ((code == 124)); then jq -n --arg message "Invocation $i timed out" '{suites:[], errors:[{message:$message}]}' > "$RUNNER_TEMP/steadiness/timeout-$i.json"; fi
+            if ((code)); then failed=1; fi
+          done
+          exit "$failed"
+      - id: counts
+        if: always() && !cancelled()
+        shell: bash
+        run: |
+          find "$RUNNER_TEMP/steadiness" -name '*.json' -print0 | sort -z | xargs -0 jq -n -f scripts/steadiness-counts.jq |
+            node --input-type=module -e 'import {withoutKeyMaterial} from "./apps/web/scripts/failure-artifacts.ts"; import {readFileSync} from "node:fs"; import {stripVTControlCharacters} from "node:util"; const rows = JSON.parse(readFileSync(0, "utf8")); for (const row of rows) row.error = withoutKeyMaterial(stripVTControlCharacters(row.error).split("\n")[0], 240); console.log(JSON.stringify(rows));' > "$RUNNER_TEMP/counts.json"
+          node apps/web/scripts/failure-artifacts.ts "$RUNNER_TEMP/counts.json"
+      - uses: actions/upload-artifact@v7
+        if: always() && !cancelled() && steps.counts.outcome == 'success'
+        with:
+          name: counts-${{ github.run_attempt }}-${{ matrix.speed }}-${{ matrix.suite }}
+          path: ${{ runner.temp }}/counts.json
+      - uses: actions/upload-artifact@v7
+        if: always() && !cancelled()
+        with:
+          name: failures-${{ github.run_attempt }}-${{ matrix.speed }}-${{ matrix.suite }}
+          path: ${{ runner.temp }}/steadiness-failures
+          if-no-files-found: ignore
+          retention-days: 14
+  summary:
+    if: always()
+    needs: trials
+    runs-on: ubuntu-latest
+    permissions: { contents: read, actions: read }
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: counts-${{ github.run_attempt }}-*
+          path: reports
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ needs.trials.outputs.expected }}
+          RESULT: ${{ needs.trials.result }}
+        run: |
+          scripts/ci-download.sh gh api "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > jobs.json
+          shopt -s nullglob
+          jq -nr --slurpfile api jobs.json -f scripts/steadiness-summary.jq reports/*/counts.json > steadiness.md
+          awk -F'|' 'NR <= 2 || $5 != " 0 " || length($7) > 2 || length($9) > 2' steadiness.md >> "$GITHUB_STEP_SUMMARY"
+          awk -F'|' 'NR > 2 { ran += $4; failed += $5; issue = issue || length($7) > 2 } END { if (!ran) print "\nNo test executions were recorded." >> ENVIRON["GITHUB_STEP_SUMMARY"]; exit !(ran && !failed && !issue) }' steadiness.md && test "$RESULT" = success
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: steadiness-summary-${{ github.run_attempt }}
+          path: steadiness.md
