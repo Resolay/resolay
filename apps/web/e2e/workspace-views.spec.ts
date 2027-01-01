@@ -1757,6 +1757,91 @@ test("workspace history returns to the opened task and its scroll position", asy
   });
 });
 
+test("workspace views and their copies show the priority and time in status that the view or the reader chose", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const { api } = await workspace();
+  const team = await api.request(createProjectRoute, {
+    body: {
+      name: "Harbor",
+      key: `V${uniqueSuffix().toUpperCase()}`,
+      visibility: "private",
+    },
+  });
+  const reader = await newReader(api, team);
+  const { task } = await api.request(createTaskRoute, {
+    body: { projectId: team.id, title: "Check the lantern", priority: 2 },
+  });
+  const fields = (shown: boolean) => ({
+    fieldPriority: shown,
+    fieldTimeInStatus: shown,
+  });
+  const main = page.getByRole("main");
+  const expectFields = async (shown: boolean) => {
+    for (const layout of ["List", "Board"]) {
+      await page.getByRole("link", { name: layout, exact: true }).click();
+      await expect(
+        main.getByRole("region", { name: "Board", exact: true }),
+      ).toHaveCount(layout === "Board" ? 1 : 0);
+      await expect(main.getByRole("link", { name: task.title })).toBeVisible();
+      await expect(
+        main.getByRole("button", { name: "Priority: High", exact: true }),
+      ).toBeVisible({ visible: shown });
+      await expect(main.getByText(/^In this status since /)).toBeVisible({
+        visible: shown,
+      });
+    }
+  };
+
+  await openSignedIn(page, reader.api);
+  for (const shared of [false, true]) {
+    const view = await reader.api.request(createWorkspaceViewRoute, {
+      body: {
+        name: `Shared ${shared}`,
+        shared: true,
+        filter: [{ field: "team", operator: "is", values: [team.id] }],
+        display: fields(shared),
+      },
+    });
+    const opened = page.getByRole("heading", { name: view.name, exact: true });
+    await page.goto(`/views/${view.id}`);
+    await expect(opened).toBeVisible();
+    await expectFields(shared);
+
+    const chosen = fields(!shared);
+    await reader.api.request(updateWorkspaceViewRoute, {
+      params: { id: view.id },
+      headers: { "if-match": `"${view.version}"` },
+      body: { personalDisplay: chosen },
+    });
+    await page.goto(`/views/${view.id}`);
+    await expect(opened).toBeVisible();
+    await expectFields(!shared);
+
+    await page.getByRole("button", { name: "Filter", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Priority" }).hover();
+    await page.getByRole("menuitemcheckbox", { name: "High" }).click();
+    await page.keyboard.press("Escape");
+    await expect(
+      page.getByRole("button", { name: "Save", exact: true }),
+    ).toBeVisible();
+    await expectFields(!shared);
+
+    const name = `Copy of ${view.name}`;
+    await page.getByRole("button", { name: "Save as new view" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("textbox", { name: "Name" }).fill(name);
+    await dialog.getByRole("button", { name: "Save as new view" }).click();
+    await expect(page.getByRole("heading", { name })).toBeVisible();
+    await expectFields(!shared);
+    const id = ViewId.parse(new URL(page.url()).pathname.split("/").at(-1));
+    expect(
+      await reader.api.request(getWorkspaceViewRoute, { params: { id } }),
+    ).toMatchObject({ shared: false, display: chosen, personalDisplay: {} });
+  }
+});
+
 test.describe("while a workspace filter is saving", () => {
   const openFilter = async (page: Page) => {
     const { api } = await workspace();

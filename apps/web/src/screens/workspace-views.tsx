@@ -146,6 +146,20 @@ function viewLink(
   );
 }
 
+function shownFields(view: WorkspaceView | undefined) {
+  const { builtIn } = displayViews.allTasks;
+  const shared = view?.display;
+  const personal = view?.personalDisplay;
+  return {
+    fieldPriority:
+      personal?.fieldPriority ?? shared?.fieldPriority ?? builtIn.fieldPriority,
+    fieldTimeInStatus:
+      personal?.fieldTimeInStatus ??
+      shared?.fieldTimeInStatus ??
+      builtIn.fieldTimeInStatus,
+  };
+}
+
 type WorkspaceLocation = { search: WorkspaceSearch; id: string | undefined };
 export function WorkspaceViews({ search, id }: WorkspaceLocation) {
   const online = useSyncExternalStore(
@@ -560,7 +574,7 @@ function WorkspaceFilters({
             name,
             filter: shown,
             timeZone,
-            display: { layout, taskGrouping: group },
+            display: { layout, taskGrouping: group, ...shownFields(view) },
           },
         });
         if (sidebar) {
@@ -1076,6 +1090,7 @@ function WorkspaceTasks({
             ...displayViews.allTasks.builtIn,
             fieldLabels: false,
             fieldAssignee: false,
+            ...shownFields(read.view),
           },
           statusInHeading: true,
           holder: "name",
