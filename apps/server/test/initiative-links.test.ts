@@ -107,28 +107,6 @@ async function setup() {
   };
 }
 
-const nowhere = [null, null];
-
-test("unlinking saves the place, whose team follows a move inside the unlinked project", async () => {
-  const at = await setup();
-  const { a, b, other, place, links, change, move } = at;
-  const initiative = await at.plan([other]);
-  const task = await at.add("Stay");
-  const member = await at.require(task.id, { initiative });
-  expect(await place(member)).toEqual(nowhere);
-
-  await change(initiative, false);
-  expect(await place(member)).toEqual([a, other]);
-  expect(await links(initiative)).toEqual([{ linked: false, version: 2 }]);
-
-  await move(task.id, { projectId: b });
-  expect(await place(member)).toEqual([b, other]);
-
-  await change(initiative, true);
-  expect(await place(member)).toEqual([b, other]);
-  expect(await links(initiative)).toEqual([{ linked: true, version: 3 }]);
-});
-
 test("the first link of a project saves the place of a task already there", async () => {
   const at = await setup();
   const initiative = await at.plan();

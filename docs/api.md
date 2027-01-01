@@ -355,7 +355,7 @@ Link another project to add its tasks to an initiative. Linking gives nobody acc
 
 Get the project with `GET /initiatives/{id}/outcomes/{outcomeId}`. Then send `{ "linked": true }` or `{ "linked": false }` to the same path with `PUT`, with a new `Idempotency-Key` and the `etag` of that answer as `If-Match`. You must be able to edit both the home project and the other one. A request that changes nothing keeps the `etag`.
 
-Unlinking removes no task. Required tasks of the project count as `needsReview` until you link it again, move them to a linked project or exclude them, but one that moves to a project that was never linked is counted only while the team it left still exists.
+Unlinking removes no task. Required tasks of the project count as `needsReview` until you link it again, move them to a linked project or exclude them, but one that moves anywhere else is counted only while the team it left still exists.
 
 - `412 precondition-failed` means that the link changed since. Changes of other links do not matter.
 - `404 not-found` means that the initiative or project is unknown or hidden. A repeat also answers it when you can no longer open one of them.
@@ -413,7 +413,7 @@ The scopes, `If-Match`, `Idempotency-Key` and the `412` and `404` answers work a
 
 One milestone of a project at a time can include a task. Creating a milestone with a task that another one includes returns `422 task-in-milestone`.
 
-The counts, `bucket`, `teamId` and the rules for a complete list are those of [remaining work](#remaining-work). `needsReview` holds required tasks that left the project, and archived ones that are neither completed nor canceled. There is no `outcomeId` filter.
+The counts, `bucket`, `teamId` and the rules for a complete list are those of [remaining work](#remaining-work). `needsReview` holds required tasks that left the project, and archived ones that are neither completed nor canceled. A task that left the project is counted only while the team it left still exists. There is no `outcomeId` filter.
 
 #### Change what a milestone requires
 
