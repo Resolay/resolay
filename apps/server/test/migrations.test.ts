@@ -3243,3 +3243,109 @@ test("workspace view migration lets reads through between lock attempts", async 
     changing.release();
   }
 });
+
+test("existing task memberships keep their decisions and have unknown placement after migration", async () => {
+  const blank = await createDatabase("empty");
+  const { pool } = blank;
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0083_initiative_withdrawal"),
+  });
+  const w = await setUpWorkspace(blank);
+  const owner = await adminId(w);
+  const team = await createProject(w, w.admin, "ENG");
+  const home = result(
+    await outcomes(w, w.admin).create({ name: "Plan", leadTeamId: team.id }),
+    201,
+  );
+  const input = { teamId: team.id, outcomeId: home.id, title: "Prepare" };
+  const task = await newTask(w, w.admin, input);
+  const plan = randomUUID();
+  await pool.query(
+    `with added as (
+       insert into initiative(id, name, goal, owner_id, owner_kind, target_on, home_outcome_id)
+       values ($1, 'Pilot', 'Open registration', $2, 'human', current_date, $3) returning id, home_outcome_id
+     ) insert into initiative_outcome(initiative_id, outcome_id)
+       select id, home_outcome_id from added`,
+    [plan, owner, home.id],
+  );
+  await pool.query(
+    `with stage as (
+       insert into milestone(outcome_id, name, target_on) values ($1, 'Open', current_date) returning id
+     ), members as (
+       insert into required_task(initiative_id, milestone_id, outcome_id, task_id, origin)
+       select $2::uuid, null::uuid, null::uuid, $3::uuid, 'initial'
+       union all select null, id, $1, $3, 'added' from stage returning id, origin
+     ) insert into scope_decision(required_task_id, version, action, actor_id)
+       select id, 1, case when origin='initial' then 'initial' else 'add' end, $4 from members`,
+    [home.id, plan, task.id, owner],
+  );
+  await pool.query(
+    `with excluded as (
+       update required_task set included=false, version=2 where initiative_id=$1 returning id, version
+     ) insert into scope_decision(required_task_id, version, action, actor_id)
+       select id, version, 'exclude', $2 from excluded`,
+    [plan, owner],
+  );
+  const rows = async (query: string) => (await pool.query(query)).rows;
+  const snapshot = async () => ({
+    file: await rows("select pg_relation_filenode('required_task')"),
+    decisions: await rows(
+      "select * from scope_decision order by required_task_id, version",
+    ),
+    members: await rows("select * from required_task order by included, id"),
+  });
+  const before = await snapshot();
+  expect(before.members.map((row) => row.included)).toEqual([false, true]);
+  expect(before.decisions).toHaveLength(3);
+  await migrate(db, { migrationsFolder });
+  const after = await snapshot();
+  expect(after.file).toEqual(before.file);
+  expect(after.decisions).toStrictEqual(before.decisions);
+  const unknown = { last_team_id: null, last_outcome_id: null };
+  expect(after.members).toStrictEqual(
+    before.members.map((row) => ({ ...row, ...unknown })),
+  );
+  const other = await newTask(w, w.admin, input);
+  const inserted = await pool.query(
+    "insert into required_task(initiative_id, task_id, origin) values ($1, $2, 'added') returning *",
+    [plan, other.id],
+  );
+  expect(inserted.rows).toMatchObject([unknown]);
+  const save = (teamId: string | null, outcomeId: string | null) =>
+    pool.query(
+      "update required_task set last_team_id=$1, last_outcome_id=$2 where task_id=$3",
+      [teamId, outcomeId, other.id],
+    );
+  const failure = { code: "23514", constraint: "required_task_placement" };
+  await expect(save(other.projectId, null)).rejects.toMatchObject(failure);
+  await expect(save(null, other.outcomeId)).rejects.toMatchObject(failure);
+  await save(other.projectId, other.outcomeId);
+  expect((await snapshot()).members).toContainEqual({
+    ...inserted.rows[0],
+    last_team_id: team.id,
+    last_outcome_id: home.id,
+  });
+});
+
+test("the task placement migration bounds lock waits and restores the lock timeout", async () => {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0083_initiative_withdrawal"),
+  });
+  const migration = readFileSync(
+    join(migrationsFolder, "0084_required_task_placement.sql"),
+    "utf8",
+  );
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`SET LOCAL lock_timeout = '4s'`);
+    await tx.execute(sql`LOCK TABLE required_task IN ACCESS SHARE MODE`);
+    const blocked = pool.query(migration);
+    await expect(blocked).rejects.toMatchObject({ code: "55P03" });
+    await tx.execute(sql.raw(migration));
+    expect((await tx.execute(sql`SHOW lock_timeout`)).rows).toEqual([
+      { lock_timeout: "4s" },
+    ]);
+  });
+});
