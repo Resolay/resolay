@@ -9,8 +9,11 @@ import {
   comment,
   dependency,
   favorite,
+  initiative,
+  initiativeOutcome,
   label,
   labelGroup,
+  milestone,
   notification,
   notificationEmail,
   outcome,
@@ -18,6 +21,7 @@ import {
   project,
   projectMember,
   removedPullRequest,
+  requiredTask,
   savedView,
   status,
   task,
@@ -82,7 +86,60 @@ async function checkLinks(tx: Transaction, id: ProjectId, batch?: SQL) {
   if (rows[0]) throw Error(`Removal stopped at a ${rows[0].kind} link`);
 }
 
+const anyOf = (rows: { id: string }[]) =>
+  sql`any(${sql.param(rows.map(({ id }) => id))}::uuid[])`;
+
+async function lockRequiredTasks(tx: Transaction, removed: SQL) {
+  await tx
+    .select({ id: requiredTask.id })
+    .from(requiredTask)
+    .where(removed)
+    .orderBy(requiredTask.id)
+    .for("update");
+}
+
+async function lockPlans(tx: Transaction, id: ProjectId) {
+  const outcomes = anyOf(
+    await tx
+      .select({ id: outcome.id })
+      .from(outcome)
+      .innerJoin(outcomeTeam, eq(outcomeTeam.outcomeId, outcome.id))
+      .where(and(eq(outcomeTeam.teamId, id), eq(outcome.leadTeamId, id)))
+      .orderBy(outcome.id)
+      .for("update", { of: outcome }),
+  );
+  const initiatives = anyOf(
+    await tx
+      .select({ id: initiative.id })
+      .from(initiative)
+      .where(sql`${initiative.homeOutcomeId} = ${outcomes}`)
+      .orderBy(initiative.id)
+      .for("update"),
+  );
+  const milestones = anyOf(
+    await tx
+      .select({ id: milestone.id })
+      .from(milestone)
+      .where(sql`${milestone.outcomeId} = ${outcomes}`)
+      .orderBy(milestone.id)
+      .for("update"),
+  );
+  await tx
+    .select({ id: initiativeOutcome.initiativeId })
+    .from(initiativeOutcome)
+    .where(
+      sql`${initiativeOutcome.initiativeId} = ${initiatives} or ${initiativeOutcome.outcomeId} = ${outcomes}`,
+    )
+    .orderBy(initiativeOutcome.initiativeId, initiativeOutcome.outcomeId)
+    .for("update");
+  await lockRequiredTasks(
+    tx,
+    sql`${requiredTask.initiativeId} = ${initiatives} or ${requiredTask.milestoneId} = ${milestones}`,
+  );
+}
+
 async function removeTasks(tx: Transaction, id: ProjectId, batch: SQL) {
+  await lockRequiredTasks(tx, sql`${requiredTask.taskId} = ${batch}`);
   await tx.execute(sql`
     update ${task} set parent_id = null where project_id = ${id}
       and parent_id is not null and (id = ${batch} or parent_id = ${batch})
@@ -145,12 +202,13 @@ function purgePart(db: Database, id: ProjectId, generation: number) {
       .orderBy(task.id)
       .limit(250)
       .for("update");
-    const batch = sql`any(${sql.param(tasks.map(({ id }) => id))}::uuid[])`;
+    const batch = anyOf(tasks);
     await checkLinks(tx, id, batch);
     if (tasks.length) {
       await removeTasks(tx, id, batch);
       return { result: true, events: [] };
     }
+    await lockPlans(tx, id);
     await tx.execute(sql`
       delete from ${outcome} using ${outcomeTeam}
       where outcome_id = outcome.id and team_id = ${id} and lead_team_id = ${id}
