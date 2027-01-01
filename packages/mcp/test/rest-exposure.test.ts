@@ -2,7 +2,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ActorId, contractRoutes } from "@resolay/schema";
 import { createClient } from "@resolay/sdk";
-import { expect, test } from "vitest";
+import { beforeAll, expect, test } from "vitest";
 import { createMcpServer } from "../src/index.ts";
 
 type Step = [operationId: string, input: Record<string, unknown>];
@@ -317,8 +317,14 @@ async function recordSteps() {
   }
 }
 
-test("every listed tool has a step and every step names a listed tool", async () => {
-  const { listed } = await recordSteps();
+let recorded: Awaited<ReturnType<typeof recordSteps>>;
+
+beforeAll(async () => {
+  recorded = await recordSteps();
+});
+
+test("every listed tool has a step and every step names a listed tool", () => {
+  const { listed } = recorded;
   const stepped = new Set(steps.map(({ tool }) => tool));
   expect({
     withoutStep: listed.filter((tool) => !stepped.has(tool)),
@@ -326,15 +332,15 @@ test("every listed tool has a step and every step names a listed tool", async ()
   }).toEqual({ withoutStep: [], unlisted: [] });
 });
 
-test("each refused step sends one request, for the operation it names", async () => {
-  const { requests } = await recordSteps();
+test("each refused step sends one request, for the operation it names", () => {
+  const { requests } = recorded;
   expect(requests).toEqual(
     steps.map(({ tool, operationId }) => [tool, [operationId]]),
   );
 });
 
-test("every contract operation is requested by a step or named as not requested", async () => {
-  const { requests } = await recordSteps();
+test("every contract operation is requested by a step or named as not requested", () => {
+  const { requests } = recorded;
   const requested = new Set(requests.flatMap(([, sent]) => sent));
   expect(
     contractRoutes
