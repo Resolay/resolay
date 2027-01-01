@@ -304,6 +304,17 @@ for (const { choice, result } of [
 test("a save that is refused before the page has read the newer text keeps the person's text and shows the newer one", async ({
   page,
 }) => {
+  const held = Promise.withResolvers<void>();
+  using changes = { promise: held.promise, [Symbol.dispose]: held.resolve };
+  await page.context().route(
+    (url) =>
+      url.pathname === "/api/v1/events" &&
+      url.searchParams.get("changesOnly") === "true",
+    async (route) => {
+      if (route.request().method() === "GET") await changes.promise;
+      await route.fallback();
+    },
+  );
   const { id, path, save, stored } = await ownComment(page);
   await page.waitForFunction(() => !!navigator.serviceWorker.controller);
   await startEdit(page);
