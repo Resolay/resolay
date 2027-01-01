@@ -49,6 +49,8 @@ const decisions = {
   getInitiativeTask: "project",
   saveInitiativeTask: "write",
   listMilestoneTasks: "project",
+  getMilestoneTask: "project",
+  saveMilestoneTask: "write",
   getTask: "task",
   getTaskGraph: "task",
   getTaskTimeline: "task",

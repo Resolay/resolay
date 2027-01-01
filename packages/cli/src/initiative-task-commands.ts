@@ -6,21 +6,20 @@ import {
   argumentsOf,
   type Call,
   checked,
+  idAndTask,
   savedOnce,
   text,
-  UsageError,
 } from "./command-input.ts";
 
 export const initiativeTaskUsage = `  resolay initiative task ID TASK_ID
   resolay initiative include|exclude ID TASK_ID --idempotency-key KEY
                             --if-match ETAG`;
 
-function target(positionals: string[]) {
-  const [id, taskId, ...rest] = positionals;
-  if (!taskId || rest.length)
-    throw new UsageError("Pass an initiative ID and a task ID.");
-  return checked(getInitiativeTaskRoute.request.params, { id, taskId });
-}
+const target = (positionals: string[]) =>
+  checked(
+    getInitiativeTaskRoute.request.params,
+    idAndTask("an initiative", positionals),
+  );
 
 function getTask(args: string[]): Call {
   const { positionals } = argumentsOf({ args, allowPositionals: true });

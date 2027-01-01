@@ -16,6 +16,10 @@ import {
   savedOnce,
   text,
 } from "./command-input.ts";
+import {
+  milestoneTaskCommands,
+  milestoneTaskUsage,
+} from "./milestone-task-commands.ts";
 
 export const milestoneUsage = `
   Everyone who can open the project, now or later, sees a milestone's name and
@@ -28,7 +32,8 @@ export const milestoneUsage = `
   resolay milestone update ID --idempotency-key KEY --if-match ETAG
                            < changes.json
   resolay milestone tasks ID [--bucket BUCKET] [--team TEAM_ID] [--limit N]
-                          [--cursor CURSOR]`;
+                          [--cursor CURSOR]
+${milestoneTaskUsage}`;
 
 function listMilestones(args: string[]): Call {
   const { values } = argumentsOf({
@@ -93,4 +98,5 @@ export const milestoneCommands = [
   ["milestone create", createMilestone],
   ["milestone update", updateMilestone],
   ["milestone tasks", listTasks],
+  ...milestoneTaskCommands,
 ] as const;

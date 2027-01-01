@@ -114,6 +114,10 @@ export const problemCatalog = {
     status: 422,
     title: "A task is already in another milestone of the project",
   },
+  "task-not-in-milestone": {
+    status: 422,
+    title: "The milestone to move the task from does not include it",
+  },
   "initiative-withdrawn": {
     status: 422,
     title: "The initiative is withdrawn",

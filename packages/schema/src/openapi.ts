@@ -91,6 +91,10 @@ import {
 import { mcpReadOnlyRoute, mcpRoute } from "./mcp.ts";
 import { meRoute, updateMeRoute } from "./me.ts";
 import {
+  getMilestoneTaskRoute,
+  saveMilestoneTaskRoute,
+} from "./milestone-tasks.ts";
+import {
   createMilestoneRoute,
   getMilestoneRoute,
   listMilestonesRoute,
@@ -433,6 +437,8 @@ export const contractRoutes = [
   getMilestoneRoute,
   updateMilestoneRoute,
   listMilestoneTasksRoute,
+  getMilestoneTaskRoute,
+  saveMilestoneTaskRoute,
   getAgentTaskCountsRoute,
   listAgentTasksRoute,
   listTasksRoute,

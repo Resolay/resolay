@@ -1,6 +1,11 @@
-import { Milestone, replayNotice, visibleWorkNotice } from "@resolay/schema";
+import {
+  Milestone,
+  MilestoneTask,
+  replayNotice,
+  visibleWorkNotice,
+} from "@resolay/schema";
 import { expect, test } from "vitest";
-import { listen } from "./client.ts";
+import { listen, send } from "./client.ts";
 import { personalToken } from "./fixtures.ts";
 import { milestoneOf, milestoneWorld } from "./milestone-fixtures.ts";
 import { clientsOf, resourceAnswer, toolAnswer } from "./planning-clients.ts";
@@ -88,4 +93,57 @@ test("REST, the CLI, the MCP tools and the MCP resources give the same milestone
   }
   const { tools } = await readonly.listTools();
   expect(tools.map(({ name }) => name)).not.toContain("save_milestone");
+});
+
+test("REST, the CLI and the MCP tools change, move and give the same task of a milestone", {
+  timeout: 60_000,
+}, async () => {
+  const w = await milestoneWorld();
+  const as = await personalToken(w.workspace, w.mia, ["read", "tasks:write"]);
+  const url = await listen(w.workspace.app);
+  const { cli, connect } = clientsOf(url, as.secret, "milestone");
+  const [stdio, http] = await Promise.all([connect("stdio"), connect("/mcp")]);
+  const { sign: taskId, mail } = w.tasks;
+  const from = await w.created({ taskIds: [taskId] });
+  const to = await w.created({ taskIds: [mail] });
+  const agreed = async ({ id }: Milestone) => {
+    const path = `/api/v1/milestones/${id}/tasks/${taskId}`;
+    const { body } = await send(w.workspace.app, "GET", path, { as });
+    expect(await cli(["task", id, taskId])).toEqual(body);
+    const target = { milestoneId: id, taskId };
+    for (const mcp of [stdio, http])
+      expect(await toolAnswer(mcp, "get_milestone_task", target)).toEqual(body);
+    return MilestoneTask.parse(body);
+  };
+  const first = await agreed(from);
+  const byCli = ["--idempotency-key", "cli", "--if-match", first.etag];
+  const exclude = () => cli(["exclude", from.id, taskId, ...byCli]);
+  const excluded = await exclude();
+  expect(excluded).toEqual({ ...(await agreed(from)), included: false });
+  const replayed = { notice: replayNotice };
+  expect(await exclude()).toEqual({ ...Object(excluded), ...replayed });
+  const { etag: ifMatch } = MilestoneTask.parse(excluded);
+  const restored = await toolAnswer(stdio, "save_milestone_task", {
+    ...{ milestoneId: from.id, taskId, included: true },
+    ...{ idempotencyKey: "restore", ifMatch },
+  });
+  expect(restored).toEqual({ ...first, etag: (await agreed(from)).etag });
+
+  const old = await agreed(from);
+  const call = {
+    ...{ milestoneId: to.id, taskId, included: true },
+    from: { milestoneId: from.id, etag: old.etag },
+    ...{ idempotencyKey: "move", ifMatch: (await agreed(to)).etag },
+  };
+  const moved = await toolAnswer(http, "save_milestone_task", call);
+  expect(moved).toEqual(await agreed(to));
+  expect(moved).toMatchObject({ origin: "added", included: true });
+  const back = await cli([
+    ...["include", from.id, taskId, "--idempotency-key", "back"],
+    ...["--if-match", (await agreed(from)).etag],
+    ...["--from", to.id, "--from-if-match", MilestoneTask.parse(moved).etag],
+  ]);
+  expect(back).toEqual(await agreed(from));
+  expect(back).toMatchObject({ origin: "initial", included: true });
+  expect((await agreed(to)).included).toBe(false);
 });

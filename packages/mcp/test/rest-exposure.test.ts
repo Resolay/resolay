@@ -93,6 +93,13 @@ const stepsByTool: Record<string, Step[]> = {
     ["updateMilestone", { ...write, id, name: text }],
   ],
   list_milestone_tasks: [["listMilestoneTasks", { milestoneId: id }]],
+  get_milestone_task: [["getMilestoneTask", { milestoneId: id, taskId: id }]],
+  save_milestone_task: [
+    [
+      "saveMilestoneTask",
+      { ...write, milestoneId: id, taskId: id, included: true },
+    ],
+  ],
   list_templates: [["listTemplates", { team: key }]],
   list_views: [
     ["listViews", { team: key }],

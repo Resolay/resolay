@@ -15,6 +15,7 @@ import {
   LabelGroup,
   Milestone,
   MilestoneList,
+  MilestoneTask,
   type mcpReadOnlyResourceMetadataRoute,
   type mcpReadOnlyRoute,
   type mcpResourceMetadataRoute,
@@ -456,6 +457,14 @@ export const accessContract = defineAccessContract({
   getMilestone: operation("get /api/v1/milestones/{id}", read),
   updateMilestone: operation("patch /api/v1/milestones/{id}", writeTasks),
   listMilestoneTasks: operation("get /api/v1/milestones/{id}/tasks", read),
+  getMilestoneTask: operation(
+    "get /api/v1/milestones/{id}/tasks/{taskId}",
+    read,
+  ),
+  saveMilestoneTask: operation(
+    "put /api/v1/milestones/{id}/tasks/{taskId}",
+    writeTasks,
+  ),
   getOutcome: operation("get /api/v1/outcomes/{id}", read),
   createOutcome: operation("post /api/v1/outcomes", writeTasks),
   updateOutcome: operation("patch /api/v1/outcomes/{id}", writeTasks),
@@ -1141,6 +1150,12 @@ async function seedAccessResources(
       })
     ).body,
   );
+  const inMilestone = { id: milestone.id, taskId: planned.id };
+  const inMilestonePath = `/api/v1/milestones/${milestone.id}/tasks/${planned.id}`;
+  const inMilestoneRead = await send(app, "GET", inMilestonePath, {
+    as: admin,
+  });
+  const { etag: inMilestoneTag } = MilestoneTask.parse(inMilestoneRead.body);
   const free = await newTask(workspace, admin, {
     projectId: project.id,
     outcomeId: outcome.id,
@@ -1478,6 +1493,8 @@ async function seedAccessResources(
     plannedTag,
     milestone,
     newMilestone,
+    inMilestone,
+    inMilestoneTag,
     comment,
     commentToDelete,
     inbox,
@@ -1727,6 +1744,7 @@ export async function accessWorkspace(
       saveInitiativeTask: planner,
       createMilestone: planner,
       updateMilestone: planner,
+      saveMilestoneTask: planner,
       readAllNotifications: resources.readAllNotification.credentials,
       archiveReadNotifications: resources.archiveReadNotification.credentials,
     } as Partial<Record<OperationId, Credentials>>,
@@ -2007,6 +2025,15 @@ function requestFixtures(
       body: { name: "Updated" },
     },
     listMilestoneTasks: { params: { id: r.milestone.id }, query: {} },
+    getMilestoneTask: { params: r.inMilestone },
+    saveMilestoneTask: {
+      params: r.inMilestone,
+      headers: {
+        "idempotency-key": "probe milestone task",
+        "if-match": r.inMilestoneTag,
+      },
+      body: { included: false },
+    },
     getOutcome: { params: { id: r.outcome.id }, query: {} },
     createOutcome: {
       headers: {},

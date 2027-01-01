@@ -159,6 +159,11 @@ const toolFields = {
     "milestoneId",
     ...fieldsOf(listMilestoneTasksRoute.request.query),
   ],
+  get_milestone_task: ["milestoneId", "taskId"],
+  save_milestone_task: [
+    ...["milestoneId", "taskId", "included", "from"],
+    ...["idempotencyKey", "ifMatch"],
+  ],
   list_templates: fieldsOf(listTemplatesRoute.request.query),
   list_views: [...fieldsOf(listViewsRoute.request.query), "scope"],
   save_view: [
@@ -293,6 +298,8 @@ describe("the MCP server", () => {
         "get_milestone",
         "save_milestone",
         "list_milestone_tasks",
+        "get_milestone_task",
+        "save_milestone_task",
         "list_templates",
         "list_views",
         "save_view",

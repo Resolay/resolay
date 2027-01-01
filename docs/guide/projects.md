@@ -38,7 +38,7 @@ For now, use the [CLI](../cli.md), the [API](../api.md#initiatives) or an [agent
 
 A milestone is a name, a target date and the tasks that must be done by then, in one Project. Use one to see what is left before a date. It changes no due date, and not the progress or health of the Project.
 
-For now, create, read and edit milestones with the [CLI](../cli.md), the [API](../api.md#milestones) or an [agent](../mcp.md#milestones). A task can be in one milestone of a Project at a time. The tasks are chosen when the milestone is created, and a milestone cannot be removed yet.
+For now, create, read and edit milestones with the [CLI](../cli.md), the [API](../api.md#milestones) or an [agent](../mcp.md#milestones). A task can be in one milestone of a Project at a time. Add or exclude a task later, or move it to another milestone in one step. A milestone cannot be removed yet.
 
 ## Share a Project update
 

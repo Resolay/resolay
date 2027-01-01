@@ -51,6 +51,13 @@ export const onlyId = (positionals: string[]) => ({
   id: only("ID", positionals),
 });
 
+export function idAndTask(parent: string, positionals: string[]) {
+  const [id, taskId, ...rest] = positionals;
+  if (!taskId || rest.length)
+    throw new UsageError(`Pass ${parent} ID and a task ID.`);
+  return { id, taskId };
+}
+
 export const printableKey = IdempotencyKey.refine(
   (key) => !/[^\x20-\x7e]/.test(key),
   "Use printable ASCII characters in the idempotency key.",

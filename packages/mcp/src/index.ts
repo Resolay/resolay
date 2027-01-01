@@ -95,6 +95,10 @@ import {
   initiativeToolScopes,
   registerInitiativeTools,
 } from "./initiatives.ts";
+import {
+  milestoneTaskToolScopes,
+  registerMilestoneTaskTools,
+} from "./milestone-tasks.ts";
 import { milestoneToolScopes, registerMilestoneTools } from "./milestones.ts";
 import { registerRequiredWorkTool } from "./required-work.ts";
 import { registerResources } from "./resources.ts";
@@ -150,6 +154,7 @@ const strictReadTools = new Set<ToolName>([
   "list_milestones",
   "get_milestone",
   "list_milestone_tasks",
+  "get_milestone_task",
   "list_templates",
   "list_views",
 ]);
@@ -416,6 +421,7 @@ const toolScopes = {
   list_initiative_tasks: "read",
   ...initiativeTaskToolScopes,
   ...milestoneToolScopes,
+  ...milestoneTaskToolScopes,
   list_templates: "read",
   list_views: "read",
   save_view: "tasks:write",
@@ -1207,6 +1213,7 @@ export function createMcpServer(
   registerMilestoneTools(register, answer, invalid, client, signal, (options) =>
     answer(() => list(listMilestoneTasksRoute, { ...options, signal })),
   );
+  registerMilestoneTaskTools(register, answer, client, signal);
 
   register(
     "list_templates",
