@@ -6,5 +6,9 @@
     "outDir": "dist"
   },
   "include": ["src"],
-  "references": [{ "path": "../sdk" }, { "path": "../mcp" }]
+  "references": [
+    { "path": "../schema" },
+    { "path": "../sdk" },
+    { "path": "../mcp" }
+  ]
 }

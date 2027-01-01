@@ -1,5 +1,7 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { readFileSync } from "node:fs";
+import { text } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -13,11 +15,13 @@ import {
   Workspace,
 } from "@resolay/schema";
 import { describe, expect, onTestFinished, test } from "vitest";
-import { listen, send } from "./client.ts";
+import { type Credentials, listen, send } from "./client.ts";
 import {
   addAgentCreatedBy,
   agentToken,
+  changeVisibility,
   createProject,
+  personalToken,
   setMember,
   setUpWorkspace,
 } from "./fixtures.ts";
@@ -239,4 +243,227 @@ describe("the resolay CLI", { timeout: 20_000 }, () => {
       expect(ran.stderr).toContain("resolay mcp");
     },
   );
+});
+
+async function runAsync(args: string[], env: Record<string, string>) {
+  const child = spawn(process.execPath, [...resolay, ...args], {
+    env,
+    timeout: 15_000,
+  });
+  const [stdout, stderr, [status]] = await Promise.all([
+    text(child.stdout),
+    text(child.stderr),
+    once(child, "close"),
+  ]);
+  return { status, stdout, stderr };
+}
+
+async function readers() {
+  const workspace = await setUpWorkspace();
+  const { app, admin } = workspace;
+  const mia = await person(workspace, "mia");
+  const zoe = await person(workspace, "zoe");
+  const coder = await addAgentCreatedBy(workspace, mia, "coder");
+  const team = await createProject(workspace, admin, "ENG");
+  const hidden = await createProject(workspace, zoe.credentials, "HID");
+  const open = await createProject(workspace, zoe.credentials, "OPEN");
+  await changeVisibility(workspace, zoe.credentials, "OPEN", "public");
+  for (const { id } of [mia, coder]) await setMember(workspace, "ENG", id);
+  const asMia = await personalToken(workspace, mia.credentials, ["read"]);
+  const asAdmin = await personalToken(workspace, admin, [
+    "read",
+    "tasks:write",
+    "admin",
+  ]);
+  const asCoder = await agentToken(workspace, coder);
+  const url = await listen(app);
+  const create = async (as: Credentials, path: string, body: object) => {
+    const sent = await send(app, "POST", `/api/v1/${path}`, { as, body });
+    expect(sent.status, sent.text).toBe(201);
+    return sent.body as { id: string };
+  };
+  const api = async (as: Credentials, path: string, status = 200) => {
+    const headers = { "Resolay-Client": "mcp" };
+    const sent = await send(app, "GET", `/api/v1/${path}`, { as, headers });
+    expect(sent.status, sent.text).toBe(status);
+    return sent.body as { data: { id: string }[]; nextCursor: string | null };
+  };
+  const withToken = ({ secret }: { secret: string }) => ({
+    RESOLAY_URL: url,
+    RESOLAY_TOKEN: secret,
+  });
+  return {
+    app,
+    team,
+    hidden,
+    open,
+    admin,
+    mia: { as: asMia, env: withToken(asMia) },
+    privileged: { as: asAdmin, env: withToken(asAdmin) },
+    coder: {
+      as: asCoder,
+      env: {
+        RESOLAY_URL: url,
+        RESOLAY_CLIENT_ID: coder.clientId,
+        RESOLAY_CLIENT_SECRET: coder.clientSecret,
+      },
+    },
+    zoe: zoe.credentials,
+    create,
+    api,
+  };
+}
+
+async function read(args: string[], env: Record<string, string>) {
+  const ran = await runAsync(args, env);
+  expect(ran, args.join(" ")).toMatchObject({ status: 0, stderr: "" });
+  expect(ran.stdout.trimEnd().split("\n")).toHaveLength(1);
+  return JSON.parse(ran.stdout) as Awaited<
+    ReturnType<Awaited<ReturnType<typeof readers>>["api"]>
+  >;
+}
+
+describe("reading views and projects", { timeout: 60_000 }, () => {
+  test("view list and view get print what the API answers a person and an agent", async () => {
+    const { team, mia, coder, admin, create, api } = await readers();
+    const shared = { name: "Shared", shared: true };
+    const own = await create(admin, "views", { ...shared, teamId: team.id });
+    const wide = await create(admin, "workspace-views", shared);
+    for (const { as, env } of [mia, coder])
+      for (const [args, path] of [
+        [["list"], "views"],
+        [["list", "--team", "ENG"], "views?team=ENG"],
+        [["list", "--workspace"], "workspace-views"],
+        [["get", own.id], `views/${own.id}`],
+        [["get", wide.id, "--workspace"], `workspace-views/${wide.id}`],
+      ] as const)
+        expect(await read(["view", ...args], env)).toEqual(await api(as, path));
+  });
+
+  test("view list prints one page, and its cursor leads through every view once", async () => {
+    const { team, mia, admin, create, api } = await readers();
+    for (const [path, flags] of [
+      ["views", []],
+      ["workspace-views", ["--workspace"]],
+    ] as const) {
+      for (const name of ["A", "B", "C"])
+        await create(admin, path, {
+          name,
+          shared: true,
+          ...(path === "views" && { teamId: team.id }),
+        });
+      const ids: string[] = [];
+      let cursor: string | null = null;
+      for (const left of [2, 1, 0]) {
+        const next: string[] = cursor === null ? [] : ["--cursor", cursor];
+        const args = ["view", "list", ...flags, "--limit", "1", ...next];
+        const page = await read(args, mia.env);
+        expect(page.data).toHaveLength(1);
+        expect(page.nextCursor === null).toBe(left === 0);
+        ids.push(...page.data.map(({ id }) => id));
+        cursor = page.nextCursor;
+      }
+      const all = await api(mia.as, path);
+      expect(ids).toEqual(all.data.map(({ id }) => id));
+    }
+  });
+
+  test("project list and project get print the projects that several teams share", async () => {
+    const { app, team, mia, admin, create, api } = await readers();
+    for (const state of ["planned", "started", "paused"])
+      await create(admin, "outcomes", {
+        name: state,
+        state,
+        leadTeamId: team.id,
+      });
+    const old = await create(admin, "outcomes", {
+      name: "Old",
+      leadTeamId: team.id,
+    });
+    await send(app, "POST", `/api/v1/outcomes/${old.id}/archive`, {
+      as: admin,
+    });
+    for (const [args, path, count] of [
+      [["list", "--time-zone", "Asia/Tokyo"], "?timeZone=Asia/Tokyo", 3],
+      [
+        ["list", "--state", "planned", "--state", "started", "--team", "ENG"],
+        "?state=planned&state=started&team=ENG",
+        2,
+      ],
+      [["list", "--archived"], "?archived=true", 1],
+    ] as const) {
+      const page = await read(["project", ...args], mia.env);
+      expect(page.data).toHaveLength(count);
+      expect(page).toEqual(await api(mia.as, `outcomes${path}`));
+    }
+    expect(
+      await read(["project", "get", old.id, "--time-zone", "UTC"], mia.env),
+    ).toEqual(await api(mia.as, `outcomes/${old.id}?timeZone=UTC`));
+  });
+
+  test("an admin key reads only joined teams, and a hidden ID fails like an unknown one", async () => {
+    const { hidden, open, privileged, zoe, create, api } = await readers();
+    const shared = { name: "Shared", shared: true };
+    const unknown = "00000000-0000-4000-8000-000000000000";
+    const project = { name: "Hidden", leadTeamId: hidden.id };
+    const { id: projectId } = await create(zoe, "outcomes", project);
+    const views = [
+      await create(zoe, "views", { ...shared, teamId: hidden.id }),
+      await create(zoe, "views", { ...shared, teamId: open.id }),
+    ];
+    for (const [args, path] of [
+      ...views.map(({ id }) => [["view", "get", id], `views/${id}`] as const),
+      [["view", "get", unknown], `views/${unknown}`],
+      [["view", "list", "--team", "HID"], "views?team=HID"],
+      [["project", "get", projectId], `outcomes/${projectId}`],
+    ] as const) {
+      const ran = await runAsync([...args], privileged.env);
+      expect(ran).toMatchObject({ status: 1, stdout: "" });
+      expect(JSON.parse(ran.stderr)).toEqual(
+        await api(privileged.as, path, 404),
+      );
+    }
+    for (const kind of ["view", "project"])
+      expect((await read([kind, "list"], privileged.env)).data).toEqual([]);
+  });
+
+  test("control characters are escaped, and a failure prints no secret", async () => {
+    const { admin, mia, create, api } = await readers();
+    const body = { name: "A\u009b31m\u202eB", shared: true };
+    const { id } = await create(admin, "workspace-views", body);
+    const args = ["view", "get", id, "--workspace"];
+    const ran = await runAsync(args, mia.env);
+    expect(ran.stdout).toContain("A\\u009b31m\\u202eB");
+    expect(JSON.parse(ran.stdout)).toEqual(
+      await api(mia.as, `workspace-views/${id}`),
+    );
+    const secret = { RESOLAY_TOKEN: "rsp_hush", RESOLAY_HEADERS: "x-key=hush" };
+    for (const env of [{}, { RESOLAY_URL: "http://127.0.0.1:1" }]) {
+      const failed = await runAsync(args, { ...mia.env, ...secret, ...env });
+      expect(failed).toMatchObject({ status: 1, stdout: "" });
+      expect(JSON.parse(failed.stderr)).toHaveProperty("title");
+      expect(failed.stderr).not.toMatch(/hush|x-key|127\.0\.0\.1/);
+    }
+  });
+
+  test.each([
+    [["view", "get", ".."], "at id"],
+    [["view", "get"], "one ID"],
+    [["project", "get", "ENG"], "at id"],
+    [["view", "list", "--workspace", "--team", "ENG"], '"team"'],
+    [["view", "list", "--limit", "201"], "at limit"],
+    [["project", "list", "--state", "open"], "at state"],
+    [["project", "list", "--all"], "--all"],
+    [["view", "delete"], "view delete"],
+  ])("%j is refused before any request and names %s", (args, named) => {
+    const ran = run(args);
+    expect(ran).toMatchObject({ status: 2, stdout: "" });
+    expect(ran.stderr).toContain(named);
+  });
+
+  test("view --help prints the usage", () => {
+    const ran = run(["view", "list", "--help"]);
+    expect(ran).toMatchObject({ status: 0, stderr: "" });
+    expect(ran.stdout).toContain("resolay project get");
+  });
 });

@@ -3,14 +3,18 @@ import { readFileSync } from "node:fs";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { createMcpServer } from "@resolay/mcp";
 import { createClient, EnvironmentError } from "@resolay/sdk";
+import { readUsage, runRead, UsageError } from "./commands.ts";
 import { mcpClientOptionsFromEnv } from "./mcp-client.ts";
 
 const usage = `Usage:
   resolay mcp        Serve the Resolay MCP tools over stdio.
+${readUsage}
   resolay --help     Show this help.
   resolay --version  Show the version.
 
-resolay mcp reads RESOLAY_URL, and RESOLAY_TOKEN or the agent's client pair:
+The view and project commands print one page or item as JSON.
+
+Every command reads RESOLAY_URL, and RESOLAY_TOKEN or the agent's client pair:
   RESOLAY_URL            The server's URL, such as https://resolay.example.test.
   RESOLAY_TOKEN          A person's personal access token, rsp_…
   RESOLAY_CLIENT_ID      An agent's client ID.
@@ -18,8 +22,6 @@ resolay mcp reads RESOLAY_URL, and RESOLAY_TOKEN or the agent's client pair:
   RESOLAY_HEADERS        Extra request headers, name=value pairs separated by
                          commas, for a server behind an access proxy.
 `;
-
-class UsageError extends Error {}
 
 function version(): string {
   const { version } = JSON.parse(
@@ -46,6 +48,11 @@ async function main(argv: readonly string[]): Promise<void> {
     (argv.length === 1 && isHelp(first)) ||
     (argv.length === 2 && first === "mcp" && isHelp(second))
   ) {
+    process.stdout.write(usage);
+    return;
+  }
+  if (first === "view" || first === "project") {
+    if (!argv.some(isHelp)) return runRead(argv, process.env);
     process.stdout.write(usage);
     return;
   }
