@@ -17,6 +17,7 @@ export function ConfirmRevoke({
   actionLabel,
   title,
   description,
+  variant = "ghost",
   children,
 }: {
   confirming: boolean;
@@ -24,9 +25,10 @@ export function ConfirmRevoke({
   revoke: { error: Error | null; isPending: boolean; reset: () => void };
   onRevoke: () => void;
   action: string;
-  actionLabel: string;
+  actionLabel?: string;
   title: string;
   description: string;
+  variant?: "ghost" | "secondary";
   children?: ReactNode;
 }) {
   return (
@@ -38,7 +40,7 @@ export function ConfirmRevoke({
       }}
     >
       <DialogTrigger asChild>
-        <Button variant="ghost" aria-label={actionLabel}>
+        <Button variant={variant} aria-label={actionLabel}>
           {action}
         </Button>
       </DialogTrigger>
