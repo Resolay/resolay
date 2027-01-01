@@ -46,12 +46,10 @@ function teamPagesOf(page: Page, name: string) {
   };
 }
 
-async function chooseViews(trigger: Locator) {
-  await trigger.click();
-  await trigger
-    .page()
-    .getByRole("menuitem", { name: "Views", exact: true })
-    .click();
+async function openViews(page: Page, name: string) {
+  const { toggle, views } = teamPagesOf(page, name);
+  await toggle.click();
+  await views.click();
 }
 
 test("a person without any team sees no team actions in the sidebar or drawer, opens the first settings page at /settings, and skips to main on the first Tab", async ({
@@ -106,7 +104,7 @@ test("a person without any team sees no team actions in the sidebar or drawer, o
   );
 });
 
-test("ten teams keep the sidebar short and in order, open a team's saved views through its actions on desktop and at 390 px, and preserve the keyboard walk", async ({
+test("ten teams keep the sidebar short and in order, open a team's saved views from its row on desktop and at 390 px, and preserve the keyboard walk", async ({
   page,
 }) => {
   test.setTimeout(90_000);
@@ -171,7 +169,7 @@ test("ten teams keep the sidebar short and in order, open a team's saved views t
   await page.keyboard.press("Tab");
   await expect(nav.getByRole("link", { name: "Browse teams" })).toBeFocused();
 
-  await chooseViews(teamActionsOf(page, tenth.name));
+  await openViews(page, tenth.name);
   await expect(page).toHaveURL(`/teams/${tenth.key}/views`);
   await expect(page.getByRole("link", { name: "Tenth triage" })).toBeVisible();
   await expect(teamPagesOf(page, tenth.name).views).toHaveAttribute(
@@ -187,7 +185,7 @@ test("ten teams keep the sidebar short and in order, open a team's saved views t
 
   await page.goto("/settings");
   await page.getByRole("link", { name: "Back to app" }).click();
-  await chooseViews(teamActionsOf(page, first.name));
+  await openViews(page, first.name);
   await expect(page).toHaveURL(`/teams/${first.key}/views`);
 
   await page.setViewportSize({ width: 390, height: 844 });
@@ -197,7 +195,7 @@ test("ten teams keep the sidebar short and in order, open a team's saved views t
   await page.getByRole("button", { name: "Open navigation" }).click();
   const drawer = page.getByRole("dialog", { name: workspaceName });
   await expect(drawer).toBeVisible();
-  await chooseViews(teamActionsOf(drawer, tenth.name));
+  await openViews(page, tenth.name);
   await expect(drawer).toHaveCount(0);
   await expect(page).toHaveURL(`/teams/${tenth.key}/views`);
   await expect(page.getByRole("link", { name: "Tenth triage" })).toBeVisible();
@@ -287,7 +285,8 @@ for (const width of [1280, 390]) {
       "href",
       `/projects?team=${team.key}`,
     );
-    await views.click();
+    await moveFocusTo(page, "Tab", views);
+    await page.keyboard.press("Enter");
     await expect(page).toHaveURL(`/teams/${team.key}/views`);
     await expect(drawer).toHaveCount(0);
     await main.getByRole("link", { name: "Low tide" }).click();
@@ -350,14 +349,13 @@ test("a long team name truncates with an ellipsis while keeping its actions butt
 
   const nav = page.getByRole("navigation", { name: "Main" });
   await expectEllipsis(nav.getByText(team.name, { exact: true }));
-  const views = teamActionsOf(page, team.name);
-  const box = await views.boundingBox();
+  const box = await teamActionsOf(page, team.name).boundingBox();
   expect(box?.width ?? 0).toBeGreaterThanOrEqual(24);
   expect(box?.height ?? 0).toBeGreaterThanOrEqual(24);
   expect(await nav.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
     true,
   );
-  await chooseViews(views);
+  await openViews(page, team.name);
   await expect(page).toHaveURL(`/teams/${team.key}/views`);
 
   await page.setViewportSize({ width: 390, height: 844 });
@@ -365,17 +363,16 @@ test("a long team name truncates with an ellipsis while keeping its actions butt
   await page.getByRole("button", { name: "Open navigation" }).click();
   const drawer = page.getByRole("dialog", { name: workspaceName });
   await expectEllipsis(drawer.getByText(team.name, { exact: true }));
-  const drawerViews = teamActionsOf(drawer, team.name);
-  const narrowBox = await drawerViews.boundingBox();
+  const narrowBox = await teamActionsOf(drawer, team.name).boundingBox();
   expect(narrowBox?.width ?? 0).toBeGreaterThanOrEqual(24);
   expect(narrowBox?.height ?? 0).toBeGreaterThanOrEqual(24);
   await expectNoHorizontalScroll(page);
-  await chooseViews(drawerViews);
+  await openViews(page, team.name);
   await expect(drawer).toHaveCount(0);
   await expect(page).toHaveURL(`/teams/${team.key}/views`);
 });
 
-test("a private team that the person has left disappears with its actions, and choosing Views from stale team actions after removal shows Not found and clears the team from the sidebar", async ({
+test("a private team that the person has left disappears with its actions, and opening Views from a stale team row after removal shows Not found and clears the team from the sidebar", async ({
   page,
 }) => {
   const { api, project } = await workspace();
@@ -423,7 +420,7 @@ test("a private team that the person has left disappears with its actions, and c
   const nav = page.getByRole("navigation", { name: "Main" });
   const favorites = nav.getByRole("list", { name: "Favorites" });
   await expect(favorites).toContainText(first.name);
-  await chooseViews(teamActionsOf(page, first.name));
+  await openViews(page, first.name);
   await expect(page).toHaveURL(`/teams/${first.key}/views`);
   await expect(page.getByRole("link", { name: "Secret work" })).toBeVisible();
   const firstPages = teamPagesOf(page, first.name);
@@ -453,19 +450,18 @@ test("a private team that the person has left disappears with its actions, and c
   await expect(firstPages.toggle).toHaveCount(0);
   await expect(firstPages.views).toHaveCount(0);
 
-  const secondActions = teamActionsOf(page, second.name);
+  const { toggle, views } = teamPagesOf(page, second.name);
   await refreshing.promise;
-  await secondActions.focus();
-  await expect(secondActions).toBeFocused();
+  await toggle.focus();
+  await expect(toggle).toBeFocused();
   release.resolve();
   await expect(favorites).toHaveCount(0);
   await expect(
     nav.getByRole("link", { name: first.name, exact: true }),
   ).toHaveCount(0);
-  await expect(secondActions).toBeFocused();
+  await expect(toggle).toBeFocused();
   await page.keyboard.press("Enter");
-  const views = page.getByRole("menuitem", { name: "Views", exact: true });
-  await moveFocusTo(page, "ArrowDown", views);
+  await moveFocusTo(page, "Tab", views);
   await owner.api.request(removeProjectMemberRoute, {
     params: { key: second.key, actorId: user.id },
   });
@@ -478,7 +474,7 @@ test("a private team that the person has left disappears with its actions, and c
   await expect(
     nav.getByRole("link", { name: second.name, exact: true }),
   ).toHaveCount(0);
-  await expect(secondActions).toHaveCount(0);
+  await expect(toggle).toHaveCount(0);
 });
 
 for (const width of [1280, 390]) {
@@ -603,7 +599,6 @@ for (const width of [1280, 390]) {
     await expect(menu.getByRole("menuitem")).toHaveText([
       "Team settings",
       "Members",
-      "Views",
       "Leave team…",
     ]);
     const { violations } = await new AxeBuilder({ page })
@@ -638,7 +633,6 @@ for (const width of [1280, 390]) {
     await page.keyboard.press("Enter");
     await expect(menu.getByRole("menuitem")).toHaveText([
       "Members",
-      "Views",
       "Leave team…",
     ]);
     await page.keyboard.press("Escape");
