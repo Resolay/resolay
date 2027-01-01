@@ -1,12 +1,12 @@
 import {
   getInitiativeTaskRoute,
-  replayNotice,
   saveInitiativeTaskRoute,
 } from "@resolay/schema";
 import {
   argumentsOf,
   type Call,
   checked,
+  savedOnce,
   text,
   UsageError,
 } from "./command-input.ts";
@@ -38,16 +38,8 @@ const saveTask =
     });
     const params = target(positionals);
     const headers = checked(saveInitiativeTaskRoute.request.headers, values);
-    return async (client) => {
-      const replayed = {};
-      const saved = await client.request(saveInitiativeTaskRoute, {
-        params,
-        headers,
-        body: { included },
-        onReplayed: () => Object.assign(replayed, { notice: replayNotice }),
-      });
-      return { ...saved, ...replayed };
-    };
+    const options = { params, headers, body: { included } };
+    return (client) => savedOnce(client, saveInitiativeTaskRoute, options);
   };
 
 export const initiativeTaskCommands = [

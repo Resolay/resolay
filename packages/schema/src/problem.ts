@@ -110,6 +110,10 @@ export const problemCatalog = {
   },
   "outcome-archived": { status: 422, title: "The project is archived" },
   "task-archived": { status: 422, title: "The task is archived" },
+  "task-in-milestone": {
+    status: 422,
+    title: "A task is already in another milestone of the project",
+  },
   "initiative-withdrawn": {
     status: 422,
     title: "The initiative is withdrawn",

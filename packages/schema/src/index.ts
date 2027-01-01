@@ -18,6 +18,7 @@ export * from "./labels.ts";
 export * from "./markdown-links.ts";
 export * from "./mcp.ts";
 export * from "./me.ts";
+export * from "./milestones.ts";
 export * from "./notifications.ts";
 export * from "./oauth.ts";
 export * from "./openapi.ts";

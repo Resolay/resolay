@@ -1,5 +1,6 @@
 import { buffer } from "node:stream/consumers";
 import { type ParseArgsConfig, parseArgs } from "node:util";
+import { replayNotice } from "@resolay/schema";
 import type { Client, ContractRoute, RequestOptions } from "@resolay/sdk";
 import { z } from "zod";
 
@@ -62,4 +63,17 @@ export async function pageOf<R extends ContractRoute>(
   const onUnreadable = () => unreadableCount++;
   const page = await client.request(route, { ...options, onUnreadable });
   return unreadableCount ? Object.assign({}, page, { unreadableCount }) : page;
+}
+
+export async function savedOnce<R extends ContractRoute>(
+  client: Client,
+  route: R,
+  options: RequestOptions<R>,
+) {
+  let replayed = {};
+  const onReplayed = () => {
+    replayed = { notice: replayNotice };
+  };
+  const saved = await client.request(route, { ...options, onReplayed });
+  return Object.assign({}, saved, replayed);
 }

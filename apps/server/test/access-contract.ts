@@ -13,6 +13,8 @@ import {
   InitiativeTask,
   Label,
   LabelGroup,
+  Milestone,
+  MilestoneList,
   type mcpReadOnlyResourceMetadataRoute,
   type mcpReadOnlyRoute,
   type mcpResourceMetadataRoute,
@@ -446,6 +448,14 @@ export const accessContract = defineAccessContract({
     "put /api/v1/initiatives/{id}/tasks/{taskId}",
     writeTasks,
   ),
+  listMilestones: operation("get /api/v1/outcomes/{id}/milestones", read),
+  createMilestone: operation(
+    "post /api/v1/outcomes/{id}/milestones",
+    writeTasks,
+  ),
+  getMilestone: operation("get /api/v1/milestones/{id}", read),
+  updateMilestone: operation("patch /api/v1/milestones/{id}", writeTasks),
+  listMilestoneTasks: operation("get /api/v1/milestones/{id}/tasks", read),
   getOutcome: operation("get /api/v1/outcomes/{id}", read),
   createOutcome: operation("post /api/v1/outcomes", writeTasks),
   updateOutcome: operation("patch /api/v1/outcomes/{id}", writeTasks),
@@ -1113,6 +1123,36 @@ async function seedAccessResources(
   const plannedPath = `/api/v1/initiatives/${initiative.id}/tasks/${planned.id}`;
   const plannedRead = await send(app, "GET", plannedPath, { as: admin });
   const { etag: plannedTag } = InitiativeTask.parse(plannedRead.body);
+  const milestones = `/api/v1/outcomes/${outcome.id}/milestones`;
+  const milestonesTag = async () =>
+    MilestoneList.parse(
+      (await send(app, "GET", milestones, { as: admin })).body,
+    ).etag;
+  const ahead = { name: "Access", targetOn: "2027-03-31" };
+  const milestone = Milestone.parse(
+    (
+      await send(app, "POST", milestones, {
+        as: admin,
+        body: { ...ahead, taskIds: [planned.id] },
+        headers: {
+          "Idempotency-Key": "seed milestone",
+          "If-Match": await milestonesTag(),
+        },
+      })
+    ).body,
+  );
+  const free = await newTask(workspace, admin, {
+    projectId: project.id,
+    outcomeId: outcome.id,
+    title: "Task without a milestone",
+  });
+  const newMilestone = {
+    headers: {
+      "idempotency-key": "probe milestone",
+      "if-match": await milestonesTag(),
+    },
+    body: { ...ahead, taskIds: [free.id] },
+  };
   const existingBlocker = await newTask(workspace, admin, {
     projectId: project.id,
     title: "Existing blocker",
@@ -1436,6 +1476,8 @@ async function seedAccessResources(
     newInitiative,
     plannedTask,
     plannedTag,
+    milestone,
+    newMilestone,
     comment,
     commentToDelete,
     inbox,
@@ -1683,6 +1725,8 @@ export async function accessWorkspace(
       createInitiative: planner,
       updateInitiative: planner,
       saveInitiativeTask: planner,
+      createMilestone: planner,
+      updateMilestone: planner,
       readAllNotifications: resources.readAllNotification.credentials,
       archiveReadNotifications: resources.archiveReadNotification.credentials,
     } as Partial<Record<OperationId, Credentials>>,
@@ -1951,6 +1995,18 @@ function requestFixtures(
       headers: { "idempotency-key": "probe-task", "if-match": r.plannedTag },
       body: { included: false },
     },
+    listMilestones: { params: { id: r.outcome.id }, query: {} },
+    createMilestone: { params: { id: r.outcome.id }, ...r.newMilestone },
+    getMilestone: { params: { id: r.milestone.id } },
+    updateMilestone: {
+      params: { id: r.milestone.id },
+      headers: {
+        "idempotency-key": "probe milestone edit",
+        "if-match": r.milestone.etag,
+      },
+      body: { name: "Updated" },
+    },
+    listMilestoneTasks: { params: { id: r.milestone.id }, query: {} },
     getOutcome: { params: { id: r.outcome.id }, query: {} },
     createOutcome: {
       headers: {},

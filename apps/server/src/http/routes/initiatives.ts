@@ -14,17 +14,11 @@ import {
   staleSet,
   updateInitiative,
 } from "../../db/initiatives.ts";
-import { isOfCurrentGeneration } from "../../db/planning-tag.ts";
 import type { AppDependencies } from "../app.ts";
 import type { AppEnv } from "../caller.ts";
-import {
-  idempotencyRequest,
-  replayHeaders,
-  transactIdempotently,
-  unanswered,
-} from "../idempotency.ts";
+import { replayHeaders, unanswered } from "../idempotency.ts";
 import { decodeCursor } from "../pagination.ts";
-import { admitPlanning } from "../planning.ts";
+import { admitPlanning, transactPlanned } from "../planning.ts";
 import { problem } from "../problem.ts";
 
 const receipt = Initiative.pick({ id: true });
@@ -50,15 +44,9 @@ export function registerInitiativeRoutes(
   app.openapi({ ...createInitiativeRoute, middleware: writes }, async (c) => {
     const caller = c.get("planner");
     const { id: home } = c.req.valid("param");
-    const { "idempotency-key": key, "if-match": tag } = c.req.valid("header");
-    const request = c.req.valid("json");
-    if (!(await isOfCurrentGeneration(db, tag)))
-      return problem(c, staleSet.problem, { title: staleSet.title });
-    const run = await transactIdempotently(
-      db,
-      idempotencyRequest(c, caller.actor.id, key, request, tag),
-      (tx) => createInitiative(tx, caller, home, request, tag),
-      (created) => ({ status: 201, body: created }),
+    const sent = { headers: c.req.valid("header"), body: c.req.valid("json") };
+    const run = await transactPlanned(c, db, sent, staleSet, (tx, body, tag) =>
+      createInitiative(tx, caller, home, body, tag),
     );
     if (run.outcome !== "answered") return unanswered(c, run);
     const { id } = receipt.parse(run.response.body);
@@ -80,17 +68,13 @@ export function registerInitiativeRoutes(
   app.openapi({ ...updateInitiativeRoute, middleware: writes }, async (c) => {
     const caller = c.get("planner");
     const { id } = c.req.valid("param");
-    const { "idempotency-key": key, "if-match": tag } = c.req.valid("header");
-    const patch = c.req.valid("json");
-    if (!(await isOfCurrentGeneration(db, tag)))
-      return problem(c, staleInitiative.problem, {
-        title: staleInitiative.title,
-      });
-    const run = await transactIdempotently(
+    const sent = { headers: c.req.valid("header"), body: c.req.valid("json") };
+    const run = await transactPlanned(
+      c,
       db,
-      idempotencyRequest(c, caller.actor.id, key, patch, tag),
-      (tx) => updateInitiative(tx, caller, id, patch, tag),
-      (updated) => ({ status: 200, body: updated }),
+      sent,
+      staleInitiative,
+      (tx, body, tag) => updateInitiative(tx, caller, id, body, tag),
     );
     if (run.outcome !== "answered") return unanswered(c, run);
     const saved = await findInitiative(db, caller, id);

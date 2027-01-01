@@ -1,21 +1,24 @@
-import type { ToolCallback } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
   getInitiativeTaskRoute,
   InitiativeId,
-  replayNotice,
   saveInitiativeTaskRoute,
   TaskId,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
 import { z } from "zod";
+import {
+  type Answer,
+  plannedWrite,
+  type Register,
+  writeInput,
+} from "./planned-writes.ts";
 
 export const initiativeTaskToolScopes = {
   get_initiative_task: "read",
   save_initiative_task: "tasks:write",
 } as const;
 
-const { headers, body } = saveInitiativeTaskRoute.request;
+const { body } = saveInitiativeTaskRoute.request;
 const target = {
   initiativeId: InitiativeId.describe(
     "An initiative ID from list_initiatives.",
@@ -26,14 +29,8 @@ const target = {
 };
 
 export function registerInitiativeTaskTools(
-  register: <Input extends z.ZodObject>(
-    name: keyof typeof initiativeTaskToolScopes,
-    definition: { description: string; inputSchema: Input },
-    callback: ToolCallback<Input>,
-  ) => void,
-  answer: (
-    call: () => Promise<Record<string, unknown>>,
-  ) => Promise<CallToolResult>,
+  register: Register<keyof typeof initiativeTaskToolScopes>,
+  answer: Answer,
   client: Client,
   signal: AbortSignal,
 ): void {
@@ -56,25 +53,16 @@ export function registerInitiativeTaskTools(
       inputSchema: z.strictObject({
         ...target,
         ...body.content["application/json"].schema.shape,
-        idempotencyKey: headers.shape["idempotency-key"].describe(
-          "A new key for each new decision. Keep it to repeat the same call.",
-        ),
-        ifMatch: headers.shape["if-match"].describe(
+        ...writeInput(
           "The etag from get_initiative_task, unchanged, with its quotes.",
         ),
       }),
     },
-    ({ initiativeId: id, taskId, included, idempotencyKey, ifMatch }) =>
-      answer(async () => {
-        const replayed = {};
-        const saved = await client.request(saveInitiativeTaskRoute, {
-          params: { id, taskId },
-          headers: { "idempotency-key": idempotencyKey, "if-match": ifMatch },
-          body: { included },
-          signal,
-          onReplayed: () => Object.assign(replayed, { notice: replayNotice }),
-        });
-        return { ...saved, ...replayed };
-      }),
+    ({ initiativeId: id, taskId, included, idempotencyKey, ifMatch }) => {
+      const sent = { idempotencyKey, ifMatch };
+      const { options, save } = plannedWrite(answer, sent, signal);
+      const change = { ...options, params: { id, taskId }, body: { included } };
+      return save(() => client.request(saveInitiativeTaskRoute, change));
+    },
   );
 }

@@ -1,5 +1,6 @@
 import {
   type InitiativeId,
+  type MilestoneId,
   type OutcomeId,
   type RequiredWorkPage,
   TaskIdentifier,
@@ -18,6 +19,7 @@ import { readsTeam } from "./projects.ts";
 import {
   initiative,
   initiativeOutcome,
+  milestone,
   project,
   requiredTask,
   status,
@@ -25,11 +27,13 @@ import {
 } from "./schema.ts";
 import { visibleTo } from "./tasks.ts";
 
+type Link = { outcomeId: OutcomeId; linked: boolean };
+
 function visibleWork(
   tx: Transaction,
   caller: Caller,
   ofParent: SQL,
-  visibleLinks: readonly { outcomeId: OutcomeId; linked: boolean }[],
+  visibleLinks: readonly Link[],
 ): Promise<VisibleRequiredWork[]> {
   const everLinked = visibleLinks.map(({ outcomeId }) => outcomeId);
   const linked = visibleLinks.flatMap((link) =>
@@ -73,16 +77,42 @@ function visibleWork(
     );
 }
 
+function requiredWork(
+  db: Database,
+  authenticated: Caller,
+  ofParent: SQL,
+  linksSeenBy: (tx: Transaction, caller: Caller) => PromiseLike<Link[]>,
+  selection: RequiredWorkSelection,
+): Promise<RequiredWorkPage | null> {
+  return db.transaction(async (tx) => {
+    const caller = await callerInSnapshot(tx, authenticated);
+    if (!caller) return null;
+    const links = await linksSeenBy(tx, caller);
+    const { teamId, outcomeId } = selection;
+    const isLinked = links.some(
+      (link) => link.linked && link.outcomeId === outcomeId,
+    );
+    if (!links.length || (outcomeId && !isLinked)) return null;
+    if (teamId) {
+      const [team] = await tx
+        .select({ id: project.id })
+        .from(project)
+        .where(and(eq(project.id, teamId), readsTeam(caller, project.id)));
+      if (!team) return null;
+    }
+    const rows = await visibleWork(tx, caller, ofParent, links);
+    return requiredWorkPage(rows, selection);
+  }, readSnapshot);
+}
+
 export function listInitiativeTasks(
   db: Database,
   authenticated: Caller,
   id: InitiativeId,
   selection: RequiredWorkSelection,
 ): Promise<RequiredWorkPage | null> {
-  return db.transaction(async (tx) => {
-    const caller = await callerInSnapshot(tx, authenticated);
-    if (!caller) return null;
-    const links = await tx
+  const links = (tx: Transaction, caller: Caller) =>
+    tx
       .select({
         outcomeId: initiativeOutcome.outcomeId,
         linked: initiativeOutcome.linked,
@@ -99,20 +129,26 @@ export function listInitiativeTasks(
           canReadOutcome(caller, initiativeOutcome.outcomeId),
         ),
       );
-    const { teamId, outcomeId } = selection;
-    const isLinked = links.some(
-      (link) => link.linked && link.outcomeId === outcomeId,
-    );
-    if (!links.length || (outcomeId && !isLinked)) return null;
-    if (teamId) {
-      const [team] = await tx
-        .select({ id: project.id })
-        .from(project)
-        .where(and(eq(project.id, teamId), readsTeam(caller, project.id)));
-      if (!team) return null;
-    }
-    const ofInitiative = eq(requiredTask.initiativeId, id);
-    const rows = await visibleWork(tx, caller, ofInitiative, links);
-    return requiredWorkPage(rows, selection);
-  }, readSnapshot);
+  const ofInitiative = eq(requiredTask.initiativeId, id);
+  return requiredWork(db, authenticated, ofInitiative, links, selection);
+}
+
+export function listMilestoneTasks(
+  db: Database,
+  authenticated: Caller,
+  id: MilestoneId,
+  selection: RequiredWorkSelection,
+): Promise<RequiredWorkPage | null> {
+  const links = (tx: Transaction, caller: Caller) =>
+    tx
+      .select({
+        outcomeId: milestone.outcomeId,
+        linked: sql<boolean>`true`,
+      })
+      .from(milestone)
+      .where(
+        and(eq(milestone.id, id), canReadOutcome(caller, milestone.outcomeId)),
+      );
+  const ofMilestone = eq(requiredTask.milestoneId, id);
+  return requiredWork(db, authenticated, ofMilestone, links, selection);
 }

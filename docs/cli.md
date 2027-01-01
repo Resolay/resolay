@@ -22,7 +22,7 @@ printf '%s\n' \
   | jq -e 'select(.id == 2) | (.error == null and .result.isError != true)'
 ```
 
-## Views, projects, teams and initiatives
+## Views, projects, teams, initiatives and milestones
 
 These commands call the API with the same variables as [`resolay mcp`](mcp.md#over-stdio). `--help` after any of them prints the usage.
 
@@ -44,6 +44,11 @@ These commands call the API with the same variables as [`resolay mcp`](mcp.md#ov
 | `resolay initiative exclude ID TASK_ID`     | Excludes a task from an initiative.                                                      |
 | `resolay initiative create --project ID`    | Creates an initiative from JSON on standard input.                                       |
 | `resolay initiative update ID`              | Changes the fields in the JSON on standard input.                                        |
+| `resolay milestone list --project ID`       | Lists a project's milestones.                                                            |
+| `resolay milestone get ID`                  | Prints one milestone.                                                                    |
+| `resolay milestone create --project ID`     | Creates a milestone from JSON on standard input.                                         |
+| `resolay milestone update ID`               | Changes the fields in the JSON on standard input.                                        |
+| `resolay milestone tasks ID`                | Prints the counts and a page of the tasks that a milestone requires.                     |
 
 Add `--workspace` to a `view` command for [workspace views](api.md#workspace-views), which take no `--team`. Repeat `--state` for several states. `--archived` lists only archived projects. `--time-zone ZONE` sets the zone in which both `project` commands count overdue tasks.
 
@@ -52,6 +57,8 @@ Add `--workspace` to a `view` command for [workspace views](api.md#workspace-vie
 `initiative tasks` takes `--bucket` with the name of a count, and `--team` and `--project` with IDs. [Remaining work](api.md#remaining-work) explains the counts and when a list is complete.
 
 `initiative include` and `initiative exclude` need `--idempotency-key KEY` and `--if-match ETAG`, with the `etag` that `initiative task` prints. See [what can be changed](api.md#change-what-an-initiative-requires).
+
+`milestone create` and `milestone update` take the same two options as those of an initiative, with the `etag` that `milestone list` or `milestone get` prints. The JSON has the fields of a [milestone](api.md#milestones). `milestone tasks` takes `--bucket` and `--team`.
 
 Here `project` is a [project that teams share](api.md#projects-outcomes), which API version 1 names `outcome`. That version names a Team `project`, but the CLI names it `team`.
 
@@ -76,4 +83,4 @@ Reading needs the `read` scope and saving needs `tasks:write`. As [over MCP](mcp
 | 1    | Nothing          | One line of JSON with a `title`. A server's refusal prints its [problem](api.md#errors). |
 | 2    | Nothing          | Text that says what to fix. The CLI sent no request.                                     |
 
-`"result":"unknown"` in an error means the change may have been saved, and the CLI does not try again. This follows a lost answer, a `408`, a `5xx`, or `409 idempotency-key-in-use` while an earlier request with that key still runs. Repeat a create, an `initiative update`, `include` or `exclude` with the same key and input within 24 hours, and it is saved only once. Before you repeat a `view update`, get the view again. A `412` error for a view carries the current `version`, and `retryAfterSeconds` says how long to wait when the server gives a time.
+`"result":"unknown"` in an error means the change may have been saved, and the CLI does not try again. This follows a lost answer, a `408`, a `5xx`, or `409 idempotency-key-in-use` while an earlier request with that key still runs. Repeat a create, an `initiative update`, a `milestone update`, `include` or `exclude` with the same key and input within 24 hours, and it is saved only once. Before you repeat a `view update`, get the view again. A `412` error for a view carries the current `version`, and `retryAfterSeconds` says how long to wait when the server gives a time.

@@ -45,6 +45,7 @@ import { registerInitiativeTaskRoutes } from "./routes/initiative-tasks.ts";
 import { registerInitiativeRoutes } from "./routes/initiatives.ts";
 import { registerLabelRoutes } from "./routes/labels.ts";
 import { registerMcpRoutes } from "./routes/mcp.ts";
+import { registerMilestoneRoutes } from "./routes/milestones.ts";
 import { registerNotificationRoutes } from "./routes/notifications.ts";
 import {
   registerOAuthConsentRoute,
@@ -185,6 +186,7 @@ export function createApp(dependencies: AppDependencies) {
   registerInitiativeRoutes(app, dependencies);
   registerRequiredWorkRoutes(app, dependencies);
   registerInitiativeTaskRoutes(app, dependencies);
+  registerMilestoneRoutes(app, dependencies);
   registerStatusRoutes(app, dependencies);
   registerLabelRoutes(app, dependencies);
   registerTaskRoutes(app, dependencies);

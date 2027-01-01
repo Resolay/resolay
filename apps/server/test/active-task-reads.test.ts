@@ -48,6 +48,7 @@ const decisions = {
   listInitiativeTasks: "project",
   getInitiativeTask: "project",
   saveInitiativeTask: "write",
+  listMilestoneTasks: "project",
   getTask: "task",
   getTaskGraph: "task",
   getTaskTimeline: "task",
@@ -184,6 +185,15 @@ test("task reads match missing tasks during deletion and return the original byt
      ) insert into required_task(initiative_id, task_id, origin) select id, $4, 'initial' from plan`,
     [initiativeId, project.id, member.id, task.id],
   );
+  const milestoneId = randomUUID();
+  await w.pool.query(
+    `with plan as (
+       insert into milestone(id, outcome_id, name, target_on)
+       values ($1, $2, 'Beta', current_date) returning id
+     ) insert into required_task(milestone_id, outcome_id, task_id, origin)
+       select id, $2, $3, 'initial' from plan`,
+    [milestoneId, project.id, task.id],
+  );
   await commentOn(w, lead.credentials, task.id, "Ready");
   await act(w, member.credentials, "POST", "/api/v1/favorites", {
     type: "task",
@@ -241,7 +251,9 @@ test("task reads match missing tasks during deletion and return the original byt
               "{id}",
               path.startsWith("/api/v1/initiatives/")
                 ? initiativeId
-                : project.id,
+                : path.startsWith("/api/v1/milestones/")
+                  ? milestoneId
+                  : project.id,
             ) + query;
         const label = `${role} ${url}`;
         const before = await read(as, url);

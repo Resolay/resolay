@@ -13,7 +13,7 @@ ${commandUsage}
   resolay --help     Show this help.
   resolay --version  Show the version.
 
-The view, project, team and initiative commands print JSON.
+The view, project, team, initiative and milestone commands print JSON.
 "unreadableCount" in a page counts items that this version cannot read.
 The create and update commands read the fields to save as JSON from standard input.
 An error with "result":"unknown" means the change may have been saved. Repeat a
@@ -58,7 +58,7 @@ async function main(argv: readonly string[]): Promise<void> {
     process.stdout.write(usage);
     return;
   }
-  if (["view", "project", "team", "initiative"].includes(first)) {
+  if (["view", "project", "team", "initiative", "milestone"].includes(first)) {
     if (!argv.some(isHelp)) return runCommand(argv, process.env);
     process.stdout.write(usage);
     return;

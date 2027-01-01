@@ -38,6 +38,7 @@ import {
   initiativeTaskUsage,
 } from "./initiative-task-commands.ts";
 import { mcpClientOptionsFromEnv } from "./mcp-client.ts";
+import { milestoneCommands, milestoneUsage } from "./milestone-commands.ts";
 import {
   requiredWorkCommands,
   requiredWorkUsage,
@@ -54,7 +55,8 @@ export const commandUsage = `  resolay view list [--workspace | --team KEY] [--l
   resolay team get KEY
 ${initiativeUsage}
 ${requiredWorkUsage}
-${initiativeTaskUsage}`;
+${initiativeTaskUsage}
+${milestoneUsage}`;
 
 const createHeaders = createViewRoute.request.headers
   .required()
@@ -184,6 +186,7 @@ const commands = new Map<string, (args: string[]) => Call | Promise<Call>>([
   ...initiativeCommands,
   ...requiredWorkCommands,
   ...initiativeTaskCommands,
+  ...milestoneCommands,
 ]);
 
 function jsonLine(value: unknown): string {
