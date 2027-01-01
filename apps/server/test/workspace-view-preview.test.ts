@@ -57,7 +57,7 @@ async function label(w: Workspace, teamId?: string) {
   return (sent.body as { id: string }).id;
 }
 
-test("each condition includes or excludes matches across teams with the same status and label names", async () => {
+async function checkConditions(operator: "is" | "isNot") {
   const w = await setUpWorkspace();
   const lead = await addUser(w, "lead");
   const eng = await createProject(w, lead.credentials, "ENG");
@@ -124,23 +124,28 @@ test("each condition includes or excludes matches across teams with the same sta
     [is("pullRequest", "none"), ["Beta", "Gamma"]],
     [is("text", "Alpha"), ["Alpha"]],
   ];
+  const fields = new Set(cases.map(([condition]) => condition.field));
+  for (const field of fields) cases.push([is(field), []]);
   for (const [condition, matched] of cases) {
-    for (const operator of ["is", "isNot"]) {
-      for (const values of [condition.values, []]) {
-        const filter = [{ ...condition, operator, values }];
-        const shown = page(
-          await preview(w, lead.credentials, { filter }),
-        ).titles.sort();
-        expect(shown, JSON.stringify(filter)).toEqual(
-          all.filter(
-            (title) =>
-              (values.length > 0 && matched.includes(title)) ===
-              (operator === "is"),
-          ),
-        );
-      }
-    }
+    const filter = [{ ...condition, operator }];
+    const shown = page(
+      await preview(w, lead.credentials, { filter }),
+    ).titles.sort();
+    expect(shown, JSON.stringify(filter)).toEqual(
+      operator === "is"
+        ? matched
+        : all.filter((title) => !matched.includes(title)),
+    );
   }
+  return { w, lead, ops };
+}
+
+test("isNot excludes matches across teams with the same status and label names", async () => {
+  await checkConditions("isNot");
+});
+
+test("is includes matches across teams with the same status and label names", async () => {
+  const { w, lead, ops } = await checkConditions("is");
   expect(
     page(
       await preview(w, lead.credentials, {
