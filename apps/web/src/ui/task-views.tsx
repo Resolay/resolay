@@ -210,7 +210,7 @@ function focusAfterTheListMoves(
   return listUpdated;
 }
 
-function useFocusOnTheMovedRow(region: RefObject<HTMLElement | null>) {
+function useFocusOnTheMovedRow(region: Region, selection?: TaskSelection) {
   useRestoredRow(region);
   useLayoutEffect(() => {
     const container = region.current;
@@ -222,7 +222,15 @@ function useFocusOnTheMovedRow(region: RefObject<HTMLElement | null>) {
     };
   }, [region]);
   const active = document.activeElement;
-  const row = active?.closest("li") ?? null;
+  const fromClear =
+    active &&
+    selection?.clearButton.current === active &&
+    selection.ids?.size === 1 &&
+    selection.rows.length === 0;
+  const row =
+    (fromClear
+      ? region.current?.querySelector("li[data-selected]")
+      : active?.closest("li")) ?? null;
   const focused =
     region.current?.contains(row) &&
     row?.querySelector("a[data-row]")?.getAttribute("href");
@@ -235,6 +243,7 @@ function useFocusOnTheMovedRow(region: RefObject<HTMLElement | null>) {
       ? `button[aria-label=${CSS.escape(label)}]`
       : undefined;
   useLayoutEffect(() => {
+    if (fromClear && active.isConnected) return;
     if (focused && region.current && focusIsLost())
       focusTheTask(region.current, order, false, control);
   });
@@ -1313,6 +1322,7 @@ export function WriteProblem({ write }: { write: TaskWrite }) {
 type ViewProps = {
   groups: (TaskGroup<TaskRowData> & GroupDetails)[];
   presentation: TaskPresentation;
+  keepSelectionFocus?: boolean;
   empty?: ReactNode;
 };
 type GroupDetails = {
@@ -1373,6 +1383,7 @@ function useProgressiveLimit(
 export function TaskList({
   groups: latest,
   presentation,
+  keepSelectionFocus,
   empty,
   selected,
   move,
@@ -1412,7 +1423,7 @@ export function TaskList({
     presentation.workspace,
     peek.row?.task,
   );
-  useFocusOnTheMovedRow(listRef);
+  useFocusOnTheMovedRow(listRef, keepSelectionFocus ? selection : undefined);
   const headingLabel = useHeadingLabel();
   const rowsOf = (group: TaskGroup<TaskRowData>) => {
     const shown = group.rows.slice(0, Math.max(0, left));
@@ -1504,6 +1515,7 @@ export function TaskList({
 export function TaskBoard({
   groups: latest,
   presentation,
+  keepSelectionFocus,
   empty,
   onNewTaskIn,
 }: ViewProps & {
@@ -1539,7 +1551,7 @@ export function TaskBoard({
     peek.row?.task,
     true,
   );
-  useFocusOnTheMovedRow(boardRef);
+  useFocusOnTheMovedRow(boardRef, keepSelectionFocus ? selection : undefined);
   const [overflow, setOverflow] = useState({ start: false, end: false });
   const [drag, setDrag] = useState<BoardDrag | null>(null);
   const [moves, setMoves] = useState<Readonly<Record<string, string>>>({});
