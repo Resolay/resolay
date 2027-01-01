@@ -135,7 +135,9 @@ function LoadedOutcome({
   search: ProjectTaskSearch;
 }) {
   const { data: me } = useSuspenseQuery(meQuery);
-  const { data, error, refetch } = useQuery(outcomeQuery(me.id, id));
+  const { data, error, refetch, isFetching } = useQuery(
+    outcomeQuery(me.id, id),
+  );
   const online = useOnline();
   useEffect(() => {
     if (online && error && networkFailures.has(error)) void refetch();
@@ -153,6 +155,7 @@ function LoadedOutcome({
           <OutcomeDetail
             key={`${me.id}-${id}`}
             outcome={outcome}
+            detail={error ? "failed" : isFetching ? "reading" : "ready"}
             search={search}
           />
         </Suspense>
@@ -195,6 +198,10 @@ type Edit = {
   session?: ReturnType<typeof captureSession>;
   finish?: (error: Error | null) => void;
 };
+
+function editsTeams({ body }: Edit) {
+  return body.teamIds !== undefined || body.leadTeamId !== undefined;
+}
 
 type Picker =
   | "state"
@@ -365,11 +372,21 @@ function ProjectQuickFilters({
   );
 }
 
+function inTeamPicker(add: Element | null, target: EventTarget | null) {
+  if (!add || !(target instanceof Element)) return false;
+  const menu = target.closest('[role="menu"]');
+  return (
+    add.contains(target) || menu?.getAttribute("aria-labelledby") === add.id
+  );
+}
+
 function OutcomeDetail({
   outcome,
+  detail,
   search,
 }: {
   outcome: ShownOutcome;
+  detail: "failed" | "reading" | "ready";
   search: ProjectTaskSearch;
 }) {
   const teams = useSuspenseQuery(projectsQuery);
@@ -417,6 +434,28 @@ function OutcomeDetail({
   const properties = useRef<HTMLDivElement>(null);
   const addTeam = useRef<HTMLButtonElement>(null);
   const leadTeam = useRef<HTMLButtonElement>(null);
+  const lastChoice = useRef<{
+    id: ProjectId | undefined;
+    previous: ProjectId[];
+  } | null>(null);
+  const [teamMenuActive, setTeamMenuActive] = useState(false);
+  useLayoutEffect(() => {
+    const cancel = () => {
+      lastChoice.current = null;
+    };
+    const outside = ({ target }: Event) => {
+      if (!inTeamPicker(addTeam.current, target)) cancel();
+    };
+    const unsubscribe = router.subscribe("onBeforeNavigate", cancel);
+    document.addEventListener("focusin", outside, true);
+    document.addEventListener("pointerdown", outside, true);
+    return () => {
+      cancel();
+      unsubscribe();
+      document.removeEventListener("focusin", outside, true);
+      document.removeEventListener("pointerdown", outside, true);
+    };
+  }, [router]);
   const visibleIds = outcome.teams.map((team) => team.id);
   const teamChoices =
     teams.isError || teams.isFetching
@@ -470,7 +509,8 @@ function OutcomeDetail({
   };
   const edit = useMutation({
     scope: { id: outcome.id },
-    onMutate: () => {
+    onMutate: (change) => {
+      if (editsTeams(change)) lastChoice.current = null;
       setRemovalError(null);
       return { session: captureSession(queryClient) };
     },
@@ -586,11 +626,66 @@ function OutcomeDetail({
     setDateVersion(null);
     focusPageHeading();
   }, [locked, openPicker]);
+  const rememberChoice = () => {
+    if (addDisabled || (edit.isPending && editsTeams(edit.variables))) return;
+    lastChoice.current = {
+      id: teamChoices.length === 1 ? teamChoices[0]?.id : undefined,
+      previous: visibleIds,
+    };
+  };
+  useLayoutEffect(() => {
+    const choice = lastChoice.current;
+    if (!choice) return;
+    if (
+      locked ||
+      !online ||
+      detail === "failed" ||
+      teams.isError ||
+      focusAfter ||
+      choice.previous.some((id) => !visibleIds.includes(id))
+    ) {
+      lastChoice.current = null;
+      return;
+    }
+    if (detail === "reading" || teams.isFetching || edit.isPending) return;
+    if (!choice.id || !visibleIds.includes(choice.id)) {
+      const active = document.activeElement;
+      if (addDisabled || (!openPicker && active === document.body))
+        lastChoice.current = null;
+      else if (inTeamPicker(addTeam.current, active)) rememberChoice();
+      return;
+    }
+    if (
+      outcome.teamsUnread ||
+      teamChoices.length ||
+      !teams.data.some((team) => team.id === choice.id)
+    ) {
+      lastChoice.current = null;
+      return;
+    }
+    if (openPicker === "addTeam") {
+      setOpenPicker(null);
+      return;
+    }
+    if (teamMenuActive) return;
+    lastChoice.current = null;
+    if (openPicker || !document.activeElement?.matches("body, :disabled"))
+      return;
+    const remove = properties.current?.querySelector<HTMLButtonElement>(
+      `[data-remove="${choice.id}"]:enabled`,
+    );
+    if (
+      remove?.checkVisibility() &&
+      !remove.closest('[inert], [aria-hidden="true"]')
+    )
+      remove.focus({ preventScroll: true });
+  });
   const picker = (name: Picker) => ({
     open: !locked && openPicker === name,
     onOpenChange: (open: boolean) => {
       if (!(open ? !edit.isPending && !locked : openPicker === name)) return;
       if (open) (document.activeElement as HTMLElement).blur();
+      if (open && name === "addTeam") rememberChoice();
       setOpenPicker(open ? name : null);
       setDateVersion(open ? outcome.version : null);
     },
@@ -1071,12 +1166,25 @@ function OutcomeDetail({
               <MenuTrigger
                 {...menuTrigger}
                 ref={addTeam}
+                onFocus={rememberChoice}
+                onBlur={({ currentTarget }) => {
+                  const left = currentTarget !== document.activeElement;
+                  if (left && !currentTarget.disabled)
+                    lastChoice.current = null;
+                }}
                 disabled={addDisabled}
                 aria-label="Add team"
               >
                 + Add team
               </MenuTrigger>
-              <MenuContent align="start">
+              <MenuContent
+                align="start"
+                onFocus={() => setTeamMenuActive(true)}
+                onCloseAutoFocus={(event) => {
+                  if (event.defaultPrevented) lastChoice.current = null;
+                  setTeamMenuActive(false);
+                }}
+              >
                 {teamChoices.map((team) => (
                   <MenuItem
                     key={team.id}

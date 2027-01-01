@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import {
   archiveOutcomeRoute,
   createOutcomeRoute,
@@ -10,18 +11,36 @@ import {
   updateOutcomeRoute,
 } from "@resolay/schema";
 import { answered, returnToWindow, stopFollowingChanges } from "./api.ts";
+import { test } from "./empty-workspace.ts";
 import { confirmConversion } from "./input-method.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
-import { openSignedIn } from "./sign-in.ts";
+import { openSignedIn, openWithoutChanges } from "./sign-in.ts";
 import {
   expect,
   fetchFromItsOwnAddress,
   type Locator,
   type Page,
-  test,
+  type Route,
 } from "./test.ts";
+
+function requestGate() {
+  const released = Promise.withResolvers<void>();
+  let arrived = false;
+  const hold = async () => {
+    arrived = true;
+    const limit = AbortSignal.timeout(9_000);
+    await Promise.race([released.promise, once(limit, "abort")]);
+    limit.throwIfAborted();
+  };
+  return {
+    hold,
+    pass: (route: Route) => hold().then(() => route.fallback()),
+    release: released.resolve,
+    reached: () => expect.poll(() => arrived).toBe(true),
+  };
+}
 
 async function tabTo(page: Page, target: Locator) {
   for (let attempt = 0; attempt < 100; attempt++) {
@@ -653,6 +672,255 @@ test.describe("with the service worker blocked", () => {
     await expect(description).toHaveText("Unfinished description");
     expect(patches).toEqual([{ teamIds: [lead.id] }]);
   });
+
+  const retry = "the menu during a title save";
+  const pending = "Add team during a directory refresh";
+  const controls = ["Add team", "the menu item", "Target date"];
+  const emptyMenu = "the empty menu before Escape during a directory refresh";
+  const transfer = "Add team before Target date takes and releases focus";
+  const early = "Add team after Escape during a title save";
+  const held = "the empty menu before Escape with both reads held";
+  const tab = "Add team first reached by Tab during a title save";
+  for (const focus of [
+    ...controls,
+    retry,
+    pending,
+    emptyMenu,
+    transfer,
+    early,
+    held,
+    tab,
+  ]) {
+    test(`another reader adds the last team while focus is on ${focus}`, async ({
+      page,
+      context,
+      emptyInstance: { listenUrl },
+    }) => {
+      const { api, project: lead } = await workspace(listenUrl);
+      const extra = await api.request(createProjectRoute, {
+        body: { key: `L${uniqueSuffix().toUpperCase()}`, name: "Spare" },
+      });
+      const reader = await newReader(api, lead, undefined, listenUrl);
+      const other = await newReader(api, lead, undefined, listenUrl);
+      for (const { user } of [reader, other])
+        await api.request(setProjectMemberRoute, {
+          params: { key: extra.key, actorId: user.id },
+          body: { role: "member" },
+        });
+      const project = await other.api.request(createOutcomeRoute, {
+        body: {
+          name: "Shared project",
+          leadTeamId: lead.id,
+          description: "Project details.\n\n".repeat(60),
+        },
+      });
+      const url = new URL(`/project/${project.id}`, listenUrl).href;
+      const writes: string[] = [];
+      page.on("request", (request) => {
+        if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method()))
+          writes.push(request.url());
+      });
+      const add = page.getByRole("button", { name: "Add team" });
+      const target = page.getByRole("button", { name: /^Target date:/ });
+      const remove = page.getByRole("button", { name: `Remove ${extra.name}` });
+      const path = new RegExp(`/outcomes/${project.id}$`);
+      const position = () => page.evaluate(() => [scrollX, scrollY]);
+      const addElsewhere = () =>
+        other.api.request(updateOutcomeRoute, {
+          params: { id: project.id },
+          body: { teamIds: [lead.id, extra.id] },
+        });
+      const checkFocus = async (before: number[]) => {
+        await expect(page.getByRole("menu")).toHaveCount(0);
+        await expect(add).toBeDisabled();
+        await expect(remove).toBeVisible();
+        await expect(remove).toBeEnabled();
+        if (focus === transfer)
+          await expect(page.locator("body")).toBeFocused();
+        else
+          await expect(focus === "Target date" ? target : remove).toBeFocused();
+        await expect(page).toHaveURL(url);
+        expect(await position()).toEqual(before);
+        await expectNoHorizontalScroll(page);
+      };
+      const saving = focus === retry || focus === early || focus === tab;
+      const escaping = focus === emptyMenu || focus === held;
+      if (saving || focus === pending || escaping || focus === transfer) {
+        const changes = requestGate();
+        const first = requestGate();
+        const second = requestGate();
+        try {
+          await page.route(/\/events\?.*changesOnly=true/, changes.pass);
+          await openSignedIn(page, reader.api, url);
+          await expect(add).toBeEnabled();
+          const before = await position();
+          const moves = await page.evaluateHandle((id) => {
+            const count = { value: 0 };
+            document.addEventListener("focusin", ({ target }) => {
+              if (target instanceof HTMLElement && target.dataset.remove === id)
+                count.value++;
+            });
+            return count;
+          }, extra.id);
+          if (saving) {
+            const patches = outcomePatches(page, project.id);
+            let attempt = 0;
+            await page.route(path, async (route) => {
+              if (route.request().method() !== "PATCH") return route.fallback();
+              if (++attempt === 1) return first.pass(route);
+              const response = await fetchFromItsOwnAddress(route, context);
+              await second.hold();
+              await route.fulfill({ response });
+            });
+            await page.getByLabel("Project name").fill("Renamed");
+            if (focus === tab) {
+              await page.keyboard.press("Tab");
+              await first.reached();
+              await expect(add).toHaveAttribute("aria-busy", "true");
+              await expect(add).not.toBeFocused();
+              await tabTo(page, add);
+            } else {
+              await add.click();
+              await first.reached();
+              await expect(page.getByRole("menuitem")).toHaveCount(1);
+              if (focus === early) {
+                await expect(page.getByRole("menu")).toBeFocused();
+                await page.keyboard.press("Escape");
+              }
+            }
+            if (focus !== retry) {
+              await expect(page.getByRole("menu")).toHaveCount(0);
+              await expect(add).toBeFocused();
+              await expect(add).toHaveJSProperty("disabled", false);
+              await expect(add).toHaveAttribute("aria-busy", "true");
+            }
+            await addElsewhere();
+            const conflict = answered(page, "PATCH", path);
+            const read = answered(page, "GET", path);
+            first.release();
+            expect((await conflict).status()).toBe(412);
+            expect((await read).status()).toBe(200);
+            await second.reached();
+            const chip = page.locator(`[data-remove="${extra.id}"]`);
+            await expect(chip).toBeDisabled();
+            expect(await moves.jsonValue()).toEqual({ value: 0 });
+            const saved = answered(page, "PATCH", path);
+            const fresh = answered(page, "GET", path);
+            second.release();
+            expect((await saved).status()).toBe(200);
+            const response = await fresh;
+            expect(response.status()).toBe(200);
+            expect((await response.json()).name).toBe("Renamed");
+            expect(patches).toEqual(Array(2).fill({ name: "Renamed" }));
+            await expect(add).toHaveAttribute("aria-busy", "false");
+          } else {
+            await target.press("Tab");
+            await expect(add).toBeFocused();
+            if (escaping) {
+              await page.keyboard.press("Enter");
+              const item = page.getByRole("menuitem");
+              await expect(item).toHaveCount(1);
+              await expect(item).toHaveAccessibleName(
+                `${extra.name} (${extra.key})`,
+              );
+              await expect(item).toBeFocused();
+            }
+            await addElsewhere();
+            await page.route(
+              (u) => u.pathname === "/api/v1/projects",
+              first.pass,
+            );
+            await page.route((u) => path.test(u.pathname), second.pass);
+            const now = await page.evaluate(() => Date.now());
+            await page.clock.setFixedTime(now + 31_000);
+            const teams = answered(page, "GET", /\/projects$/);
+            const fresh = answered(page, "GET", path);
+            await returnToWindow(page);
+            await Promise.all([first.reached(), second.reached()]);
+            if (escaping) {
+              const chip = page.locator(`[data-remove="${extra.id}"]`);
+              if (focus === emptyMenu) {
+                second.release();
+                const response = await fresh;
+                expect(response.status()).toBe(200);
+                expect((await response.json()).teams).toContainEqual(
+                  expect.objectContaining({ id: extra.id }),
+                );
+                await expect(chip).toBeVisible();
+              } else {
+                await expect(chip).toHaveCount(0);
+              }
+              const trigger = page.locator('[aria-label="Add team"]');
+              await expect(trigger).toBeDisabled();
+              const menu = page.getByRole("menu");
+              await expect(menu.getByRole("menuitem")).toHaveCount(0);
+              await expect(menu).toBeFocused();
+              await page.keyboard.press("Escape");
+              await expect(menu).toHaveCount(0);
+              await expect(page.locator("body")).toBeFocused();
+              expect(await moves.jsonValue()).toEqual({ value: 0 });
+            }
+            await expect(add).toBeDisabled();
+            if (focus === transfer) {
+              await target.focus();
+              await expect(target).toBeFocused();
+              await target.blur();
+              await expect(page.locator("body")).toBeFocused();
+            }
+            first.release();
+            expect((await teams).status()).toBe(200);
+            if (focus !== emptyMenu) {
+              await expect(add).toBeEnabled();
+              await expect(remove).toHaveCount(0);
+              second.release();
+              expect((await fresh).status()).toBe(200);
+            }
+          }
+          await checkFocus(before);
+          expect(await moves.jsonValue()).toEqual({
+            value: focus === transfer ? 0 : 1,
+          });
+          expect(writes).toHaveLength(saving ? 2 : 0);
+        } finally {
+          first.release();
+          second.release();
+          changes.release();
+        }
+        return;
+      }
+      await openWithoutChanges(page, reader.api, url);
+      await expect(add).toBeEnabled();
+      await expect(remove).toHaveCount(0);
+      await target.focus();
+      await page.keyboard.press("Tab");
+      await expect(add).toBeFocused();
+      if (focus === "the menu item") {
+        await page.keyboard.press("Enter");
+        const item = page.getByRole("menuitem");
+        await expect(item).toHaveCount(1);
+        await expect(item).toHaveAccessibleName(`${extra.name} (${extra.key})`);
+        await expect(item).toBeFocused();
+      } else if (focus === "Target date") {
+        await page.keyboard.press("Shift+Tab");
+        await expect(target).toBeFocused();
+      } else {
+        await page.evaluate(() => scrollTo(0, innerHeight));
+        await expect(add).not.toBeInViewport();
+        await expect(add).toBeFocused();
+      }
+      const before = await position();
+      await addElsewhere();
+      const fresh = answered(page, "GET", path);
+      await returnToWindow(page);
+      const response = await fresh;
+      expect(response.status()).toBe(200);
+      expect((await response.json()).teams).toContainEqual(
+        expect.objectContaining({ id: extra.id }),
+      );
+      await checkFocus(before);
+      expect(writes).toEqual([]);
+    });
+  }
 
   test("adding the last possible team focuses a working control", async ({
     page,

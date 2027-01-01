@@ -192,6 +192,21 @@ export const inventory = {
     actions: ["receiveAnswer", "loadMarkdown", "focusTitle"],
     invariants: ["focusFollowsTheLatestAction"],
   },
+  "team-picker-focus": {
+    actions: [
+      "refresh",
+      "saveTitle",
+      "tabToAdd",
+      "pressEscape",
+      "conflict412",
+      "receiveDirectory",
+      "receiveDetail",
+      "finishRetry",
+      "transfer",
+      "blurOther",
+    ],
+    invariants: ["teamPickerFocus"],
+  },
   "inbox-pager-focus": {
     actions: ["moveFocus", "archiveNeighbor", "receiveList", "activate"],
     invariants: ["pagerRespectsFocusAndDestination"],
@@ -1114,6 +1129,11 @@ export const checks = {
     minimumStates: 8,
     singleWorker: true,
   },
+  "formal/team-picker-focus.tla.ts": {
+    inventory: inventory["team-picker-focus"],
+    minimumStates: 30,
+    singleWorker: true,
+  },
   "formal/inbox-pager-focus.tla.ts": {
     inventory: inventory["inbox-pager-focus"],
     minimumStates: 51,
@@ -1964,6 +1984,21 @@ export const checks = {
     "focusFollowsTheLatestAction",
     "focusTitle",
     valueIs("focus", "target"),
+  ),
+  "formal/mutants/team-picker-focus-early-clear.tla.ts": mutant(
+    "team-picker-focus",
+    "teamPickerFocus",
+    'refresh("menu") pressEscape receiveDirectory receiveDetail',
+    describes("Escape cleared the marker", (_last, _before, steps) => {
+      const armed = field(steps[1], "marker") === true;
+      const cleared = field(steps[2], "marker") === false;
+      return steps.length === 5 && armed && cleared;
+    }),
+    valueIs("owner", "picker"),
+    valueIs("directoryReady", true),
+    valueIs("detail", "added"),
+    valueIs("focus", "body"),
+    valueIs("moves", 0),
   ),
   "formal/mutants/inbox-pager-focus-native-disabled.tla.ts": mutant(
     "inbox-pager-focus",
