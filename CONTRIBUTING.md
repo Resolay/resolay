@@ -101,6 +101,13 @@ The docs check writes the same git-ignored build output as running that command 
 
 The comment lint allows two directives: `@ts-expect-error` with a reason, and `biome-ignore`.
 
+- Keep abstractions that isolate an external boundary or share behavior across current callers. Inline pass-through wrappers and remove extension points with no current use.
+- Return early for guard conditions, combine branches that do the same work, and remove fallbacks that validated inputs cannot reach.
+- Validate `unknown` inputs at the boundary and let narrowing establish their types. Model mutually exclusive states, results, and events with discriminated unions that require the fields each variant uses.
+- Handle each variant explicitly and use a `never` check to catch missing cases when a variant is added.
+- Compare nonblank production lines and branch counts before and after with the same scope and counting rules. Include moved code and extracted helpers in the totals.
+- In a refactor, preserve observable behavior and existing test assertions. Run the tests that cover the affected behavior.
+
 ## Pull requests
 
 - Say in the description what behavior the pull request changes. Reviewers read the description to learn what users and API clients will see, so name each changed route, field, command, and setting.
