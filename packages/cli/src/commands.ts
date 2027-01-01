@@ -52,6 +52,15 @@ const paging = { limit: text, cursor: text };
 
 function argumentsOf<const Config extends ParseArgsConfig>(config: Config) {
   try {
+    const given = new Set<string>();
+    const { tokens = [] } = parseArgs({ ...config, tokens: true });
+    for (const token of tokens) {
+      if (token.kind !== "option") continue;
+      const { name } = token;
+      if (given.has(name) && !config.options?.[name]?.multiple)
+        throw new UsageError(`Pass --${name} once.`);
+      given.add(name);
+    }
     return parseArgs(config);
   } catch (error) {
     if (!(error instanceof TypeError)) throw error;

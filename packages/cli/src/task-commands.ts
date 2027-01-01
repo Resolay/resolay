@@ -41,9 +41,14 @@ const options: NonNullable<ParseArgsConfig["options"]> = Object.fromEntries(
   Object.entries(filters.shape).map(([field, filter]) => {
     const isFlag = filter.safeParse("true").data === true;
     const type = isFlag ? "boolean" : "string";
-    return [optionOf(field), { type, multiple: field === "statusType" }];
+    const input = z.toJSONSchema(filter, { io: "input" });
+    const accepted = [input, ...(input.anyOf ?? [])];
+    const multiple = accepted.some(({ type }) => type === "array");
+    return [optionOf(field), { type, multiple }];
   }),
 );
+
+export { options as taskListOptions };
 
 function listTasks(args: string[]): Call {
   const { values } = argumentsOf({ args, options, allowNegative: true });

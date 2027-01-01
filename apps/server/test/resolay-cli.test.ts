@@ -22,6 +22,10 @@ import {
 } from "@resolay/schema";
 import { describe, expect, onTestFinished, test } from "vitest";
 import { commandNames } from "../../../packages/cli/src/commands.ts";
+import {
+  taskListOptions,
+  taskUsage,
+} from "../../../packages/cli/src/task-commands.ts";
 import { operationsNoStepRequests } from "../../../packages/mcp/test/operations-no-step-requests.ts";
 import { lockUserAccount } from "../src/db/locks.ts";
 import { type Credentials, listen, send } from "./client.ts";
@@ -746,6 +750,7 @@ describe("reading tasks", { timeout: 60_000 }, () => {
       const found = listed.data.map((task) => Reflect.get(task, "title"));
       expect(found.sort(), query).toEqual(titles);
     }
+    await api(mia.as, "tasks?priority=1&priority=2", 400);
   });
 
   test.each([
@@ -761,6 +766,12 @@ describe("reading tasks", { timeout: 60_000 }, () => {
     expect(last.nextCursor).toBeNull();
     const all = await api(mia.as, path);
     expect([...first.data, ...last.data]).toEqual(all.data);
+  });
+
+  test("the usage of task list names every option that the API schema gives", () => {
+    const [usage = ""] = taskUsage.split("resolay task get");
+    const named = usage.replaceAll("[no-]", "").match(/(?<=--)[a-z-]+/g);
+    expect(named?.sort()).toEqual(Object.keys(taskListOptions).sort());
   });
 
   test("a hidden task fails like an unknown one, and a revoked token like in the API", async () => {
@@ -793,6 +804,14 @@ describe("reading tasks", { timeout: 60_000 }, () => {
     [["comment", "list", ".."], "at ref"],
     [["task", "list", "--team", "eng"], "at team"],
     [["whoami", "extra"], "whoami extra"],
+    [["task", "list", "--priority", "1", "--priority", "2"], "--priority once"],
+    [["task", "list", "--open", "--no-open"], "--open once"],
+    [
+      ["task", "get", "ENG-1", "--include=relay", "--include=graph"],
+      "--include",
+    ],
+    [["comment", "list", "ENG-1", "--type=a", "--type=b"], "--type once"],
+    [["view", "list", "--team", "ENG", "--team", "OPS"], "--team once"],
   ])("%j is refused before any request and names %s", (args, named) => {
     const ran = run(args);
     expect(ran).toMatchObject({ status: 2, stdout: "" });

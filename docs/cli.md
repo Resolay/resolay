@@ -41,7 +41,7 @@ These commands call the API with the same variables as [`resolay mcp`](mcp.md#ov
 | `resolay team list`                         | Lists the teams you have joined.                                                         |
 | `resolay team get KEY`                      | Prints one team. A key it used before also works.                                        |
 
-`TASK` is an identifier such as `ENG-42` or a task ID. `task list` takes the query parameters of `GET /api/v1/tasks` in the [OpenAPI document](api.md#openapi-document), written like `--updated-after`. `--team KEY` picks a team and `--project ID` a project, or `none` for tasks without one. Repeat `--status-type` for several types. `--open`, `--blocked` and `--waiting` also have a negative form such as `--no-open`. This lists the open tasks that are with the caller:
+`TASK` is an identifier such as `ENG-42` or a task ID. `task list` takes the query parameters of `GET /api/v1/tasks` in the [OpenAPI document](api.md#openapi-document), written like `--updated-after`. `--team KEY` picks a team and `--project ID` a project, or `none` for tasks without one. Repeat `--status-type` for several types. An option that takes one value is refused when you give it twice. `--open`, `--blocked` and `--waiting` also have a negative form such as `--no-open`. This lists the open tasks that are with the caller:
 
 ```sh
 resolay task list --holder me --open
