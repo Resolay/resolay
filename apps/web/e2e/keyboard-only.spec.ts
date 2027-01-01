@@ -390,6 +390,15 @@ test("the first Tab shows Skip to main content and Enter focuses main; Tab reach
     await expect(link).toHaveAttribute("aria-current", "page");
     await keys.expectFocusOn(link);
   }
+  await keys.tabTo(teamActions);
+  await keys.press("Enter");
+  await keys.stepTo(
+    "ArrowDown",
+    keys.screen.getByRole("menuitem", { name: "Members", exact: true }),
+  );
+  await keys.press("Enter");
+  await keys.expectAt(`/teams/${world.project.key}/members`);
+  await keys.expectFocusOn(teamActions);
   const teamViews = nav
     .getByRole("list", { name: world.project.name, exact: true })
     .getByRole("link", { name: "Views", exact: true });
