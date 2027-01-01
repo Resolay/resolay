@@ -47,29 +47,97 @@ function describe(changes: unknown) {
   return describeChange(TaskChanges.parse(changes), names);
 }
 
-test("a new task reads as created, with its first assignee and delegate", () => {
-  expect(
-    describe({
+const linked = "https://github.com/acme/web/pull/128";
+
+test.each<[string[], unknown]>([
+  [
+    [
+      "created the task",
+      "assigned the task to Ada",
+      "delegated the task to Bob",
+    ],
+    {
       title: { from: null, to: "Ship it" },
       statusId: { from: null, to: todo },
       assigneeId: { from: null, to: ada },
       delegateId: { from: null, to: bob },
-    }),
-  ).toEqual([
-    "created the task",
-    "assigned the task to Ada",
-    "delegated the task to Bob",
-  ]);
-});
-
-test("a new task without a holder reads as created only", () => {
-  expect(
-    describe({
+    },
+  ],
+  [
+    ["created the task"],
+    {
       title: { from: null, to: "Ship it" },
       assigneeId: { from: null, to: null },
       delegateId: { from: null, to: null },
-    }),
-  ).toEqual(["created the task"]);
+    },
+  ],
+  [
+    ["moved the task from Todo to Done"],
+    { statusId: { from: todo, to: done } },
+  ],
+  [
+    ["added the label Web", "removed the label API"],
+    { labelIds: { from: [api], to: [web] } },
+  ],
+  [
+    [
+      "renamed the task to “New”",
+      "set the priority to High",
+      "removed the due date",
+    ],
+    {
+      title: { from: "Old", to: "New" },
+      priority: { from: 0, to: 2 },
+      dueOn: { from: "2026-12-31", to: null },
+    },
+  ],
+  [
+    [
+      "moved the task from ENG-1 to OPS-3",
+      "moved the task from Todo to Done",
+      "removed the label API",
+    ],
+    {
+      projectId: { from: eng, to: ops },
+      identifier: { from: "ENG-1", to: "OPS-3" },
+      statusId: { from: todo, to: done },
+      labelIds: { from: [api], to: [] },
+    },
+  ],
+  [
+    ["moved the task from ENG-1 to OPS-3"],
+    {
+      projectId: { from: eng, to: ops },
+      identifier: { from: "ENG-1", to: "OPS-3" },
+      statusId: { from: todo, to: todoElsewhere },
+    },
+  ],
+  [
+    ["archived the task"],
+    { archivedAt: { from: null, to: "2026-12-06T09:00:00Z" } },
+  ],
+  [
+    ["restored the task"],
+    { archivedAt: { from: "2026-12-06T09:00:00Z", to: null } },
+  ],
+  [
+    ["added the task to project Launch"],
+    { outcomeId: { from: null, to: visibleOutcome } },
+  ],
+  [
+    ["removed the task from project Launch"],
+    { outcomeId: { from: visibleOutcome, to: null } },
+  ],
+  [
+    ["removed the task from a project", "added the task to project Launch"],
+    { outcomeId: { from: hiddenOutcome, to: visibleOutcome } },
+  ],
+  [["linked acme/web#128"], { pullRequest: { from: null, to: linked } }],
+  [["unlinked acme/web#128"], { pullRequest: { from: linked, to: null } }],
+  [["followed acme/web#128"], { pullRequest: { from: linked, to: linked } }],
+  [["linked a pull request"], { pullRequest: { from: null, to: "elsewhere" } }],
+])("says %j", (sentences, changes) => {
+  expect(describe(changes)).toEqual(sentences);
 });
 
 test("a hand-back names the assignee as the one who gets the task", () => {
@@ -79,82 +147,6 @@ test("a hand-back names the assignee as the one who gets the task", () => {
       { ...names, actorId: bob },
     ),
   ).toEqual(["handed the task back to the assignee"]);
-});
-
-test("a status move names both statuses", () => {
-  expect(describe({ statusId: { from: todo, to: done } })).toEqual([
-    "moved the task from Todo to Done",
-  ]);
-});
-
-test("label changes name each added and removed label", () => {
-  expect(describe({ labelIds: { from: [api], to: [web] } })).toEqual([
-    "added the label Web",
-    "removed the label API",
-  ]);
-});
-
-test("one write that changes several fields reads as several sentences", () => {
-  expect(
-    describe({
-      title: { from: "Old", to: "New" },
-      priority: { from: 0, to: 2 },
-      dueOn: { from: "2026-12-31", to: null },
-    }),
-  ).toEqual([
-    "renamed the task to “New”",
-    "set the priority to High",
-    "removed the due date",
-  ]);
-});
-
-test("a move to another project names the old and the new identifier", () => {
-  expect(
-    describe({
-      projectId: { from: eng, to: ops },
-      identifier: { from: "ENG-1", to: "OPS-3" },
-      statusId: { from: todo, to: done },
-      labelIds: { from: [api], to: [] },
-    }),
-  ).toEqual([
-    "moved the task from ENG-1 to OPS-3",
-    "moved the task from Todo to Done",
-    "removed the label API",
-  ]);
-});
-
-test("a move into the status of the same name reads as the move only", () => {
-  expect(
-    describe({
-      projectId: { from: eng, to: ops },
-      identifier: { from: "ENG-1", to: "OPS-3" },
-      statusId: { from: todo, to: todoElsewhere },
-    }),
-  ).toEqual(["moved the task from ENG-1 to OPS-3"]);
-});
-
-test("archive and restore read as such", () => {
-  expect(
-    describe({ archivedAt: { from: null, to: "2026-12-06T09:00:00Z" } }),
-  ).toEqual(["archived the task"]);
-  expect(
-    describe({ archivedAt: { from: "2026-12-06T09:00:00Z", to: null } }),
-  ).toEqual(["restored the task"]);
-});
-
-test("project history names visible projects and keeps hidden projects anonymous", () => {
-  expect(describe({ outcomeId: { from: null, to: visibleOutcome } })).toEqual([
-    "added the task to project Launch",
-  ]);
-  expect(describe({ outcomeId: { from: visibleOutcome, to: null } })).toEqual([
-    "removed the task from project Launch",
-  ]);
-  expect(
-    describe({ outcomeId: { from: hiddenOutcome, to: visibleOutcome } }),
-  ).toEqual([
-    "removed the task from a project",
-    "added the task to project Launch",
-  ]);
 });
 
 test("a dependency names a task the page knows by its identifier, and any other as a task", () => {
@@ -172,22 +164,6 @@ test("a dependency names a task the page knows by its identifier, and any other 
   ).toEqual([
     "made ENG-7 wait for the task",
     "stopped a task from waiting for the task",
-  ]);
-});
-
-test("a pull request reads as linked or unlinked, by its repository and number", () => {
-  const url = "https://github.com/acme/web/pull/128";
-  expect(describe({ pullRequest: { from: null, to: url } })).toEqual([
-    "linked acme/web#128",
-  ]);
-  expect(describe({ pullRequest: { from: url, to: null } })).toEqual([
-    "unlinked acme/web#128",
-  ]);
-  expect(describe({ pullRequest: { from: url, to: url } })).toEqual([
-    "followed acme/web#128",
-  ]);
-  expect(describe({ pullRequest: { from: null, to: "elsewhere" } })).toEqual([
-    "linked a pull request",
   ]);
 });
 
