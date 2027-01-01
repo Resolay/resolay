@@ -32,7 +32,7 @@ import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { openSignedIn } from "./sign-in.ts";
-import { expect, fetchFromItsOwnAddress, test } from "./test.ts";
+import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 
 test.use({ serviceWorkers: "block" });
@@ -1753,5 +1753,136 @@ test("workspace history returns to the opened task and its scroll position", asy
   await atPosition({
     top: Math.min(later.top, limit.top),
     left: Math.min(later.left, limit.left),
+  });
+});
+
+test.describe("while a workspace filter is saving", () => {
+  const openFilter = async (page: Page) => {
+    const { api } = await workspace();
+    const key = `V${uniqueSuffix().toUpperCase()}`;
+    const team = await api.request(createProjectRoute, {
+      body: { name: "Harbor", key, visibility: "private" },
+    });
+    const reader = await newReader(api, team);
+    const { task } = await api.request(createTaskRoute, {
+      body: { projectId: team.id, title: "Check the lantern", priority: 2 },
+    });
+    const { id } = await reader.api.request(createWorkspaceViewRoute, {
+      body: { name: "Harbor work" },
+    });
+    const view = `/views/${id}`;
+    const write = updateWorkspaceViewRoute.path.replace("{id}", id);
+    const save = page.getByRole("button", { name: "Save", exact: true });
+    const link = page.getByRole("link", { name: task.title });
+    const choose = async (name: string) => {
+      await page.getByRole("button", { name: "Filter", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Priority" }).hover();
+      await page.getByRole("menuitemcheckbox", { name }).click();
+      await page.keyboard.press("Escape");
+      await expect(save).toBeVisible();
+    };
+    const hold = async (path: string, method: string) => {
+      const held = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      await page.route(`**${path}`, async (route) => {
+        if (route.request().method() !== method) return route.fallback();
+        const response = await fetchFromItsOwnAddress(route, page.context());
+        held.resolve();
+        await release.promise;
+        await route.fulfill({ response });
+      });
+      return { held: held.promise, release: release.resolve };
+    };
+    const saveDuring = async (act: () => Promise<void>) => {
+      const { held, release } = await hold(write, "PATCH");
+      try {
+        await save.click();
+        await held;
+        await act();
+      } finally {
+        release();
+      }
+      await page.getByRole("button", { name: "View options" }).click();
+      await expect(
+        page.getByRole("menuitem", { name: "Rename…" }),
+      ).toBeEnabled();
+      await page.keyboard.press("Escape");
+    };
+    await openSignedIn(page, reader.api, view);
+    await choose("High");
+    const draft = page.url();
+    return { choose, draft, hold, link, save, saveDuring, task, key, view };
+  };
+  let at: Awaited<ReturnType<typeof openFilter>>;
+  test.beforeEach(async ({ page }) => {
+    at = await openFilter(page);
+  });
+
+  test("newer layout and grouping stay", async ({ page }) => {
+    await at.saveDuring(async () => {
+      for (const name of ["List", "Team"]) {
+        const option = page.getByRole("link", { name, exact: true });
+        await option.click();
+        await expect(option).toHaveAttribute("aria-current", "page");
+      }
+    });
+    const group = page.getByRole("region", { name: `${at.key} · Harbor` });
+    for (const reload of [false, true]) {
+      if (reload) await page.reload();
+      await expect(page).toHaveURL(`${at.view}?layout=list&group=team`);
+      await expect(group.filter({ has: at.link })).toBeVisible();
+      await expect(page.getByRole("region", { name: "Board" })).toHaveCount(0);
+      await expect(at.save).toHaveCount(0);
+    }
+  });
+
+  test("Back to the saved entry clears its draft", async ({ page }) => {
+    await at.saveDuring(async () => {
+      await page.getByRole("link", { name: "List", exact: true }).click();
+      await expect(page).not.toHaveURL(at.draft);
+      await page.goBack();
+      await expect(page).toHaveURL(at.draft);
+    });
+    await expect(page).toHaveURL(at.view);
+  });
+
+  test("another entry with the same address stays", async ({ page }) => {
+    await page.getByRole("button", { name: "Reset", exact: true }).click();
+    await expect(page).toHaveURL(at.view);
+    await at.choose("High");
+    await at.saveDuring(async () => {
+      for (const address of [at.view, at.draft]) {
+        await page.goBack();
+        await expect(page).toHaveURL(address);
+      }
+    });
+    await expect(page).toHaveURL(at.draft);
+  });
+
+  test("a newer filter stays", async ({ page }) => {
+    await at.choose("Medium");
+    await expect(page).not.toHaveURL(at.draft);
+    const newer = page.url();
+    await page.goBack();
+    await expect(page).toHaveURL(at.draft);
+    await at.saveDuring(async () => {
+      await page.goForward();
+      await expect(page).toHaveURL(newer);
+    });
+    await expect(page).toHaveURL(newer);
+    await expect(at.save).toBeEnabled();
+  });
+
+  test("a task that is loading still opens", async ({ page }) => {
+    const path = `/api/v1/tasks/${at.task.identifier}?*`;
+    const { held, release } = await at.hold(path, "GET");
+    await at.saveDuring(async () => {
+      await at.link.click();
+      await held;
+    });
+    release();
+    await expect(
+      page.getByRole("textbox", { name: "Task title" }),
+    ).toBeVisible();
   });
 });
