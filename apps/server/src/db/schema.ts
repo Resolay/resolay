@@ -1774,6 +1774,35 @@ export const scopeDecision = pgTable(
   ],
 );
 
+export const outcomeDecision = pgTable(
+  "outcome_decision",
+  {
+    outcomeId: uuid()
+      .notNull()
+      .references(() => outcome.id, { onDelete: "cascade" })
+      .$type<OutcomeId>(),
+    itemId: uuid().notNull(),
+    version: integer().notNull().$type<1 | 2>(),
+    predecessor: integer().generatedAlwaysAs(sql`nullif(version - 1, 0)`),
+    body: text().notNull(),
+    actorId: uuid()
+      .notNull()
+      .references(() => actor.id)
+      .$type<ActorId>(),
+    createdAt: instant().notNull().default(sql`clock_timestamp()`),
+  },
+  (t) => [
+    primaryKey({ columns: [t.outcomeId, t.itemId, t.version] }),
+    foreignKey({
+      name: "outcome_decision_predecessor",
+      columns: [t.outcomeId, t.itemId, t.predecessor],
+      foreignColumns: [t.outcomeId, t.itemId, t.version],
+    }),
+    check("outcome_decision_version", sql`${t.version} IN (1, 2)`),
+    check("outcome_decision_body", sql`${t.body} ~ '[^[:space:]]'`),
+  ],
+);
+
 export const taskChange = pgTable(
   "task_change",
   {
