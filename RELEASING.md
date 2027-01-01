@@ -39,13 +39,13 @@ Publishing runs one job at a time, with room for up to 100 pending publish jobs.
 
 ## Images
 
-| Tag                                     | Pushed by      | Points to                         |
-| --------------------------------------- | -------------- | --------------------------------- |
-| `ghcr.io/resolay/resolay:X.Y.Z`         | a release tag  | that release                      |
-| `ghcr.io/resolay/resolay:X.Y`           | a release tag  | the newest patch of `X.Y`         |
-| `ghcr.io/resolay/resolay:latest`        | a release tag  | the newest release                |
-| `ghcr.io/resolay/resolay:main`          | a **Main** run | the commit of the run, no release |
-| `ghcr.io/resolay/resolay:sha-<7 chars>` | a **Main** run | that commit on `main`             |
+| Tag                                     | Pushed by      | Points to                                                             |
+| --------------------------------------- | -------------- | --------------------------------------------------------------------- |
+| `ghcr.io/resolay/resolay:X.Y.Z`         | a release tag  | that release                                                          |
+| `ghcr.io/resolay/resolay:X.Y`           | a release tag  | the newest patch of `X.Y`                                             |
+| `ghcr.io/resolay/resolay:latest`        | a release tag  | the newest release                                                    |
+| `ghcr.io/resolay/resolay:main`          | a **Main** run | the last commit published while it was the head of `main`, no release |
+| `ghcr.io/resolay/resolay:sha-<7 chars>` | a **Main** run | that commit on `main`                                                 |
 
 Images are built for `linux/amd64` and `linux/arm64`. Release images are signed with cosign and carry an SBOM and a provenance attestation for each platform. The `main` and `sha-<7 chars>` images are not signed. [Verifying images](https://docs.resolay.com/verifying-images) has the commands and names the early releases that are `linux/amd64` only and unsigned.
 
