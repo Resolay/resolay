@@ -409,6 +409,57 @@ test("a selected task that leaves the view leaves the selection and is not selec
   await expectSelected(page, [tasks[0], tasks[2]]);
 });
 
+for (const layout of ["list", "board"] as const)
+  for (const moved of [false, true])
+    test(`when the only selected task is archived elsewhere in a ${layout}, focus ${moved ? "stays on the previous task" : "moves from Clear selection to the next task without scrolling"}`, async ({
+      page,
+    }) => {
+      const { api, project, me, newTasks } = await team();
+      const tasks = await newTasks(moved ? 3 : 12);
+      if (!moved) await page.setViewportSize({ width: 640, height: 360 });
+      await page.clock.install();
+      const following = changeCheckAnswered(page);
+      await installApiSession(page, me.api);
+      const path = `/teams/${project.key}?view=${layout}`;
+      await openTeam(page, path, tasks.length);
+      await following;
+      const [previous, middle, next] = await links(page).evaluateAll((rows) =>
+        rows.slice(-3).map((row) => row.getAttribute("data-row")),
+      );
+      if (!previous || !middle || !next) throw new Error("Expected three rows");
+      const row = (id: string) => page.locator(`main a[data-row="${id}"]`);
+      await row(middle).press("x");
+      const clear = bar(page).getByRole("button", { name: "Clear selection" });
+      await clear.focus();
+      await expect(clear).toBeFocused();
+      if (moved) {
+        await row(previous).focus();
+        await expect(row(previous)).toBeFocused();
+      } else {
+        await page.evaluate(() => scrollTo(0, 0));
+        if (layout === "board")
+          await page.getByRole("region", { name: "Board" }).evaluate((el) => {
+            el.scrollLeft = el.scrollWidth;
+          });
+        await expect(row(next)).not.toBeInViewport();
+      }
+      const offset = () =>
+        page.evaluate(() => ({
+          top: scrollY,
+          left: document.querySelector("[data-task-rows]")?.scrollLeft,
+        }));
+      const before = await offset();
+      if (!moved && layout === "board") expect(before.left).toBeGreaterThan(0);
+      const url = page.url();
+      await api.request(archiveTaskRoute, { params: { ref: middle } });
+      await nextChangeCheck(page);
+      await expect(row(middle)).toHaveCount(0, { timeout: 20_000 });
+      await expectSelected(page, []);
+      await expect(row(moved ? previous : next)).toBeFocused();
+      expect(page.url()).toBe(url);
+      expect(await offset()).toEqual(before);
+    });
+
 test("with tasks of two teams the bar offers Priority, and says why Status is not offered", async ({
   page,
 }) => {
