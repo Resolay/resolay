@@ -1322,6 +1322,7 @@ export function WriteProblem({ write }: { write: TaskWrite }) {
 type ViewProps = {
   groups: (TaskGroup<TaskRowData> & GroupDetails)[];
   presentation: TaskPresentation;
+  keepSelectionFocus?: boolean;
   empty?: ReactNode;
 };
 type GroupDetails = {
@@ -1382,6 +1383,7 @@ function useProgressiveLimit(
 export function TaskList({
   groups: latest,
   presentation,
+  keepSelectionFocus,
   empty,
   selected,
   move,
@@ -1421,10 +1423,7 @@ export function TaskList({
     presentation.workspace,
     peek.row?.task,
   );
-  useFocusOnTheMovedRow(
-    listRef,
-    presentation.workspace || presentation.axis ? undefined : selection,
-  );
+  useFocusOnTheMovedRow(listRef, keepSelectionFocus ? selection : undefined);
   const headingLabel = useHeadingLabel();
   const rowsOf = (group: TaskGroup<TaskRowData>) => {
     const shown = group.rows.slice(0, Math.max(0, left));
@@ -1516,6 +1515,7 @@ export function TaskList({
 export function TaskBoard({
   groups: latest,
   presentation,
+  keepSelectionFocus,
   empty,
   onNewTaskIn,
 }: ViewProps & {
@@ -1551,7 +1551,7 @@ export function TaskBoard({
     peek.row?.task,
     true,
   );
-  useFocusOnTheMovedRow(boardRef, workspace ? undefined : selection);
+  useFocusOnTheMovedRow(boardRef, keepSelectionFocus ? selection : undefined);
   const [overflow, setOverflow] = useState({ start: false, end: false });
   const [drag, setDrag] = useState<BoardDrag | null>(null);
   const [moves, setMoves] = useState<Readonly<Record<string, string>>>({});

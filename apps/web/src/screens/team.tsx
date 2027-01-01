@@ -600,6 +600,7 @@ function ProjectTaskResults({
       <TaskBoard
         groups={groups}
         presentation={presentation}
+        keepSelectionFocus
         empty={empty}
         onNewTaskIn={(column) => openComposer({ ...newTask, column })}
       />
@@ -618,6 +619,7 @@ function ProjectTaskResults({
         <TaskList
           groups={groups}
           presentation={presentation}
+          keepSelectionFocus
           empty={empty}
           move={
             manual && !updating && project.myRole !== null
