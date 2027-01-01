@@ -650,9 +650,56 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     );
     const http = await overHttp(url, asMia.secret);
     const { tools } = await stdio.listTools();
-    expect(tools).toHaveLength(31);
+    expect(tools).toHaveLength(33);
     expect((await http.listTools()).tools).toEqual(tools);
   });
+
+  test.each(["save_view", "save_workspace_view"])(
+    "%s saves the same view over stdio and HTTP, and nothing over /mcp/readonly",
+    async (tool) => {
+      const { workspace, project, asMia } = await team();
+      const url = await listen(workspace.app);
+      const stdio = await connected(
+        new StdioClientTransport({
+          command: process.execPath,
+          args: ["--conditions=@resolay/source", cliMain, "mcp"],
+          env: { RESOLAY_URL: url, RESOLAY_TOKEN: asMia.secret },
+          stderr: "pipe",
+        }),
+      );
+      const inTeam = tool === "save_view";
+      const input = { name: "Open", ...(inTeam && { teamId: project.id }) };
+      const results: unknown[] = [];
+      for (const mcp of [stdio, await overHttp(url, asMia.secret)]) {
+        const created = await call(mcp, tool, input);
+        expect(created.isError, JSON.stringify(created.content)).toBeFalsy();
+        const renamed = await call(mcp, tool, {
+          id: created.structuredContent?.id,
+          version: 1,
+          name: "Ready",
+        });
+        expect(renamed.structuredContent).toMatchObject({
+          name: "Ready",
+          version: 2,
+        });
+        results.push(renamed.structuredContent);
+      }
+      expect(["/id", "/createdAt", "/updatedAt"]).toEqual(
+        expect.arrayContaining(differingFields(results[0], results[1])),
+      );
+      const readOnly = await overHttp(url, asMia.secret, "/mcp/readonly");
+      const refused = await call(readOnly, tool, input);
+      expect(refused.content).toEqual([
+        {
+          type: "text",
+          text: expect.stringContaining(`Tool ${tool} not found`),
+        },
+      ]);
+      const scope = inTeam ? {} : { scope: "workspace" };
+      const list = await call(readOnly, "list_views", scope);
+      expect(list.structuredContent?.data).toHaveLength(2);
+    },
+  );
 
   test("/mcp/readonly keeps legacy read tools and lists Team and Project reads", async () => {
     const { workspace, asMia } = await team();
@@ -1910,6 +1957,21 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
         name: "Delivery",
       }),
       result: { structuredContent: { name: "Delivery" } },
+    },
+    {
+      tool: "save_view",
+      scope: "tasks:write",
+      args: ({ projectId }: WriteTarget) => ({
+        teamId: projectId,
+        name: "Open",
+      }),
+      result: { structuredContent: { name: "Open" } },
+    },
+    {
+      tool: "save_workspace_view",
+      scope: "tasks:write",
+      args: () => ({ name: "Open" }),
+      result: { structuredContent: { name: "Open" } },
     },
     {
       tool: "save_task_label",

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type pg from "pg";
 import { expect, test } from "vitest";
 import { database } from "../src/db/client.ts";
 import { purgeDueTeams } from "../src/db/team-purge.ts";
@@ -39,6 +40,15 @@ async function setup() {
     [initiative, owner, home, delivery],
   );
   return { workspace, owner, live, old, home, delivery, task, initiative };
+}
+
+async function purge(pool: pg.Pool, id: string) {
+  await pool.query(
+    `update project set deleted_at=now()-interval '31 days',
+     deletion_deadline=now()-interval '1 day',deletion_generation=1 where id=$1`,
+    [id],
+  );
+  await purgeDueTeams(database(pool));
 }
 
 function rejects(query: Promise<unknown>, constraint: string) {
@@ -231,15 +241,7 @@ test("task edits, moves and archiving preserve decisions until their task or par
     });
     expect(await decisions()).toEqual(before);
   }
-  const purge = async (id: string) => {
-    await pool.query(
-      `update project set deleted_at=now()-interval '31 days',
-       deletion_deadline=now()-interval '1 day',deletion_generation=1 where id=$1`,
-      [id],
-    );
-    await purgeDueTeams(database(pool));
-  };
-  await purge(old.id);
+  await purge(pool, old.id);
   expect(await readTask(workspace, admin, task.id)).toMatchObject({
     title: "Ready",
     projectId: live.id,
@@ -254,7 +256,7 @@ test("task edits, moves and archiving preserve decisions until their task or par
   expect(
     (await pool.query("select outcome_id from initiative_outcome")).rows,
   ).toEqual([{ outcome_id: home }]);
-  await purge(live.id);
+  await purge(pool, live.id);
   expect(await decisions()).toEqual([]);
   for (const table of [
     "initiative",
@@ -265,4 +267,108 @@ test("task edits, moves and archiving preserve decisions until their task or par
   ]) {
     expect((await pool.query(`select from ${table}`)).rows).toEqual([]);
   }
+});
+
+test("purging a team clears only saved places that name it or its projects", async () => {
+  const { workspace, owner, live, old, home, delivery, initiative } =
+    await setup();
+  const { pool, admin } = workspace;
+  const grace = await createProject(workspace, admin, "GRACE");
+  const shared = result(
+    await outcomes(workspace, admin).create({
+      name: "Shared",
+      leadTeamId: live.id,
+      teamIds: [old.id],
+    }),
+    201,
+  ).id;
+  const withdrawn = randomUUID();
+  const unlinked = randomUUID();
+  const milestone = randomUUID();
+  await pool.query(
+    `with plans as (
+       insert into initiative(id,name,goal,owner_id,owner_kind,target_on,home_outcome_id,withdrawn)
+       select id,'Later','Ship',$2,'human',current_date,$3,id=$4 from unnest($1::uuid[]) id returning id
+     ) insert into initiative_outcome(initiative_id,outcome_id,linked)
+       select id,$3,true from plans union all select $5,$6,false`,
+    [[withdrawn, unlinked], owner, home, withdrawn, unlinked, shared],
+  );
+  await pool.query(
+    "insert into milestone(id,outcome_id,name,target_on) values ($1,$2,'Open',current_date)",
+    [milestone, home],
+  );
+  await pool.query(
+    `update project set deleted_at=now(), deletion_deadline=now()+interval '30 days',
+     deletion_generation=1 where id=$1`,
+    [grace.id],
+  );
+  const cleared = new Set<string>();
+  const members: object[] = [];
+  for (const [team, outcome, clears] of [
+    [old.id, shared, true],
+    [live.id, delivery, true],
+    [old.id, delivery, true],
+    [live.id, home, false],
+    [grace.id, home, false],
+    [null, null, false],
+  ] as const)
+    for (const included of [true, false]) {
+      const { id } = await newTask(workspace, admin, {
+        teamId: live.id,
+        title: "Stay",
+      });
+      if (clears) cleared.add(id);
+      for (const parent of [
+        { initiative_id: initiative },
+        { initiative_id: withdrawn },
+        { initiative_id: unlinked },
+        { milestone_id: milestone, outcome_id: home },
+      ])
+        members.push({
+          ...parent,
+          id: randomUUID(),
+          task_id: id,
+          origin: "initial",
+          included,
+          version: included ? 1 : 2,
+          last_team_id: team,
+          last_outcome_id: outcome,
+        });
+    }
+  await pool.query(
+    `with members as (
+       insert into required_task select * from jsonb_populate_recordset(null::required_task,$1)
+       returning id,version
+     ) insert into scope_decision(required_task_id,version,action,actor_id)
+       select id,v,case v when 1 then 'initial' else 'exclude' end,$2
+       from members, generate_series(1,version) v`,
+    [JSON.stringify(members), owner],
+  );
+  const scope = async () => ({
+    plans: (await pool.query("select * from initiative order by id")).rows,
+    members: (await pool.query("select * from required_task order by id")).rows,
+    decisions: (
+      await pool.query(
+        "select * from scope_decision order by required_task_id, version",
+      )
+    ).rows,
+  });
+  const before = await scope();
+  expect(before.members).toHaveLength(48);
+  await purge(pool, old.id);
+  expect(
+    (
+      await pool.query(
+        "select id from project where removal_finished_at is not null",
+      )
+    ).rows,
+  ).toEqual([{ id: old.id }]);
+  expect(await scope()).toEqual({
+    ...before,
+    members: before.members.map((row) =>
+      cleared.has(row.task_id)
+        ? { ...row, last_team_id: null, last_outcome_id: null }
+        : row,
+    ),
+  });
 });

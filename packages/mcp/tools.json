@@ -1570,6 +1570,1358 @@
       }
     },
     {
+      "name": "save_view",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "version": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "shared": {
+            "type": "boolean"
+          },
+          "filter": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "type": "string",
+                      "const": "status"
+                    },
+                    "operator": {
+                      "type": "string",
+                      "enum": [
+                        "is",
+                        "isNot"
+                      ]
+                    },
+                    "values": {
+                      "minItems": 1,
+                      "maxItems": 100,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      }
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "operator",
+                    "values"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "type": "string",
+                      "const": "assignee"
+                    },
+                    "operator": {
+                      "type": "string",
+                      "enum": [
+                        "is",
+                        "isNot"
+                      ]
+                    },
+                    "values": {
+                      "minItems": 1,
+                      "maxItems": 100,
+                      "type": "array",
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "me",
+                              "none"
+                            ]
+                          },
+                          {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "operator",
+                    "values"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "type": "string",
+                      "const": "holder"
+                    },
+                    "operator": {
+                      "type": "string",
+                      "enum": [
+                        "is",
+                        "isNot"
+                      ]
+                    },
+                    "values": {
+                      "minItems": 1,
+                      "maxItems": 100,
+                      "type": "array",
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "me",
+                              "none"
+                            ]
+                          },
+                          {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "operator",
+                    "values"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "type": "string",
+                      "const": "priority"
+                    },
+                    "operator": {
+                      "type": "string",
+                      "enum": [
+                        "is",
+                        "isNot"
+                      ]
+                    },
+                    "values": {
+                      "minItems": 1,
+                      "maxItems": 100,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "0",
+                          "1",
+                          "2",
+                          "3",
+                          "4"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "operator",
+                    "values"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "type": "string",
+                      "const": "label"
+                    },
+                    "operator": {
+                      "type": "string",
+                      "enum": [
+                        "is",
+                        "isNot"
+                      ]
+                    },
+                    "values": {
+                      "minItems": 1,
+                      "maxItems": 100,
+                      "type": "array",
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "const": "none"
+                          },
+                          {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "operator",
+                    "values"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "type": "string",
+                      "const": "project"
+                    },
+                    "operator": {
+                      "type": "string",
+                      "enum": [
+                        "is",
+                        "isNot"
+                      ]
+                    },
+                    "values": {
+                      "minItems": 1,
+                      "maxItems": 100,
+                      "type": "array",
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "const": "none"
+                          },
+                          {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "operator",
+                    "values"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "type": "string",
+                      "const": "due"
+                    },
+                    "operator": {
+                      "type": "string",
+                      "enum": [
+                        "is",
+                        "isNot"
+                      ]
+                    },
+                    "values": {
+                      "minItems": 1,
+                      "maxItems": 100,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "overdue",
+                          "soon",
+                          "none"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "operator",
+                    "values"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "type": "string",
+                      "const": "updated"
+                    },
+                    "operator": {
+                      "type": "string",
+                      "enum": [
+                        "is",
+                        "isNot"
+                      ]
+                    },
+                    "values": {
+                      "type": "array",
+                      "items": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "last7",
+                            "older30",
+                            "older60",
+                            "older90"
+                          ]
+                        }
+                      ],
+                      "additionalItems": false,
+                      "minItems": 1,
+                      "maxItems": 1
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "operator",
+                    "values"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "type": "string",
+                      "const": "pullRequest"
+                    },
+                    "operator": {
+                      "type": "string",
+                      "enum": [
+                        "is",
+                        "isNot"
+                      ]
+                    },
+                    "values": {
+                      "minItems": 1,
+                      "maxItems": 100,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "open",
+                          "draft",
+                          "merged",
+                          "closed",
+                          "none"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "operator",
+                    "values"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "type": "string",
+                      "const": "text"
+                    },
+                    "operator": {
+                      "type": "string",
+                      "const": "is"
+                    },
+                    "values": {
+                      "type": "array",
+                      "items": [
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        }
+                      ],
+                      "additionalItems": false,
+                      "minItems": 1,
+                      "maxItems": 1
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "operator",
+                    "values"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "display": {
+            "type": "object",
+            "properties": {
+              "layout": {
+                "default": "list",
+                "type": "string",
+                "enum": [
+                  "list",
+                  "board"
+                ]
+              },
+              "taskGrouping": {
+                "default": "status",
+                "type": "string",
+                "enum": [
+                  "status",
+                  "priority",
+                  "assignee",
+                  "holder",
+                  "none"
+                ]
+              },
+              "viewOrdering": {
+                "default": "priority",
+                "type": "string",
+                "enum": [
+                  "priority",
+                  "dateCreated",
+                  "dateUpdated"
+                ]
+              },
+              "fieldPriority": {
+                "default": true,
+                "type": "boolean"
+              },
+              "fieldAssignee": {
+                "default": true,
+                "type": "boolean"
+              },
+              "fieldLabels": {
+                "default": true,
+                "type": "boolean"
+              },
+              "showEmptyGroupsList": {
+                "default": false,
+                "type": "boolean"
+              },
+              "showEmptyGroupsBoard": {
+                "default": true,
+                "type": "boolean"
+              },
+              "fieldTimeInStatus": {
+                "type": "boolean"
+              },
+              "fieldTimeWithHolder": {
+                "type": "boolean"
+              },
+              "orderByTimeInStatus": {
+                "type": "boolean"
+              },
+              "orderByRecentlyFinished": {
+                "type": "boolean"
+              },
+              "orderManually": {
+                "type": "boolean"
+              },
+              "orderReversed": {
+                "type": "boolean"
+              },
+              "showTimeline": {
+                "type": "boolean"
+              },
+              "fieldParent": {
+                "type": "boolean"
+              },
+              "fieldSubTasks": {
+                "type": "boolean"
+              },
+              "fieldLastHandoff": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          },
+          "personalDisplay": {
+            "type": "object",
+            "properties": {
+              "layout": {
+                "type": "string",
+                "enum": [
+                  "list",
+                  "board"
+                ]
+              },
+              "taskGrouping": {
+                "type": "string",
+                "enum": [
+                  "status",
+                  "priority",
+                  "assignee",
+                  "holder",
+                  "none"
+                ]
+              },
+              "viewOrdering": {
+                "type": "string",
+                "enum": [
+                  "priority",
+                  "dateCreated",
+                  "dateUpdated"
+                ]
+              },
+              "orderReversed": {
+                "type": "boolean"
+              },
+              "fieldPriority": {
+                "type": "boolean"
+              },
+              "fieldAssignee": {
+                "type": "boolean"
+              },
+              "fieldLabels": {
+                "type": "boolean"
+              },
+              "fieldLastHandoff": {
+                "type": "boolean"
+              },
+              "showEmptyGroupsList": {
+                "type": "boolean"
+              },
+              "showEmptyGroupsBoard": {
+                "type": "boolean"
+              },
+              "showTimeline": {
+                "type": "boolean"
+              },
+              "orderManually": {
+                "type": "boolean"
+              },
+              "fieldTimeInStatus": {
+                "type": "boolean"
+              },
+              "fieldTimeWithHolder": {
+                "type": "boolean"
+              },
+              "orderByTimeInStatus": {
+                "type": "boolean"
+              },
+              "orderByRecentlyFinished": {
+                "type": "boolean"
+              },
+              "fieldParent": {
+                "type": "boolean"
+              },
+              "fieldSubTasks": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          },
+          "teamId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "viewType": {
+            "type": "string",
+            "enum": [
+              "allTasks",
+              "activeTasks",
+              "backlog"
+            ]
+          },
+          "timeZone": {
+            "type": "string"
+          }
+        },
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "save_workspace_view",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "version": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "shared": {
+            "type": "boolean"
+          },
+          "filter": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "field": {
+                          "type": "string",
+                          "const": "status"
+                        },
+                        "operator": {
+                          "type": "string",
+                          "enum": [
+                            "is",
+                            "isNot"
+                          ]
+                        },
+                        "values": {
+                          "minItems": 1,
+                          "maxItems": 100,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          }
+                        }
+                      },
+                      "required": [
+                        "field",
+                        "operator",
+                        "values"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "field": {
+                          "type": "string",
+                          "const": "assignee"
+                        },
+                        "operator": {
+                          "type": "string",
+                          "enum": [
+                            "is",
+                            "isNot"
+                          ]
+                        },
+                        "values": {
+                          "minItems": 1,
+                          "maxItems": 100,
+                          "type": "array",
+                          "items": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "me",
+                                  "none"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "field",
+                        "operator",
+                        "values"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "field": {
+                          "type": "string",
+                          "const": "holder"
+                        },
+                        "operator": {
+                          "type": "string",
+                          "enum": [
+                            "is",
+                            "isNot"
+                          ]
+                        },
+                        "values": {
+                          "minItems": 1,
+                          "maxItems": 100,
+                          "type": "array",
+                          "items": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "me",
+                                  "none"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "field",
+                        "operator",
+                        "values"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "field": {
+                          "type": "string",
+                          "const": "priority"
+                        },
+                        "operator": {
+                          "type": "string",
+                          "enum": [
+                            "is",
+                            "isNot"
+                          ]
+                        },
+                        "values": {
+                          "minItems": 1,
+                          "maxItems": 100,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "0",
+                              "1",
+                              "2",
+                              "3",
+                              "4"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "field",
+                        "operator",
+                        "values"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "field": {
+                          "type": "string",
+                          "const": "label"
+                        },
+                        "operator": {
+                          "type": "string",
+                          "enum": [
+                            "is",
+                            "isNot"
+                          ]
+                        },
+                        "values": {
+                          "minItems": 1,
+                          "maxItems": 100,
+                          "type": "array",
+                          "items": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "const": "none"
+                              },
+                              {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "field",
+                        "operator",
+                        "values"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "field": {
+                          "type": "string",
+                          "const": "project"
+                        },
+                        "operator": {
+                          "type": "string",
+                          "enum": [
+                            "is",
+                            "isNot"
+                          ]
+                        },
+                        "values": {
+                          "minItems": 1,
+                          "maxItems": 100,
+                          "type": "array",
+                          "items": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "const": "none"
+                              },
+                              {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "field",
+                        "operator",
+                        "values"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "field": {
+                          "type": "string",
+                          "const": "due"
+                        },
+                        "operator": {
+                          "type": "string",
+                          "enum": [
+                            "is",
+                            "isNot"
+                          ]
+                        },
+                        "values": {
+                          "minItems": 1,
+                          "maxItems": 100,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "overdue",
+                              "soon",
+                              "none"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "field",
+                        "operator",
+                        "values"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "field": {
+                          "type": "string",
+                          "const": "updated"
+                        },
+                        "operator": {
+                          "type": "string",
+                          "enum": [
+                            "is",
+                            "isNot"
+                          ]
+                        },
+                        "values": {
+                          "type": "array",
+                          "items": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "last7",
+                                "older30",
+                                "older60",
+                                "older90"
+                              ]
+                            }
+                          ],
+                          "additionalItems": false,
+                          "minItems": 1,
+                          "maxItems": 1
+                        }
+                      },
+                      "required": [
+                        "field",
+                        "operator",
+                        "values"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "field": {
+                          "type": "string",
+                          "const": "pullRequest"
+                        },
+                        "operator": {
+                          "type": "string",
+                          "enum": [
+                            "is",
+                            "isNot"
+                          ]
+                        },
+                        "values": {
+                          "minItems": 1,
+                          "maxItems": 100,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "open",
+                              "draft",
+                              "merged",
+                              "closed",
+                              "none"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "field",
+                        "operator",
+                        "values"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "field": {
+                          "type": "string",
+                          "const": "text"
+                        },
+                        "operator": {
+                          "type": "string",
+                          "const": "is"
+                        },
+                        "values": {
+                          "type": "array",
+                          "items": [
+                            {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            }
+                          ],
+                          "additionalItems": false,
+                          "minItems": 1,
+                          "maxItems": 1
+                        }
+                      },
+                      "required": [
+                        "field",
+                        "operator",
+                        "values"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "type": "string",
+                      "const": "team"
+                    },
+                    "operator": {
+                      "type": "string",
+                      "enum": [
+                        "is",
+                        "isNot"
+                      ]
+                    },
+                    "values": {
+                      "minItems": 1,
+                      "maxItems": 100,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      }
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "operator",
+                    "values"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "type": "string",
+                      "const": "statusType"
+                    },
+                    "operator": {
+                      "type": "string",
+                      "enum": [
+                        "is",
+                        "isNot"
+                      ]
+                    },
+                    "values": {
+                      "minItems": 1,
+                      "maxItems": 100,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "triage",
+                          "backlog",
+                          "unstarted",
+                          "started",
+                          "completed",
+                          "canceled"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "operator",
+                    "values"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "type": "string",
+                      "const": "text"
+                    },
+                    "operator": {
+                      "type": "string",
+                      "enum": [
+                        "is",
+                        "isNot"
+                      ]
+                    },
+                    "values": {
+                      "minItems": 1,
+                      "maxItems": 1,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      }
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "operator",
+                    "values"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "type": "string",
+                      "enum": [
+                        "status",
+                        "assignee",
+                        "holder",
+                        "priority",
+                        "label",
+                        "project",
+                        "due",
+                        "updated",
+                        "pullRequest",
+                        "text",
+                        "team",
+                        "statusType"
+                      ]
+                    },
+                    "operator": {
+                      "type": "string",
+                      "enum": [
+                        "is",
+                        "isNot"
+                      ]
+                    },
+                    "values": {
+                      "maxItems": 0,
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "operator",
+                    "values"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "display": {
+            "type": "object",
+            "properties": {
+              "layout": {
+                "default": "board",
+                "type": "string",
+                "enum": [
+                  "list",
+                  "board"
+                ]
+              },
+              "taskGrouping": {
+                "default": "statusType",
+                "type": "string",
+                "enum": [
+                  "statusType",
+                  "team",
+                  "priority",
+                  "assignee",
+                  "holder",
+                  "none"
+                ]
+              },
+              "viewOrdering": {
+                "default": "priority",
+                "type": "string",
+                "enum": [
+                  "priority",
+                  "dateCreated",
+                  "dateUpdated"
+                ]
+              },
+              "fieldPriority": {
+                "default": true,
+                "type": "boolean"
+              },
+              "fieldAssignee": {
+                "default": true,
+                "type": "boolean"
+              },
+              "fieldLabels": {
+                "default": true,
+                "type": "boolean"
+              },
+              "showEmptyGroupsList": {
+                "default": false,
+                "type": "boolean"
+              },
+              "showEmptyGroupsBoard": {
+                "default": true,
+                "type": "boolean"
+              },
+              "fieldTimeInStatus": {
+                "type": "boolean"
+              },
+              "fieldTimeWithHolder": {
+                "type": "boolean"
+              },
+              "orderByTimeInStatus": {
+                "type": "boolean"
+              },
+              "orderByRecentlyFinished": {
+                "type": "boolean"
+              },
+              "orderReversed": {
+                "type": "boolean"
+              },
+              "fieldParent": {
+                "type": "boolean"
+              },
+              "fieldSubTasks": {
+                "type": "boolean"
+              },
+              "fieldLastHandoff": {
+                "type": "boolean"
+              },
+              "showCompletedTasks": {
+                "default": "all",
+                "type": "string",
+                "enum": [
+                  "all",
+                  "none"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "removeFields": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "status",
+                "assignee",
+                "holder",
+                "priority",
+                "label",
+                "project",
+                "due",
+                "updated",
+                "pullRequest",
+                "text",
+                "team",
+                "statusType"
+              ]
+            }
+          },
+          "personalDisplay": {
+            "type": "object",
+            "properties": {
+              "layout": {
+                "type": "string",
+                "enum": [
+                  "list",
+                  "board"
+                ]
+              },
+              "taskGrouping": {
+                "type": "string",
+                "enum": [
+                  "statusType",
+                  "team",
+                  "priority",
+                  "assignee",
+                  "holder",
+                  "none"
+                ]
+              },
+              "viewOrdering": {
+                "type": "string",
+                "enum": [
+                  "priority",
+                  "dateCreated",
+                  "dateUpdated"
+                ]
+              },
+              "orderReversed": {
+                "type": "boolean"
+              },
+              "fieldPriority": {
+                "type": "boolean"
+              },
+              "fieldAssignee": {
+                "type": "boolean"
+              },
+              "fieldLabels": {
+                "type": "boolean"
+              },
+              "fieldLastHandoff": {
+                "type": "boolean"
+              },
+              "showEmptyGroupsList": {
+                "type": "boolean"
+              },
+              "showEmptyGroupsBoard": {
+                "type": "boolean"
+              },
+              "fieldTimeInStatus": {
+                "type": "boolean"
+              },
+              "fieldTimeWithHolder": {
+                "type": "boolean"
+              },
+              "orderByTimeInStatus": {
+                "type": "boolean"
+              },
+              "orderByRecentlyFinished": {
+                "type": "boolean"
+              },
+              "fieldParent": {
+                "type": "boolean"
+              },
+              "fieldSubTasks": {
+                "type": "boolean"
+              },
+              "showCompletedTasks": {
+                "type": "string",
+                "enum": [
+                  "all",
+                  "none"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "viewType": {
+            "type": "string",
+            "const": "allTasks"
+          },
+          "timeZone": {
+            "type": "string"
+          }
+        },
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "update_tasks",
       "inputSchema": {
         "type": "object",

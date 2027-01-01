@@ -661,6 +661,10 @@ export const inventory = {
     actions: ["replaceDeletion", "restart", "addLink", "commitPart"],
     invariants: ["currentDeletionOnly", "noRemovalAcrossTeams", "finishOnce"],
   },
+  "team-purge-lock-order": {
+    actions: ["start", "advance"],
+    invariants: ["purgeWorkersNeverDeadlock"],
+  },
   "team-deletion": {
     actions: [
       "write",
@@ -1413,6 +1417,10 @@ export const checks = {
     inventory: inventory["team-purge"],
     minimumStates: 20,
     singleWorker: true,
+  },
+  "formal/team-purge-lock-order.tla.ts": {
+    inventory: inventory["team-purge-lock-order"],
+    minimumStates: 57,
   },
   "formal/team-deletion.tla.ts": {
     inventory: inventory["team-deletion"],
@@ -2763,6 +2771,13 @@ export const checks = {
     "finishOnce",
     "commitPart(*) commitPart(*) commitPart(*) commitPart(*) commitPart(*)",
     valueIs("finishes", 2),
+  ),
+  "formal/mutants/team-purge-lock-order-cascade.tla.ts": mutant(
+    "team-purge-lock-order",
+    "purgeWorkersNeverDeadlock",
+    'start(*,"final") start(*,"final") advance(*) advance(*)',
+    valueIs("part", ["final", "final"]),
+    valueIs("taken", [1, 1]),
   ),
   "formal/mutants/team-deletion-late-write.tla.ts": mutant(
     "team-deletion",

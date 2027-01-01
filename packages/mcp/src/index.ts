@@ -20,6 +20,8 @@ import {
   createOutcomeRoute,
   createOutcomeUpdateRoute,
   createTaskRoute,
+  createViewRoute,
+  createWorkspaceViewRoute,
   deleteCommentRoute,
   EditOutcomeUpdate,
   type Event,
@@ -74,6 +76,9 @@ import {
   updateNotificationRoute,
   updateOutcomeRoute,
   updateTaskRoute,
+  updateViewRoute,
+  updateWorkspaceViewRoute,
+  type ViewId,
   withGraphTeamIds,
   withTeamId,
 } from "@resolay/schema";
@@ -213,7 +218,7 @@ const fieldNotes = new Map(
     "A person or agent ID from list_users, or me.":
       "assignee delegate holder subscriber creator",
     "A label ID from list_task_labels.": "label",
-    "A view ID from list_views.": "view",
+    "A view ID from list_views.": "view save_view:id save_workspace_view:id",
     "Label IDs from list_task_labels.": "labelIds",
     "A team ID from list_teams.": "projectId teamId leadTeamId",
     "Team IDs from list_teams.": "teamIds",
@@ -307,6 +312,66 @@ const NewComment = CreateComment.extend({
   taskId: createCommentRoute.request.params.shape.ref,
 });
 
+const CreateView =
+  createViewRoute.request.body.content["application/json"].schema;
+const UpdateView =
+  updateViewRoute.request.body.content["application/json"].schema;
+const CreateWorkspaceView =
+  createWorkspaceViewRoute.request.body.content["application/json"].schema;
+const UpdateWorkspaceView =
+  updateWorkspaceViewRoute.request.body.content["application/json"].schema;
+
+const savedViewFields = {
+  id: updateViewRoute.request.params.shape.id.describe(
+    "Required to edit. Omit to create.",
+  ),
+  version: z
+    .int()
+    .positive()
+    .describe("Required to edit: the version last read. Omit to create."),
+  idempotencyKey: IdempotencyKey.describe(
+    "For a new view, reuse the key when retrying the same call.",
+  ),
+};
+
+type SavedViewInput = {
+  id?: ViewId | undefined;
+  version?: number | undefined;
+  idempotencyKey?: string | undefined;
+};
+
+function saveView<Create extends z.ZodType, Update extends z.ZodType>(
+  { id, version, idempotencyKey, ...fields }: SavedViewInput,
+  createSchema: Create,
+  updateSchema: Update,
+  create: (
+    body: z.output<Create>,
+    headers: { "idempotency-key": string | undefined },
+  ) => Promise<Answer>,
+  update: (
+    body: z.output<Update>,
+    params: { id: ViewId },
+    headers: { "if-match": string },
+  ) => Promise<Answer>,
+): CallToolResult | Promise<CallToolResult> {
+  if (id === undefined) {
+    if (version !== undefined) return invalid("Omit version to create.");
+    const body = createSchema.safeParse(fields);
+    if (!body.success) return invalid(body.error);
+    return answer(() =>
+      create(body.data, { "idempotency-key": idempotencyKey }),
+    );
+  }
+  if (version === undefined) return invalid("Pass version to edit.");
+  if (idempotencyKey !== undefined)
+    return invalid("Omit idempotencyKey to edit.");
+  const body = updateSchema.safeParse(fields);
+  if (!body.success) return invalid(body.error);
+  return answer(() =>
+    update(body.data, { id }, { "if-match": `"${version}"` }),
+  );
+}
+
 const toolScopes = {
   get_task: "read",
   get_task_report: "read",
@@ -329,6 +394,8 @@ const toolScopes = {
   save_outcome_update: "tasks:write",
   list_templates: "read",
   list_views: "read",
+  save_view: "tasks:write",
+  save_workspace_view: "tasks:write",
   list_task_statuses: "read",
   get_task_status: "read",
   list_task_labels: "read",
@@ -1131,6 +1198,58 @@ export function createMcpServer(
         scope
           ? list(listWorkspaceViewsRoute, { query })
           : list(listViewsRoute, { query }),
+      ),
+  );
+
+  register(
+    "save_view",
+    {
+      description:
+        "Create a view of a team's tasks, or update the one named by `id` with the `version` you last read. To create, supply `teamId` and `name`. A new view is yours alone unless `shared` is true. An update changes only the fields you pass, and replaces `filter` and `display` whole. `teamId`, `viewType` and `timeZone` are only for a new view. For people only, pass `personalDisplay` alone to change your own display.",
+      inputSchema: z
+        .strictObject({
+          ...savedViewFields,
+          ...UpdateView.shape,
+          teamId: CreateView.shape.teamId,
+          viewType: CreateView.shape.viewType.unwrap(),
+          timeZone: CreateView.shape.timeZone.unwrap(),
+        })
+        .partial(),
+    },
+    (input) =>
+      saveView(
+        input,
+        CreateView,
+        UpdateView,
+        (body, headers) => client.request(createViewRoute, { headers, body }),
+        (body, params, headers) =>
+          client.request(updateViewRoute, { params, headers, body }),
+      ),
+  );
+
+  register(
+    "save_workspace_view",
+    {
+      description:
+        "Create a personal view across your teams, or update the one named by `id` with the `version` you last read. To create, supply `name`. An update changes only the fields you pass: `filter` adds or replaces the conditions it names, `removeFields` removes conditions, and `display` is replaced whole. `viewType` and `timeZone` are only for a new view. Sharing a view, or changing a shared one, is refused here. For people only, pass `personalDisplay` alone to change your own display.",
+      inputSchema: z
+        .strictObject({
+          ...savedViewFields,
+          ...UpdateWorkspaceView.shape,
+          viewType: CreateWorkspaceView.shape.viewType.unwrap(),
+          timeZone: CreateWorkspaceView.shape.timeZone.unwrap(),
+        })
+        .partial(),
+    },
+    (input) =>
+      saveView(
+        input,
+        CreateWorkspaceView,
+        UpdateWorkspaceView,
+        (body, headers) =>
+          client.request(createWorkspaceViewRoute, { headers, body }),
+        (body, params, headers) =>
+          client.request(updateWorkspaceViewRoute, { params, headers, body }),
       ),
   );
 

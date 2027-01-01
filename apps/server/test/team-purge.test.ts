@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { ChatTarget } from "@resolay/schema";
 import pg from "pg";
 import { expect, test, vi } from "vitest";
-import { database } from "../src/db/client.ts";
+import { type Database, database } from "../src/db/client.ts";
 import { purgeDueTeams } from "../src/db/team-purge.ts";
 import {
   dispatchOnce,
@@ -17,7 +17,12 @@ import {
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
-import { holdQuery, settledBeforeTeardown } from "./held-locks.ts";
+import {
+  heldTransaction,
+  holdQuery,
+  settledBeforeTeardown,
+  untilWaitingOnALock,
+} from "./held-locks.ts";
 import { outcomes, result } from "./outcome-fixtures.ts";
 import { startReceiver } from "./receiver.ts";
 import {
@@ -576,6 +581,238 @@ test("ownership follows both moves and every surviving row stays byte for byte t
     identifier: moved.identifier,
   });
   refused(await read(came.identifier), "not-found");
+});
+
+async function addPlan(
+  pool: pg.Pool,
+  owner: string,
+  outcomeId: string,
+  initiativeId: string = randomUUID(),
+) {
+  await pool.query(
+    `with plan as (
+       insert into initiative(id,name,goal,owner_id,owner_kind,target_on,home_outcome_id,withdrawn)
+       values ($1,'Plan','Ship',$2,'human',current_date,$3,true) returning id
+     ) insert into initiative_outcome(initiative_id,outcome_id) select id,$3 from plan`,
+    [initiativeId, owner, outcomeId],
+  );
+  const { rows } = await pool.query<{ id: string }>(
+    "insert into milestone(outcome_id,name,target_on) values ($1,'Open',current_date) returning id",
+    [outcomeId],
+  );
+  return [
+    { initiative_id: initiativeId },
+    { milestone_id: rows[0]?.id, outcome_id: outcomeId },
+  ];
+}
+
+async function addMembers(pool: pg.Pool, owner: string, members: object[]) {
+  await pool.query(
+    `with members as (
+       insert into required_task(id,initiative_id,milestone_id,outcome_id,task_id,origin,included)
+       select id,initiative_id,milestone_id,outcome_id,task_id,'initial',included
+       from jsonb_populate_recordset(null::required_task,$1) returning id
+     ) insert into scope_decision(required_task_id,version,action,actor_id)
+       select id,1,'initial',$2 from members`,
+    [JSON.stringify(members), owner],
+  );
+}
+
+async function planRows(pool: pg.Pool) {
+  const rows: Record<string, string[]> = {};
+  for (const name of [
+    "task",
+    "outcome",
+    "initiative",
+    "initiative_outcome",
+    "milestone",
+    "required_task",
+    "scope_decision",
+  ])
+    rows[name] = (
+      await pool.query<{ bytes: string }>(
+        `select row_to_json(t)::text as bytes from ${name} t order by bytes`,
+      )
+    ).rows.map(({ bytes }) => bytes);
+  return rows;
+}
+
+async function purgeBehindLowest(
+  workspace: Workspace,
+  db: Database,
+  teamId: string,
+  key: "required_task.id" | "initiative_outcome.initiative_id",
+  ids: string[],
+) {
+  const [lowest, ...higher] = ids.toSorted();
+  const lock = `select from ${key.split(".")[0]} where ${key} = any($1) for update`;
+  const holder = await heldTransaction(workspace);
+  await holder.query(lock, [[lowest]]);
+  const purge = purgeDueTeams(db);
+  settledBeforeTeardown(purge);
+  await untilWaitingOnALock(workspace, {
+    waiters: [purge],
+    blockedBy: holder.pid,
+  });
+  await holder.query("savepoint higher");
+  const higherRows = await holder.query(`${lock} nowait`, [higher]).then(
+    () => "free",
+    ({ code }) => code,
+  );
+  await holder.query("rollback to savepoint higher");
+  await holder.end("ROLLBACK");
+  await purge;
+  const finished = await workspace.pool.query(
+    "select from project where id=$1 and removal_finished_at is not null",
+    [teamId],
+  );
+  expect(finished.rowCount).toBe(1);
+  return higherRows;
+}
+
+test.each(["tasks", "projects"] as const)(
+  "removing a team's %s waits for the lowest required task before holding others",
+  async (removed) => {
+    const { workspace, admin, pool, db, live, owner, expire } = await setup();
+    const api = outcomes(workspace, admin);
+    const makeOutcome = async (leadTeamId: string) =>
+      result(await api.create({ name: "Work", leadTeamId }), 201).id;
+    const makeTasks = async (teamId: string) => [
+      await newTask(workspace, admin, { teamId, title: "First" }),
+      await newTask(workspace, admin, { teamId, title: "Second" }),
+    ];
+    const stayingTasks = await makeTasks(live.id);
+    const stayingPlan = await addPlan(pool, owner, await makeOutcome(live.id));
+    const membersOf = (
+      plan: object[],
+      tasks: { id: string }[],
+      ids: string[],
+    ) =>
+      plan.flatMap((parent, i) =>
+        tasks.map((task, j) => ({
+          ...parent,
+          id: ids[i * 2 + j],
+          task_id: task.id,
+          included: i !== j,
+        })),
+      );
+    const newIds = () => Array.from({ length: 4 }, () => randomUUID()).sort();
+    await addMembers(
+      pool,
+      owner,
+      membersOf(stayingPlan, stayingTasks, newIds()),
+    );
+    const before = await planRows(pool);
+    const higherRows: string[] = [];
+    for (const key of ["UP", "DOWN"]) {
+      const going = await createProject(workspace, admin, key);
+      const ids = newIds();
+      if (key === "DOWN") ids.reverse();
+      const members =
+        removed === "tasks"
+          ? membersOf(stayingPlan, await makeTasks(going.id), ids)
+          : membersOf(
+              await addPlan(pool, owner, await makeOutcome(going.id)),
+              stayingTasks,
+              ids,
+            );
+      await addMembers(pool, owner, members);
+      await expire(going.id);
+      higherRows.push(
+        await purgeBehindLowest(
+          workspace,
+          db,
+          going.id,
+          "required_task.id",
+          ids,
+        ),
+      );
+      expect(await planRows(pool)).toEqual(before);
+    }
+    expect(higherRows).toEqual(["free", "free"]);
+  },
+);
+
+test.each(["team", "project"] as const)(
+  "clearing a saved place by its %s waits for it before holding removed memberships",
+  async (end) => {
+    const { workspace, admin, pool, db, team, live, owner, expire } =
+      await setup();
+    const api = outcomes(workspace, admin);
+    const makeOutcome = async (leadTeamId: string) =>
+      result(await api.create({ name: "Work", leadTeamId }), 201).id;
+    const task = await newTask(workspace, admin, {
+      teamId: live.id,
+      title: "Stay",
+    });
+    const ids = Array.from({ length: 3 }, () => randomUUID()).sort();
+    const [lowest, ...higher] = ids;
+    const kept = await makeOutcome(live.id);
+    const [parent] = await addPlan(pool, owner, kept);
+    await addMembers(pool, owner, [
+      { ...parent, id: lowest, task_id: task.id, included: false },
+    ]);
+    const before = await planRows(pool);
+    const doomed = await makeOutcome(team.id);
+    const leaving = await addPlan(pool, owner, doomed);
+    await addMembers(
+      pool,
+      owner,
+      leaving.map((plan, i) => ({
+        ...plan,
+        id: higher[i],
+        task_id: task.id,
+        included: true,
+      })),
+    );
+    await pool.query(
+      "update required_task set last_team_id=$1, last_outcome_id=$2 where id=$3",
+      end === "team" ? [team.id, kept, lowest] : [live.id, doomed, lowest],
+    );
+    await expire();
+    expect(
+      await purgeBehindLowest(workspace, db, team.id, "required_task.id", ids),
+    ).toBe("free");
+    expect(await planRows(pool)).toEqual(before);
+  },
+);
+
+test("removing a project waits for the lowest crossed initiative link before holding others", async () => {
+  const { workspace, admin, pool, db, live, owner, expire } = await setup();
+  const api = outcomes(workspace, admin);
+  const makeOutcome = async (leadTeamId: string) =>
+    result(await api.create({ name: "Work", leadTeamId }), 201).id;
+  const [lower = "", staying = "", upper = ""] = Array.from({ length: 3 }, () =>
+    randomUUID(),
+  ).sort();
+  const kept = await makeOutcome(live.id);
+  await addPlan(pool, owner, kept, staying);
+  const before = await planRows(pool);
+  const higherRows: string[] = [];
+  for (const [key, leaving] of [
+    ["UP", lower],
+    ["DOWN", upper],
+  ] as const) {
+    const going = await createProject(workspace, admin, key);
+    const doomed = await makeOutcome(going.id);
+    await addPlan(pool, owner, doomed, leaving);
+    await pool.query(
+      "insert into initiative_outcome(initiative_id,outcome_id,linked) values ($1,$2,false),($3,$4,false)",
+      [leaving, kept, staying, doomed],
+    );
+    await expire(going.id);
+    higherRows.push(
+      await purgeBehindLowest(
+        workspace,
+        db,
+        going.id,
+        "initiative_outcome.initiative_id",
+        [leaving, staying],
+      ),
+    );
+    expect(await planRows(pool)).toEqual(before);
+  }
+  expect(higherRows).toEqual(["free", "free"]);
 });
 
 test("large teams yield to a live webhook between task batches", async () => {
