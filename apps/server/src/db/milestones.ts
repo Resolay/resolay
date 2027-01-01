@@ -154,12 +154,7 @@ export async function updateMilestone(
   const [stored] = await tx
     .select({ outcomeId: milestone.outcomeId })
     .from(milestone)
-    .where(
-      and(
-        eq(milestone.id, id),
-        canReadOutcome(authenticated, milestone.outcomeId),
-      ),
-    );
+    .where(eq(milestone.id, id));
   const access =
     stored &&
     (await lockOutcomeWrite(tx, authenticated, { id: stored.outcomeId }));
