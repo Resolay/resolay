@@ -324,6 +324,11 @@ const liveTasks = createClient({
   headers: { [liveOnlyHeader]: "true" },
 });
 
+function nullIfNotFound(error: unknown): null {
+  if (isProblem(error, "not-found")) return null;
+  throw error;
+}
+
 export function exactTaskQuery(
   userId: ActorId,
   ref: TaskIdentifier | undefined,
@@ -338,8 +343,7 @@ export function exactTaskQuery(
           signal,
         });
       } catch (error) {
-        if (!isProblem(error, "not-found")) throw error;
-        return null;
+        return nullIfNotFound(error);
       }
     },
     retry: false,
@@ -1422,12 +1426,7 @@ export const identityProviderPresetsQuery = queryOptions({
 export const githubConnectionQuery = queryOptions({
   queryKey: ["admin", "github-connection"],
   queryFn: ({ signal }) =>
-    api
-      .request(getGitHubConnectionRoute, { signal })
-      .catch((error: unknown) => {
-        if (isProblem(error, "not-found")) return null;
-        throw error;
-      }),
+    api.request(getGitHubConnectionRoute, { signal }).catch(nullIfNotFound),
   staleTime: 0,
 });
 
@@ -1514,8 +1513,7 @@ export function webhookQuery(id: WebhookId) {
       try {
         return await api.request(getWebhookRoute, { params: { id }, signal });
       } catch (error) {
-        if (isProblem(error, "not-found")) return null;
-        throw error;
+        return nullIfNotFound(error);
       }
     },
   });
@@ -1583,8 +1581,7 @@ export function agentQuery(id: ActorId) {
       try {
         return await api.request(getAgentRoute, { params: { id }, signal });
       } catch (error) {
-        if (isProblem(error, "not-found")) return null;
-        throw error;
+        return nullIfNotFound(error);
       }
     },
   });
