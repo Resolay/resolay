@@ -76,9 +76,11 @@ export function ProgressExplanation() {
 export function Progress({
   name,
   value,
+  explanation = "project-progress-explanation",
 }: {
   name: string;
   value: number | null;
+  explanation?: string;
 }) {
   const percent = Math.round((value ?? 0) * 100);
   return (
@@ -88,7 +90,7 @@ export function Progress({
         max={100}
         value={percent}
         aria-label={`${name} progress`}
-        aria-describedby="project-progress-explanation"
+        aria-describedby={explanation}
       />
       {percent}%
     </span>

@@ -22,6 +22,18 @@ Use **Filter** to narrow the Project's task list by assignee, holder, priority, 
 
 Choose **New task** in **Tasks**, or press **C** with single-key shortcuts on, to start a task in the Project. The button appears when the Project is not archived and you belong to a participating team. The form keeps your usual team if it participates or selects another of your participating teams. You can clear **Project**. The form leaves it empty if none of your teams participate. A resumed draft keeps its own choices.
 
+## Plan an initiative
+
+An initiative is a goal with an owner, a target date and the tasks it requires. Use one to agree on a result that needs several tasks, and to see how much of it is left.
+
+On the Project page, under **Initiatives**, choose **Create initiative**, fill in the form and pick at least one unarchived task of the Project. Everyone who can open the Project, now or later, sees the name, goal, owner and target date.
+
+If the form says that it is unclear whether the initiative was saved, save again without changing it. It is not created twice. If you change it first, look for your earlier save in the list before you save again. If someone else added an initiative in the meantime, the form shows the current ones and keeps your draft. The draft stays in this browser tab until you save it, discard it or sign out.
+
+The page of an initiative shows how much is left. **Completion** is the share of completed tasks among the completed and remaining ones. It stays below 100% while any task remains or needs review. Choose a number to list its tasks; the address keeps your choice, so you can share it. **Needs review** holds required tasks that are outside the initiative's Projects or were archived before they were finished, so it can still hold open work. Only work visible to you is counted.
+
+For now, use the [CLI](../cli.md), the [API](../api.md#initiatives) or an [agent](../mcp.md#initiatives) to edit an initiative and to add or exclude tasks. An initiative cannot be removed yet.
+
 ## Share a Project update
 
 Choose **Write update**, set the Project's health, and say what changed and what you need from others. Everyone who can open the Project can read its updates, including people who join later.

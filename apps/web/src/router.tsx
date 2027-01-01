@@ -400,6 +400,18 @@ const outcomeRoute = createRoute({
   },
 });
 
+const initiativeRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/initiative/$id",
+  validateSearch: ({ show }: Record<string, unknown>): { show?: unknown } => ({
+    show,
+  }),
+  component: lazyRouteComponent(
+    () => import("./screens/initiative.tsx"),
+    "InitiativeScreen",
+  ),
+});
+
 const teamsRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/teams",
@@ -834,6 +846,7 @@ const routeTree = rootRoute.addChildren([
     workspaceViewsRoute,
     outcomesRoute,
     outcomeRoute,
+    initiativeRoute,
     teamsRoute,
     projectRoute.addChildren([
       teamViewRoute("/", "allTasks"),

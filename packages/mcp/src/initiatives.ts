@@ -8,7 +8,6 @@ import {
   InitiativeId,
   listInitiativesRoute,
   OutcomeId,
-  planningNotice,
   replayNotice,
   UpdateInitiative,
   updateInitiativeRoute,
@@ -53,7 +52,7 @@ export function registerInitiativeTools(
   register(
     "list_initiatives",
     {
-      description: `${planningNotice} List the initiatives of a home project, newest first, withdrawn ones included. Pass the \`etag\` of the answer to save_initiative.`,
+      description: `List the initiatives of a home project, newest first, withdrawn ones included. Pass the \`etag\` of the answer to save_initiative.`,
       inputSchema: z.strictObject({
         outcomeId,
         ...listInitiativesRoute.request.query.shape,
@@ -68,7 +67,7 @@ export function registerInitiativeTools(
   register(
     "get_initiative",
     {
-      description: `${planningNotice} Get an initiative by its ID.`,
+      description: "Get an initiative by its ID.",
       inputSchema: z.strictObject({ id: InitiativeId }),
     },
     ({ id }) =>
@@ -80,7 +79,7 @@ export function registerInitiativeTools(
   register(
     "save_initiative",
     {
-      description: `${planningNotice} Create an initiative in its home project, or edit one by passing its \`id\`. To create, pass outcomeId and every other field. To edit, pass only the fields to change, without outcomeId and taskIds. Everyone who can open the project, now or later, sees the name, goal, owner and target date, so leave out facts from private teams. Name only tasks that you were asked to include. After a lost answer or a 5xx other than planning-suspended, repeat the same call with the same idempotencyKey. A 404 on a repeat means that you can no longer open it, although it may be saved. After a 412, call list_initiatives again, or get_initiative for an edit, before you decide.`,
+      description: `Create an initiative in its home project, or edit one by passing its \`id\`. To create, pass outcomeId and every other field. To edit, pass only the fields to change, without outcomeId and taskIds. Everyone who can open the project, now or later, sees the name, goal, owner and target date, so leave out facts from private teams. Name only tasks that you were asked to include. After a lost answer or a 5xx other than planning-suspended, repeat the same call with the same idempotencyKey. A 404 on a repeat means that you can no longer open it, although it may be saved. After a 412, call list_initiatives again, or get_initiative for an edit, before you decide.`,
       inputSchema: z.strictObject({
         id: InitiativeId.optional().describe(
           "Required to edit. Omit to create.",
@@ -123,7 +122,8 @@ export const initiativeTemplates = (client: Client) => [
     kind: "outcomes",
     suffix: "/initiatives",
     label: "Initiatives of a Project",
-    description: planningNotice,
+    description:
+      "The first 200 initiatives of a home project, newest first, withdrawn ones included.",
     id: OutcomeId,
     read: (id: string, signal: AbortSignal) =>
       client.request(listInitiativesRoute, {
@@ -135,7 +135,7 @@ export const initiativeTemplates = (client: Client) => [
   {
     kind: "initiatives",
     label: "Initiative",
-    description: planningNotice,
+    description: "The name, goal, owner and target date of an initiative.",
     id: InitiativeId,
     read: (id: string, signal: AbortSignal) =>
       client.request(getInitiativeRoute, { params: { id }, signal }),

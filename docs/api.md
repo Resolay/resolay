@@ -322,8 +322,6 @@ The project list and detail include `latestUpdate` with the newest update's `id`
 
 ### Initiatives
 
-Planning is not available yet. Until it is, each of these requests answers `503 planning-suspended` to a caller with the scopes it needs.
-
 An initiative is a goal with an owner, a target date and the tasks it requires. Everyone who can open its home project, now or later, sees its name, goal, owner and target date.
 
 | Request under `/api/v1`                | Result                                                                                                                                                                        |

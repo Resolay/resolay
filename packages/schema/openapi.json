@@ -29073,7 +29073,7 @@
           }
         ],
         "operationId": "listInitiatives",
-        "description": "Planning is not available yet, so this answers 503 planning-suspended. Lists the initiatives of a home project, newest first, withdrawn ones included.",
+        "description": "Lists the initiatives of a home project, newest first, withdrawn ones included.",
         "parameters": [
           {
             "schema": {
@@ -29191,7 +29191,7 @@
           }
         ],
         "operationId": "createInitiative",
-        "description": "Planning is not available yet, so this answers 503 planning-suspended. Creates an initiative in its home project. Everyone who can open the project, now or later, sees the name, goal, owner and target date. Needs the `read` and `tasks:write` scopes.",
+        "description": "Creates an initiative in its home project. Everyone who can open the project, now or later, sees the name, goal, owner and target date. Needs the `read` and `tasks:write` scopes.",
         "parameters": [
           {
             "schema": {
@@ -29365,7 +29365,7 @@
           }
         ],
         "operationId": "getInitiative",
-        "description": "Planning is not available yet, so this answers 503 planning-suspended. Gets one initiative.",
+        "description": "Gets one initiative.",
         "parameters": [
           {
             "schema": {
@@ -29463,7 +29463,7 @@
           }
         ],
         "operationId": "updateInitiative",
-        "description": "Planning is not available yet, so this answers 503 planning-suspended. Changes the name, goal, owner or target date of an initiative. Everyone who can open its home project sees them. An edit that changes nothing keeps the `etag`. Needs the `read` and `tasks:write` scopes.",
+        "description": "Changes the name, goal, owner or target date of an initiative. Everyone who can open its home project sees them. An edit that changes nothing keeps the `etag`. Needs the `read` and `tasks:write` scopes.",
         "parameters": [
           {
             "schema": {
@@ -29637,7 +29637,7 @@
           }
         ],
         "operationId": "listInitiativeTasks",
-        "description": "Planning is not available yet, so this answers 503 planning-suspended. Lists the tasks that an initiative requires, newest first, beside the counts of the whole initiative. Filters narrow the tasks and never the counts. Only work visible to you is counted. What is left is `remaining` together with `needsReview`, which can also hold unfinished tasks. A list is complete for its moment only when the first answer has `nextCursor: null`. Over several pages a task can be missed even when no count changes, so never report such a list as all the remaining work.",
+        "description": "Lists the tasks that an initiative requires, newest first, beside the counts of the whole initiative. Filters narrow the tasks and never the counts. Only work visible to you is counted. What is left is `remaining` together with `needsReview`, which can also hold unfinished tasks. A list is complete for its moment only when the first answer has `nextCursor: null`. Over several pages a task can be missed even when no count changes, so never report such a list as all the remaining work.",
         "parameters": [
           {
             "schema": {
@@ -29790,7 +29790,7 @@
           }
         ],
         "operationId": "getInitiativeTask",
-        "description": "Planning is not available yet, so this answers 503 planning-suspended. Gets one task and its place in the initiative, also before the initiative requires it.",
+        "description": "Gets one task and its place in the initiative, also before the initiative requires it.",
         "parameters": [
           {
             "schema": {
@@ -29896,7 +29896,7 @@
           }
         ],
         "operationId": "saveInitiativeTask",
-        "description": "Planning is not available yet, so this answers 503 planning-suspended. Adds one task to what the initiative requires, excludes it or restores it. An archived task can only be excluded. A request that changes nothing is not recorded. Needs the `read` and `tasks:write` scopes.",
+        "description": "Adds one task to what the initiative requires, excludes it or restores it. An archived task can only be excluded. A request that changes nothing is not recorded. Needs the `read` and `tasks:write` scopes.",
         "parameters": [
           {
             "schema": {

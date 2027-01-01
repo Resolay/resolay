@@ -12,14 +12,13 @@ import {
   InitiativeList,
   InitiativeTask,
   openApiDocument,
-  planningNotice,
   RequiredWorkPage,
   replayNotice,
   requiredWorkPagesNotice,
   visibleWorkNotice,
 } from "@resolay/schema";
 import { expect, onTestFinished, test, vi } from "vitest";
-import { listen, publicUrl, send, type TestApp } from "./client.ts";
+import { appFor, listen, publicUrl, send } from "./client.ts";
 import { personalToken, setUpWorkspace } from "./fixtures.ts";
 import { initiativeOf, planningWorld } from "./initiative-fixtures.ts";
 import { refused } from "./task-fixtures.ts";
@@ -319,7 +318,26 @@ async function startServer(databaseUrl: string) {
   return `http://127.0.0.1:${port}`;
 }
 
-test("the server that serve starts keeps every planning operation closed", {
+test("the server that serve starts creates and lists initiatives", {
+  timeout: 60_000,
+}, async () => {
+  const w = await planningWorld();
+  const as = await personalToken(w.workspace, w.mia, scopes);
+  const { cli } = clientsOf(await startServer(w.workspace.url), as.secret);
+  const list = async () =>
+    InitiativeList.parse(await cli(["list", "--project", w.home]));
+  const { etag } = await list();
+  const created = await cli(
+    [
+      ...["create", "--project", w.home],
+      ...["--idempotency-key", "open", "--if-match", etag],
+    ],
+    w.body,
+  );
+  expect((await list()).data).toEqual([Initiative.parse(created)]);
+});
+
+test("an app with planning closed refuses every planning operation", {
   timeout: 60_000,
 }, async () => {
   const workspace = await setUpWorkspace();
@@ -327,10 +345,7 @@ test("the server that serve starts keeps every planning operation closed", {
   const narrow = await personalToken(workspace, workspace.admin, [
     "comments:write",
   ]);
-  const url = await startServer(workspace.url);
-  const app = {
-    request: (path: string, init: RequestInit) => fetch(`${url}${path}`, init),
-  } as TestApp;
+  const app = appFor(workspace, { planning: "closed" });
   const operations = Object.entries(openApiDocument().paths ?? {}).flatMap(
     ([path, item]) =>
       (["get", "post", "put", "patch", "delete"] as const).flatMap((method) => {
@@ -343,8 +358,7 @@ test("the server that serve starts keeps every planning operation closed", {
   expect(operations.map(({ operationId }) => operationId)).toContain(
     "createInitiative",
   );
-  for (const { method, path, description } of operations) {
-    expect(description?.startsWith(planningNotice)).toBe(true);
+  for (const { method, path } of operations) {
     const malformed = method === "GET" ? {} : { body: { unknown: true } };
     const ask = (options: object) =>
       send(app, method, path, { ...malformed, ...options });
@@ -353,7 +367,7 @@ test("the server that serve starts keeps every planning operation closed", {
     refused(await ask({ as }), "planning-suspended");
   }
 
-  const { cli, connect } = clientsOf(url, as.secret);
+  const { cli } = clientsOf(await listen(app), as.secret);
   const id = "00000000-0000-7000-8000-000000000000";
   const failure = await cli(
     [
@@ -370,9 +384,4 @@ test("the server that serve starts keeps every planning operation closed", {
   );
   expect(failure).toMatchObject({ status: 503 });
   expect(failure).not.toHaveProperty("result");
-  const { tools } = await (await connect("stdio")).listTools();
-  const planning = tools.filter(({ name }) => name.includes("initiative"));
-  expect(planning).toHaveLength(6);
-  for (const { description } of planning)
-    expect(description?.startsWith(planningNotice)).toBe(true);
 });

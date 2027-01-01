@@ -131,9 +131,7 @@ A successful `delete_comment` returns empty `content`. The API answers `204` wit
 
 ### Initiatives
 
-Planning is not available yet, so the [initiative](api.md#initiatives) tools and resources return a `503 planning-suspended` error.
-
-To create an initiative, call `list_initiatives` and pass its `etag` as `ifMatch` to `save_initiative`, with a new `idempotencyKey`. To edit one, pass its `id`, its own `etag` as `ifMatch` and only the fields to change. An answer with a `notice` was saved by an earlier call and may have changed since. After a `412`, read again before you decide.
+To create an [initiative](api.md#initiatives), call `list_initiatives` and pass its `etag` as `ifMatch` to `save_initiative`, with a new `idempotencyKey`. To edit one, pass its `id`, its own `etag` as `ifMatch` and only the fields to change. An answer with a `notice` was saved by an earlier call and may have changed since. After a `412`, read again before you decide.
 
 To see what is left, call `list_initiative_tasks` with `bucket: "remaining"` and again with `bucket: "needsReview"`. [Remaining work](api.md#remaining-work) explains the counts and when a list is complete. The resource gives the first 200 required tasks.
 
@@ -225,10 +223,10 @@ A workspace admin first chooses under **Connect as**: **Yourself**, or one of th
 
 The person chooses the access:
 
-| Choice          | Scopes                                  | The client can                                                                                                                                                             |
-| --------------- | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Full access** | `read`, `tasks:write`, `comments:write` | Read what the account it acts as can see; create and update tasks, projects, and task labels; and create, edit, and delete comments. As a person, also mark notifications. |
-| **Read only**   | `read`                                  | Read what the account it acts as can see. A tool that writes answers `403 insufficient_scope`. See [Answers](#answers).                                                    |
+| Choice          | Scopes                                  | The client can                                                                                                                                                                          |
+| --------------- | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Full access** | `read`, `tasks:write`, `comments:write` | Read what the account it acts as can see; create and update tasks, projects, initiatives, and task labels; and create, edit, and delete comments. As a person, also mark notifications. |
+| **Read only**   | `read`                                  | Read what the account it acts as can see. A tool that writes answers `403 insufficient_scope`. See [Answers](#answers).                                                                 |
 
 **Read only** is selected at the start. The client asks with `scope`: `read`, or `read write`, the default. When it asks for `read write` on `/mcp` and the client’s maximum allows write access, the page offers both choices. The page offers **Read only** alone when the client asks only for `read`, connects to `/mcp/readonly`, or an admin limits the client to Read only. When the admin sets that limit, the page also shows “A workspace admin allows this app to read only.” An OAuth token never holds `webhooks:manage` or `admin`.
 

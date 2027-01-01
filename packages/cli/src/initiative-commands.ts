@@ -2,7 +2,6 @@ import {
   createInitiativeRoute,
   getInitiativeRoute,
   listInitiativesRoute,
-  planningNotice,
   replayNotice,
   updateInitiativeRoute,
 } from "@resolay/schema";
@@ -17,7 +16,6 @@ import {
 } from "./command-input.ts";
 
 export const initiativeUsage = `
-  ${planningNotice}
   Everyone who can open the home project, now or later, sees an initiative's
   name, goal, owner and target date.
   resolay initiative list --project ID [--limit N] [--cursor CURSOR]
