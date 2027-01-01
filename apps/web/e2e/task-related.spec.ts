@@ -8,10 +8,16 @@ import {
   removeProjectMemberRoute,
   setProjectMemberRoute,
   type Task,
+  type TaskSummary,
   type UpdateTask,
   updateTaskRoute,
 } from "@resolay/schema";
-import { answered, stopFollowingChanges } from "./api.ts";
+import {
+  answered,
+  changeCheckAnswered,
+  nextChangeCheck,
+  stopFollowingChanges,
+} from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
@@ -40,14 +46,17 @@ async function tabTo(page: Page, target: Locator) {
   await expect(target).toBeFocused();
 }
 
-async function setup(subject = `signal${uniqueSuffix()}`) {
+async function setup(
+  subject = `signal${uniqueSuffix()}`,
+  visibility: "private" | "public" = "private",
+) {
   const { api } = await workspace();
   const team = (name: string) =>
     api.request(createProjectRoute, {
       body: {
         name,
         key: `R${uniqueSuffix().toUpperCase()}`,
-        visibility: "private",
+        visibility,
       },
     });
   const project = await team("Relations");
@@ -76,7 +85,7 @@ async function setup(subject = `signal${uniqueSuffix()}`) {
   });
   const stored = (task: Task) =>
     api.request(getTaskRoute, { params: { ref: task.id } });
-  const change = (task: Task, body: UpdateTask) =>
+  const change = (task: Pick<Task, "id">, body: UpdateTask) =>
     api.request(updateTaskRoute, { params: { ref: task.id }, body });
   return { api, project, reader, first, second, team, add, stored, change };
 }
@@ -200,6 +209,70 @@ test("by keyboard alone a related task is added, shown on both tasks, excluded f
   expect((await stored(first)).related?.map(({ id }) => id)).toEqual([
     second.id,
   ]);
+});
+
+test("when another person removes a related link, focus stays near it without scrolling or taking focus back", async ({
+  page,
+}) => {
+  const { reader, first, second, add, change, stored } = await setup(
+    undefined,
+    "public",
+  );
+  const tasks = [
+    second,
+    await add("Plan"),
+    await add("Make"),
+    await add("Review"),
+  ];
+  await change(first, {
+    description: Array.from({ length: 60 }, (_, i) => `Step ${i}`).join("\n\n"),
+    related: tasks.map(({ id }) => id),
+  });
+  const [earliest, middle, last, other] = (await stored(first)).related ?? [];
+  if (!earliest || !middle || !last || !other) throw new Error("Missing link");
+  await page.clock.install();
+  const following = changeCheckAnswered(page);
+  await openSignedIn(page, reader.api, taskPath(first));
+  const section = relationsSection(page);
+  const link = ({ identifier }: TaskSummary) =>
+    relatedList(page).getByRole("link", { name: identifier });
+  const remove = async (task: TaskSummary) => {
+    await change(task, {
+      removeRelated: [first.identifier],
+      title: `Finished ${task.title}`,
+    });
+    await nextChangeCheck(page);
+    await expect(link(task)).toHaveCount(0, { timeout: 15_000 });
+  };
+  await expect(link(other)).toBeVisible();
+  await following;
+  await link(other).focus();
+  const blocker = section.getByRole("button", { name: "Add blocker" });
+  await blocker.focus();
+  await remove(other);
+  await expect(blocker).toBeFocused();
+
+  await link(middle).focus();
+  await page.evaluate(() => scrollTo(0, innerHeight));
+  await expect(page.locator("[data-task-context]")).toBeVisible();
+  await expect(section).not.toBeInViewport();
+  await expect(link(middle)).toBeFocused();
+  const position = () => page.evaluate(() => [scrollX, scrollY]);
+  const before = await position();
+  await remove(middle);
+  await expect(link(last)).toBeFocused();
+  expect(await position()).toEqual(before);
+  await remove(last);
+  await expect(link(earliest)).toBeFocused();
+  expect(await position()).toEqual(before);
+  await remove(earliest);
+  await expect(section).toBeFocused();
+  expect(await position()).toEqual(before);
+  await expect(page).toHaveURL(taskPath(first));
+  await page.keyboard.press("Tab");
+  await expect(
+    section.getByRole("button", { name: "Add sub-task" }),
+  ).toBeFocused();
 });
 
 test("refusals from an archived task or lost team access explain why and refresh to what is true", async ({
