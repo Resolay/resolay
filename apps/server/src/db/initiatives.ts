@@ -13,7 +13,6 @@ import {
   desc,
   eq,
   exists,
-  inArray,
   isNotNull,
   isNull,
   lt,
@@ -45,10 +44,8 @@ import {
   outcomeTeam,
   project,
   projectMember,
-  requiredTask,
-  scopeDecision,
-  task,
 } from "./schema.ts";
+import { holdSelectedTasks, requireSelectedTasks } from "./task-selection.ts";
 
 type Refusal =
   | {
@@ -189,25 +186,9 @@ export async function createInitiative(
     .where(eq(actor.id, ownerId));
   if (!access?.row || !owner || owner.kind === "system")
     return { refusal: { problem: "not-found" } };
-  const selected = [...new Set(taskIds)];
-  const tasks = await tx
-    .select({
-      taskId: task.id,
-      lastTeamId: task.projectId,
-      archivedAt: task.archivedAt,
-    })
-    .from(task)
-    .where(
-      and(
-        inArray(task.id, selected),
-        eq(task.outcomeId, home),
-        inArray(task.projectId, [...access.current]),
-      ),
-    )
-    .orderBy(asc(task.id))
-    .for("share");
-  if (tasks.length !== selected.length)
-    return { refusal: { problem: "not-found" } };
+  const teams = access.current;
+  const tasks = await holdSelectedTasks(tx, home, teams, taskIds);
+  if (!tasks) return { refusal: { problem: "not-found" } };
   if (expectedTag !== (await setTag(tx, home))) return { refusal: staleSet };
   if (access.row.archivedAt)
     return { refusal: { problem: "outcome-archived" } };
@@ -228,26 +209,8 @@ export async function createInitiative(
   );
   const initiativeId = created.id;
   await tx.insert(initiativeOutcome).values({ initiativeId, outcomeId: home });
-  const required = await tx
-    .insert(requiredTask)
-    .values(
-      tasks.map(({ taskId, lastTeamId }) => ({
-        initiativeId,
-        taskId,
-        origin: "initial" as const,
-        lastTeamId,
-        lastOutcomeId: home,
-      })),
-    )
-    .returning({ requiredTaskId: requiredTask.id });
-  await tx.insert(scopeDecision).values(
-    required.map(({ requiredTaskId }) => ({
-      requiredTaskId,
-      version: 1,
-      action: "initial" as const,
-      actorId: access.caller.actor.id,
-    })),
-  );
+  const actorId = access.caller.actor.id;
+  await requireSelectedTasks(tx, { initiativeId }, home, tasks, actorId);
   return { result: { id: InitiativeId.parse(initiativeId) }, events: [] };
 }
 
