@@ -390,8 +390,9 @@ test("forwarded MCP requests that manage a project's members, statuses, chat int
   for (const [method, target, body, memberStatus] of operations) {
     const path = await target();
     const context = `${method} ${path}`;
-    const overMcp = (to: string) =>
-      send(app, method, to, { as, body: body(), mcpEndpoint: "/mcp" });
+    const input = body();
+    const overMcp = (to: string, sent: unknown) =>
+      send(app, method, to, { as, body: sent, mcpEndpoint: "/mcp" });
     expectProblem(
       await send(app, "GET", project, { as }),
       404,
@@ -399,24 +400,27 @@ test("forwarded MCP requests that manage a project's members, statuses, chat int
       `${context}: the project`,
     );
     expectProblem(
-      await overMcp(path),
+      await overMcp(path, input),
       404,
       "not-found",
       `${context}: outside the project`,
     );
     await join("member");
     expectProblem(
-      await overMcp(path),
+      await overMcp(path, input),
       memberStatus,
       problems[memberStatus],
       `${context}: project member`,
     );
     expectSuccess(
-      await send(app, method, path, { as, body: body() }),
+      await send(app, method, path, { as, body: input }),
       `${context}: project member through REST`,
     );
     await join("admin");
-    expectSuccess(await overMcp(await target()), `${context}: project admin`);
+    expectSuccess(
+      await overMcp(await target(), body()),
+      `${context}: project admin`,
+    );
     const left = await send(
       app,
       "DELETE",

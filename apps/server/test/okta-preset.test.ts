@@ -261,7 +261,7 @@ test("the Okta preset sends the secret with HTTP Basic to a provider that only a
 
 async function ssoAudit(workspace: Workspace) {
   const { rows } = await workspace.pool.query(
-    "SELECT action, outcome, detail->>'reason' AS reason, detail->>'decision' AS decision FROM auth_audit WHERE action IN ('ssoLogin', 'ssoLink') ORDER BY at, id",
+    "SELECT action, outcome, detail->>'reason' AS reason, detail->>'decision' AS decision FROM auth_audit WHERE action = 'ssoLogin' ORDER BY at, id",
   );
   return rows;
 }
@@ -276,11 +276,8 @@ describe.each(authorizationServers)(
     beforeEach(() => routeProviderToLoopback(okta));
     afterAll(() => okta.close());
 
-    function roundTrip(
-      app: Workspace["app"],
-      options?: Parameters<typeof ssoRoundTrip>[1],
-    ) {
-      return ssoRoundTrip(app, { ...options, browserFetch: okta.fetch });
+    function roundTrip(app: Workspace["app"]) {
+      return ssoRoundTrip(app, { browserFetch: okta.fetch });
     }
 
     const presetsUnderTest = [
