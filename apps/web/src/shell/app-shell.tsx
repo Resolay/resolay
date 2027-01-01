@@ -458,7 +458,12 @@ function WorkspaceSidebar({
             <ViewsIcon />
             Views
           </Link>
-          <Link to="/projects" search={{}} className={sidebarItem}>
+          <Link
+            to="/projects"
+            search={{ team: undefined }}
+            activeOptions={{ explicitUndefined: true }}
+            className={sidebarItem}
+          >
             <OutcomeIcon className="mx-px" />
             Projects
           </Link>
@@ -537,6 +542,14 @@ function InboxLink() {
   );
 }
 
+function useProjectsTeam(): string | undefined {
+  return useMatch({
+    from: "/app/projects",
+    shouldThrow: false,
+    select: (match) => match.search.team,
+  });
+}
+
 function ProjectNav() {
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const openKey = useMatch({
@@ -544,9 +557,11 @@ function ProjectNav() {
     shouldThrow: false,
     select: (match) => match.params.key,
   });
+  const projectsKey = useProjectsTeam();
+  const currentKey = openKey ?? projectsKey;
   const joined = projects.filter((project) => project.myRole !== null);
   const exploring = projects.filter(
-    (project) => project.myRole === null && project.key === openKey,
+    (project) => project.myRole === null && project.key === currentKey,
   );
   const [expanded, setExpanded] = useState(true);
   const groupId = useId();
@@ -558,8 +573,13 @@ function ProjectNav() {
           type="button"
           aria-expanded={expanded}
           aria-controls={groupId}
+          aria-current={
+            !expanded && joined.some(({ key }) => key === projectsKey)
+              ? "page"
+              : undefined
+          }
           onClick={() => setExpanded(!expanded)}
-          className={`${sidebarHeading} gap-1 rounded-md hover:bg-hover hover:text-ink`}
+          className={`${sidebarHeading} ${currentBar} gap-1 rounded-md hover:bg-hover hover:text-ink`}
         >
           Teams
           <Chevron className={expanded ? "" : "-rotate-90"} />
@@ -570,7 +590,7 @@ function ProjectNav() {
         {joined.length === 0 ? (
           <p className="px-2 py-1 text-xs text-ink-muted">No teams yet</p>
         ) : (
-          <TeamLinks teams={joined} />
+          <TeamLinks teams={joined} currentKey={currentKey} />
         )}
         <Link
           to="/teams"
@@ -583,7 +603,7 @@ function ProjectNav() {
       {exploring.length === 0 ? null : (
         <>
           <h2 className={sidebarHeading}>Exploring</h2>
-          <TeamLinks teams={exploring} />
+          <TeamLinks teams={exploring} currentKey={currentKey} />
         </>
       )}
     </>
@@ -606,8 +626,10 @@ function CreateTeamButton() {
   );
 }
 
-const rowAction =
-  "relative grid size-7 shrink-0 place-items-center rounded-md text-ink-muted hover:bg-hover hover:text-ink aria-[current=page]:bg-tint aria-[current=page]:text-ink aria-[current=page]:before:absolute aria-[current=page]:before:inset-x-1.5 aria-[current=page]:before:bottom-0 aria-[current=page]:before:h-0.5 aria-[current=page]:before:rounded-full aria-[current=page]:before:bg-primary";
+const currentBar =
+  "relative aria-[current=page]:bg-tint aria-[current=page]:text-ink aria-[current=page]:before:absolute aria-[current=page]:before:inset-x-1.5 aria-[current=page]:before:bottom-0 aria-[current=page]:before:h-0.5 aria-[current=page]:before:rounded-full aria-[current=page]:before:bg-primary";
+
+const rowAction = `${currentBar} grid size-7 shrink-0 place-items-center rounded-md text-ink-muted hover:bg-hover hover:text-ink`;
 
 function useOpenTeam(): string | undefined {
   const path = useLocation({ select: ({ pathname }) => pathname });
@@ -690,36 +712,107 @@ function FavoritesNav({ favorites }: { favorites: Favorite[] }) {
   );
 }
 
-function TeamLinks({ teams }: { teams: Project[] }) {
+function TeamLinks({
+  teams,
+  currentKey,
+}: {
+  teams: Project[];
+  currentKey: string | undefined;
+}) {
   const openTeam = useOpenTeam();
   const viewsKey = useMatch({
     from: "/app/teams/$key/views/{-$id}",
     shouldThrow: false,
     select: (match) => match.params.key,
   });
+  const projectsKey = useProjectsTeam();
+  const listId = useId();
+  const currentId = teams.find(({ key }) => key === currentKey)?.id;
+  const [seenId, setSeenId] = useState<Project["id"]>();
+  const [expandedIds, setExpandedIds] = useState<Project["id"][]>([]);
+  if (currentId !== seenId) {
+    setSeenId(currentId);
+    if (currentId && !expandedIds.includes(currentId))
+      setExpandedIds([...expandedIds, currentId]);
+  }
   return (
     <ul className="grid grid-cols-1 gap-px">
-      {teams.map((project) => (
-        <li key={project.id} className="flex items-center gap-0.5">
-          <Link
-            to="/teams/$key"
-            params={{ key: project.key }}
-            activeOptions={{ exact: true, includeSearch: false }}
-            aria-current={project.key === openTeam ? "page" : undefined}
-            title={privateTeamTitle(project)}
-            className={`${sidebarItem} min-w-0 flex-1`}
-          >
-            <ProjectName project={project} />
-          </Link>
-          <LeaveTeam
-            team={project}
-            sidebar={{
-              className: rowAction,
-              current: project.key === viewsKey,
-            }}
-          />
-        </li>
-      ))}
+      {teams.map((project) => {
+        const { id, key, name } = project;
+        const expanded = expandedIds.includes(id);
+        const pagesId = `${listId}-${id}`;
+        return (
+          <li key={id} className="grid grid-cols-1 gap-px">
+            <div className="flex items-center gap-0.5">
+              <Link
+                to="/teams/$key"
+                params={{ key }}
+                activeOptions={{ exact: true, includeSearch: false }}
+                aria-current={key === openTeam ? "page" : undefined}
+                title={privateTeamTitle(project)}
+                className={`${sidebarItem} min-w-0 flex-1`}
+              >
+                <ProjectName project={project} />
+              </Link>
+              <button
+                type="button"
+                aria-label={`${name} pages`}
+                aria-expanded={expanded}
+                aria-controls={pagesId}
+                aria-current={
+                  !expanded && key === projectsKey ? "page" : undefined
+                }
+                onClick={() =>
+                  setExpandedIds(
+                    expanded
+                      ? expandedIds.filter((other) => other !== id)
+                      : [...expandedIds, id],
+                  )
+                }
+                className={rowAction}
+              >
+                <Chevron className={expanded ? "" : "-rotate-90"} />
+              </button>
+              <LeaveTeam
+                team={project}
+                sidebar={{
+                  className: rowAction,
+                  current: !expanded && key === viewsKey,
+                }}
+              />
+            </div>
+            {expanded && (
+              <ul
+                id={pagesId}
+                aria-label={name}
+                className="ml-4 grid grid-cols-1 gap-px"
+              >
+                <li>
+                  <Link
+                    to="/projects"
+                    search={{ team: key }}
+                    className={sidebarItem}
+                  >
+                    <OutcomeIcon className="mx-px" />
+                    Projects
+                  </Link>
+                </li>
+                <li>
+                  <Link
+                    to="/teams/$key/views/{-$id}"
+                    params={{ key, id: undefined }}
+                    activeOptions={{ includeSearch: false }}
+                    className={`${sidebarItem} [&>svg]:mx-px`}
+                  >
+                    <ViewsIcon />
+                    Views
+                  </Link>
+                </li>
+              </ul>
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }
