@@ -3302,7 +3302,6 @@ test("existing task memberships keep their decisions and have unknown placement 
   const after = await snapshot();
   expect(after.file).toEqual(before.file);
   expect(after.decisions).toStrictEqual(before.decisions);
-  expect(after.members).toMatchObject(before.members);
   const unknown = { last_team_id: null, last_outcome_id: null };
   expect(after.members).toStrictEqual(
     before.members.map((row) => ({ ...row, ...unknown })),
