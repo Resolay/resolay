@@ -3,7 +3,6 @@ name: Documentation
 on:
   push:
     branches: [main]
-  pull_request:
 
 permissions:
   contents: read
@@ -25,7 +24,6 @@ jobs:
         env:
           WRANGLER_SEND_METRICS: "false"
       - uses: actions/upload-artifact@v7
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
           name: docs-dist
           path: docs/.vitepress/dist
@@ -33,7 +31,6 @@ jobs:
 
   deploy:
     needs: build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment:
       name: docs

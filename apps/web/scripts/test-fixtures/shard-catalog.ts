@@ -12,7 +12,7 @@ export default class Catalog implements Reporter {
     });
     const catalog = suite.allTests().map(describe);
     const lanes = [];
-    const total = 16;
+    const total = 10;
     const reporter = new Shard();
     for (let current = 1; current <= total; current++) {
       const excluded = new Set<TestCase>();

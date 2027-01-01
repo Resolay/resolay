@@ -6,17 +6,18 @@ type Plan = Parameters<NonNullable<Reporter["preprocess"]>>[0];
 
 const firstRunSeconds = 10;
 const secondsPerCase = new Map([
-  ["agent-work.spec.ts", 4.8],
-  ["fast-lists.spec.ts", 19.9],
-  ["github.spec.ts", 5.8],
+  ["agent-work.spec.ts", 4.5],
+  ["fast-lists.spec.ts", 17.7],
+  ["github.spec.ts", 5.9],
   ["inbox.spec.ts", 1.7],
-  ["markdown.spec.ts", 3.4],
-  ["project-updates.spec.ts", 6],
-  ["quick-keys.spec.ts", 9.6],
-  ["settings.spec.ts", 7.5],
+  ["markdown.spec.ts", 3.3],
+  ["project-updates.spec.ts", 5.8],
+  ["quick-keys.spec.ts", 10.2],
+  ["sidebar-views.spec.ts", 5.3],
   ["task-views.spec.ts", 3.3],
-  ["team-recovery.spec.ts", 3.3],
-  ["workspace-views.spec.ts", 20.5],
+  ["team-recovery.spec.ts", 3.4],
+  ["timeline.spec.ts", 3.7],
+  ["workspace-views.spec.ts", 12.6],
 ]);
 
 export default class Shard implements Reporter {

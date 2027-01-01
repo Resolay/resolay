@@ -18,8 +18,6 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const workflow = parse(
   readFileSync(join(root, ".github/workflows/docs.yml"), "utf8"),
 );
-const deployCondition =
-  "github.event_name == 'push' && github.ref == 'refs/heads/main'";
 
 test("the assets-only Worker serves the custom domain with default HTML handling", () => {
   const file = join(root, "docs/wrangler.jsonc");
@@ -41,11 +39,7 @@ test("the assets-only Worker serves the custom domain with default HTML handling
 });
 
 test("pushes to main deploy the build artifact in a queued fixed group", () => {
-  expect(workflow.on).toEqual({
-    push: { branches: ["main"] },
-    pull_request: null,
-  });
-  expect(workflow.jobs.deploy.if).toBe(deployCondition);
+  expect(workflow.on).toEqual({ push: { branches: ["main"] } });
   expect(workflow.jobs.deploy.needs).toBe("build");
   expect(workflow.jobs.deploy.concurrency).toEqual({
     group: "docs-deploy",
@@ -58,7 +52,6 @@ test("pushes to main deploy the build artifact in a queued fixed group", () => {
   const download = workflow.jobs.deploy.steps.find((step: { uses?: string }) =>
     step.uses?.startsWith("actions/download-artifact@"),
   );
-  expect(upload.if).toBe(deployCondition);
   expect(upload.with.name).toBe(download.with.name);
   expect(upload.with.path).toBe(download.with.path);
 });
