@@ -1,13 +1,10 @@
 import {
   type ActorId,
-  createInitiativeRoute,
   type Initiative,
-  type InitiativeId,
   meRoute,
   type Outcome,
   type Task,
   type UpdateInitiative,
-  updateInitiativeRoute,
 } from "@resolay/schema";
 import { idempotencyKey, isProblem } from "@resolay/sdk";
 import {
@@ -34,13 +31,17 @@ import { connectivity } from "../connectivity.ts";
 import { shortDay } from "../due.ts";
 import { errorAt, fieldErrors } from "../forms.ts";
 import {
-  emptyInitiative,
-  type InitiativeDraft,
-  initiativeQuery,
-  initiativesQuery,
-  keepInitiativeDraft,
-  keptInitiativeDraft,
-  type ShownInitiatives,
+  emptyDraft,
+  keepPlanDraft,
+  keptPlanDraft,
+  type PlanDraft,
+  type PlanId,
+  type PlanKind,
+  type Planned,
+  planKinds,
+  planQuery,
+  plansQuery,
+  type ShownPlans,
 } from "../initiatives.ts";
 import { useActorNames } from "../names.ts";
 import { outcomeTasksKey } from "../outcome-cache.ts";
@@ -55,9 +56,9 @@ import { useWorkspaceMentionSource } from "../ui/markdown.tsx";
 import { TextField } from "../ui/text-field.tsx";
 import { useToday } from "../ui/when.tsx";
 
-type Ready = Partial<InitiativeDraft> & {
+type Ready = Partial<PlanDraft> & {
   tag: string;
-  sent: NonNullable<InitiativeDraft["sent"]>;
+  sent: NonNullable<PlanDraft["sent"]>;
 };
 
 export function refusal(error: unknown, missing: string) {
@@ -121,13 +122,15 @@ export function TaskChoices({
   );
 }
 
-export function InitiativeDialog({
+export function PlanDialog({
+  kind,
   outcome,
   base,
   onClose,
 }: {
+  kind: PlanKind;
   outcome: Outcome;
-  base: ShownInitiatives | Initiative;
+  base: ShownPlans | Planned;
   onClose: () => void;
 }) {
   const client = useQueryClient();
@@ -142,18 +145,23 @@ export function InitiativeDialog({
   const home = outcome.id;
   const id = "rows" in base ? undefined : base.id;
   const form = id ?? home;
+  const owned = kind === "initiative";
+  const parent = planKinds[kind];
   const [draft, setDraft] = useState(
-    () => keptInitiativeDraft(me.id, form) ?? {},
+    () => keptPlanDraft(me.id, kind, form) ?? {},
   );
   const [seen, setSeen] = useState(base);
   const current = "rows" in seen ? undefined : seen;
-  const values = { ...emptyInitiative, ...current, ...draft };
-  const keep = (next: Partial<InitiativeDraft>) => {
-    keepInitiativeDraft(me.id, form, next);
+  const now:
+    | Partial<Pick<Initiative, "name" | "goal" | "ownerId" | "targetOn">>
+    | undefined = current;
+  const values = { ...emptyDraft, ...current, ...draft };
+  const keep = (next: Partial<PlanDraft>) => {
+    keepPlanDraft(me.id, kind, form, next);
     setDraft(next);
   };
   const unclear = draft.unclear || draft.sent !== undefined;
-  const change = (patch: Partial<InitiativeDraft>) =>
+  const change = (patch: Partial<PlanDraft>) =>
     keep({
       ...draft,
       ...patch,
@@ -178,7 +186,7 @@ export function InitiativeDialog({
   const listed = (ownerId: string) =>
     [...eligible.members, ...eligible.others].some(({ id }) => id === ownerId);
   const ownerId =
-    values.ownerId === current?.ownerId || listed(values.ownerId)
+    values.ownerId === now?.ownerId || listed(values.ownerId)
       ? values.ownerId
       : "";
   const tasks = useQuery({
@@ -198,13 +206,9 @@ export function InitiativeDialog({
         await api.request(meRoute).catch(() => undefined);
       const headers = { "idempotency-key": key, "if-match": tag };
       return "taskIds" in body
-        ? api.request(createInitiativeRoute, {
-            params: { id: home },
-            headers,
-            body,
-          })
-        : api.request(updateInitiativeRoute, {
-            params: { id: id as InitiativeId },
+        ? api.request(parent.create, { params: { id: home }, headers, body })
+        : api.request(parent.update, {
+            params: { id: id as PlanId },
             headers,
             body,
           });
@@ -212,9 +216,9 @@ export function InitiativeDialog({
     onMutate: () => captureSession(client),
     onSuccess: (saved, _, session) => {
       if (!session?.isCurrent()) return;
-      keepInitiativeDraft(me.id, form);
-      client.setQueryData(initiativeQuery(me.id, saved.id).queryKey, saved);
-      void client.invalidateQueries(initiativesQuery(me.id, home));
+      keepPlanDraft(me.id, kind, form);
+      client.setQueryData(planQuery(me.id, kind, saved.id).queryKey, saved);
+      void client.invalidateQueries(plansQuery(me.id, kind, home));
     },
     onError: async (error, sent, session) => {
       if (
@@ -233,8 +237,8 @@ export function InitiativeDialog({
         return;
       }
       const { queryKey } = id
-        ? initiativeQuery(me.id, id)
-        : initiativesQuery(me.id, home);
+        ? planQuery(me.id, kind, id)
+        : plansQuery(me.id, kind, home);
       const latest = await client
         .refetchQueries({ queryKey }, { throwOnError: true })
         .then(() => client.getQueryData(queryKey))
@@ -246,20 +250,33 @@ export function InitiativeDialog({
   });
 
   const errors = fieldErrors(save.error);
+  const taken = isProblem(save.error, "task-in-milestone");
+  const tasksError = taken
+    ? "A picked task is already in another milestone of this project. Untick it, then save again."
+    : errorAt(errors, "/taskIds");
   const discard = () => {
-    keepInitiativeDraft(me.id, form);
+    keepPlanDraft(me.id, kind, form);
     onClose();
   };
   const { name, goal, targetOn } = values;
-  const mine = { name, goal, ownerId: ownerId as ActorId, targetOn };
-  const differs = (field: keyof typeof mine) =>
-    mine[field] !== current?.[field];
-  const fields = [
-    ["name", "Name", current?.name],
-    ["goal", "Goal", current?.goal],
-    ["ownerId", "Owner", current && actorName(current.ownerId)],
-    ["targetOn", "Target date", current && shortDay(current.targetOn, today)],
-  ] as const;
+  const mine = {
+    name,
+    ...(owned && { goal, ownerId: ownerId as ActorId }),
+    targetOn,
+  };
+  const differs = (field: keyof typeof mine) => mine[field] !== now?.[field];
+  const fields = (
+    [
+      ["name", "Name", now?.name],
+      ["goal", "Goal", now?.goal],
+      ["ownerId", "Owner", now?.ownerId && actorName(now.ownerId)],
+      [
+        "targetOn",
+        "Target date",
+        now?.targetOn && shortDay(now.targetOn, today),
+      ],
+    ] as const
+  ).filter(([field]) => field in mine);
   const submit = () => {
     const edit: UpdateInitiative = { ...mine };
     for (const [field] of fields)
@@ -278,10 +295,10 @@ export function InitiativeDialog({
     save.mutate(ready, {
       onSuccess: (saved) => {
         onClose();
-        if (id) announce("Saved changes to the initiative.", true);
+        if (id) announce(`Saved changes to the ${kind}.`, true);
         else
           void navigate({
-            to: "/initiative/$id",
+            to: `/${kind}/$id`,
             params: { id: saved.id },
           }).then(() => whenNothingHasFocus());
       },
@@ -291,16 +308,18 @@ export function InitiativeDialog({
     event?.preventDefault();
     if (save.isPending) return;
     if (!Object.keys(draft).length) return onClose();
-    const what = id ? "your changes" : "this initiative";
+    const what = id ? "your changes" : `this ${kind}`;
     if (window.confirm(`Discard ${what}?`)) discard();
   };
   return (
     <DialogContent
-      title={id ? "Edit initiative" : "Create initiative"}
+      title={id ? `Edit ${kind}` : `Create ${kind}`}
       description={
-        id
-          ? "Change its name, goal, owner or target date."
-          : "An initiative is a goal with an owner, a target date and the tasks it requires."
+        !id
+          ? parent.about
+          : owned
+            ? "Change its name, goal, owner or target date."
+            : "Change its name or target date."
       }
       onEscapeKeyDown={dismiss}
       onInteractOutside={dismiss}
@@ -325,38 +344,40 @@ export function InitiativeDialog({
             maxLength={255}
             autoFocus
           />
-          <MarkdownField
-            key={current?.etag}
-            label="Goal"
-            hint="What is true when this is done?"
-            error={errorAt(errors, "/goal")}
-            defaultValue={values.goal}
-            mentions={mentions}
-            onChange={(goal) => change({ goal })}
-          />
-          <SelectField
-            label="Owner"
-            error={
-              isProblem(save.error, "actor-not-member")
-                ? save.error.message
-                : errorAt(errors, "/ownerId")
-            }
-            value={ownerId}
-            onChange={(event) =>
-              change({ ownerId: event.target.value as ActorId })
-            }
-            required
-          >
-            <option value="" disabled>
-              Choose an owner
-            </option>
-            <DelegateOptions {...eligible} />
-            {current && !listed(current.ownerId) && (
-              <option value={current.ownerId}>
-                {actorName(current.ownerId)}
-              </option>
-            )}
-          </SelectField>
+          {owned && (
+            <>
+              <MarkdownField
+                key={current?.etag}
+                label="Goal"
+                hint="What is true when this is done?"
+                error={errorAt(errors, "/goal")}
+                defaultValue={values.goal}
+                mentions={mentions}
+                onChange={(goal) => change({ goal })}
+              />
+              <SelectField
+                label="Owner"
+                error={
+                  isProblem(save.error, "actor-not-member")
+                    ? save.error.message
+                    : errorAt(errors, "/ownerId")
+                }
+                value={ownerId}
+                onChange={(event) =>
+                  change({ ownerId: event.target.value as ActorId })
+                }
+                required
+              >
+                <option value="" disabled>
+                  Choose an owner
+                </option>
+                <DelegateOptions {...eligible} />
+                {now?.ownerId && !listed(now.ownerId) && (
+                  <option value={now.ownerId}>{actorName(now.ownerId)}</option>
+                )}
+              </SelectField>
+            </>
+          )}
           <TextField
             label="Target date"
             type="date"
@@ -377,7 +398,7 @@ export function InitiativeDialog({
                     ? () => void tasks.refetch()
                     : undefined
                 }
-                empty="This project has no tasks yet. Add one before you create an initiative."
+                empty={`This project has no tasks yet. Add one before you create ${owned ? "an" : "a"} ${kind}.`}
               >
                 {({ id, identifier, title }) => (
                   <label
@@ -403,9 +424,9 @@ export function InitiativeDialog({
                   </label>
                 )}
               </TaskChoices>
-              {errorAt(errors, "/taskIds") && (
+              {tasksError && (
                 <p role="alert" className="text-xs text-danger">
-                  {errorAt(errors, "/taskIds")}
+                  {tasksError}
                 </p>
               )}
             </fieldset>
@@ -413,10 +434,10 @@ export function InitiativeDialog({
           {isProblem(save.error, "precondition-failed") ? (
             <FormAlert>
               {current
-                ? `${save.variables?.unclear ? "Your earlier save may already be applied." : "This initiative changed, so nothing was saved."} Your draft is kept. Look at the current values, then save again.`
+                ? `${save.variables?.unclear ? "Your earlier save may already be applied." : `This ${kind} changed, so nothing was saved.`} Your draft is kept. Look at the current values, then save again.`
                 : save.variables?.unclear
                   ? "Your earlier save may be in this list. Your draft is kept. Save again only if it is not."
-                  : "The initiatives of this project changed, so yours was not saved. Your draft is kept. Look at the current ones, then save again."}
+                  : `The ${kind}s of this project changed, so yours was not saved. Your draft is kept. Look at the current ones, then save again.`}
               <ul className="mt-1 max-h-32 list-disc overflow-y-auto pl-5">
                 {"rows" in base
                   ? base.rows.map(({ id, name }) => (
@@ -439,29 +460,33 @@ export function InitiativeDialog({
             !isProblem(save.error, "planning-suspended") ? (
             <FormAlert>
               It’s unclear whether{" "}
-              {id ? "your changes were" : "this initiative was"} saved. Your
-              draft is kept, and saving it again unchanged does not{" "}
+              {id ? "your changes were" : `this ${kind} was`} saved. Your draft
+              is kept, and saving it again unchanged does not{" "}
               {id ? "apply" : "create"} it twice.
             </FormAlert>
-          ) : id && refusal(save.error, "initiative") ? (
-            <FormAlert>{refusal(save.error, "initiative")}</FormAlert>
+          ) : id && refusal(save.error, kind) ? (
+            <FormAlert>{refusal(save.error, kind)}</FormAlert>
           ) : (
-            !isProblem(save.error, "actor-not-member") && (
-              <ErrorAlert error={save.error} />
-            )
+            !isProblem(save.error, "actor-not-member") &&
+            !taken && <ErrorAlert error={save.error} />
           )}
           <p className="text-ink-muted">
-            Everyone who can open this project, now or later, sees the name,
-            goal, owner and target date.
+            Everyone who can open this project, now or later, sees the{" "}
+            {owned
+              ? "name, goal, owner and target date"
+              : "name and target date"}
+            .
           </p>
           <div className="flex flex-wrap justify-end gap-2">
             <Button onClick={() => dismiss()}>Cancel</Button>
             <Button
               variant="primary"
               type="submit"
-              disabled={!values.goal.trim() || (!id && !picked.length)}
+              disabled={
+                (owned && !values.goal.trim()) || (!id && !picked.length)
+              }
             >
-              {id ? "Save" : "Create initiative"}
+              {id ? "Save" : `Create ${kind}`}
             </Button>
           </div>
         </fieldset>

@@ -1,10 +1,14 @@
-import type { Outcome } from "@resolay/schema";
+import {
+  listMilestoneTasksRoute,
+  type MilestoneId,
+  type Outcome,
+} from "@resolay/schema";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
-import { meQuery, networkFailures } from "../api.ts";
+import { api, meQuery, networkFailures } from "../api.ts";
 import { shortDay } from "../due.ts";
-import { initiativesQuery } from "../initiatives.ts";
+import { type PlanKind, planKinds, plansQuery } from "../initiatives.ts";
 import { ActorLink } from "../ui/actor-name.tsx";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogTrigger } from "../ui/dialog.tsx";
@@ -12,36 +16,72 @@ import { FormAlert } from "../ui/form-alert.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
 import { useWriteTrigger } from "../ui/menu.tsx";
 import { useToday } from "../ui/when.tsx";
-import { InitiativeDialog } from "./initiative-create.tsx";
+import { PlanDialog } from "./initiative-create.tsx";
 
-export function Initiatives({
+export function Planning(props: { outcome: Outcome; editable: boolean }) {
+  return (
+    <>
+      <Plans kind="initiative" {...props} />
+      <Plans kind="milestone" {...props} />
+    </>
+  );
+}
+
+function Done({ id }: { id: MilestoneId }) {
+  const { data: me } = useSuspenseQuery(meQuery);
+  const { data } = useQuery({
+    queryKey: ["milestones", me.id, "done", id],
+    staleTime: 0,
+    refetchOnWindowFocus: "always",
+    queryFn: ({ signal }) =>
+      api.request(listMilestoneTasksRoute, {
+        params: { id },
+        query: { limit: 1 },
+        signal,
+      }),
+  });
+  if (!data) return null;
+  const { completed, remaining, needsReview } = data.counts;
+  return (
+    <span className="tabular-nums">
+      {completed} of {completed + remaining + needsReview} tasks done
+    </span>
+  );
+}
+
+function Plans({
+  kind,
   outcome,
   editable,
 }: {
+  kind: PlanKind;
   outcome: Outcome;
   editable: boolean;
 }) {
+  const { title, about } = planKinds[kind];
+  const heading = `project-${kind}s`;
   const { data: me } = useSuspenseQuery(meQuery);
   const today = useToday();
   const writeTrigger = useWriteTrigger();
   const [creating, setCreating] = useState(false);
-  const list = useQuery(initiativesQuery(me.id, outcome.id));
+  const list = useQuery(plansQuery(me.id, kind, outcome.id));
   const { data, error } = list;
   if (data === null) return null;
   const failed = error && !(data && networkFailures.has(error));
   return (
-    <section aria-labelledby="project-initiatives" className="mt-6">
+    <section aria-labelledby={heading} className="mt-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="project-initiatives" className="font-semibold">
-          Initiatives
+        <h2 id={heading} className="font-semibold">
+          {title}s
         </h2>
         {data && editable && (
           <Dialog open={creating} onOpenChange={setCreating}>
             <DialogTrigger asChild>
-              <Button {...writeTrigger}>Create initiative</Button>
+              <Button {...writeTrigger}>Create {kind}</Button>
             </DialogTrigger>
             {creating && (
-              <InitiativeDialog
+              <PlanDialog
+                kind={kind}
                 outcome={outcome}
                 base={data}
                 onClose={() => setCreating(false)}
@@ -52,38 +92,40 @@ export function Initiatives({
       </div>
       {failed ? (
         <FormAlert>
-          Initiatives could not load.{" "}
+          {title}s could not load.{" "}
           <Button onClick={() => void list.refetch()}>Try again</Button>
         </FormAlert>
       ) : !data ? (
         <LoadingRows />
       ) : data.rows.length === 0 ? (
         <p className="mt-2 text-ink-muted">
-          No initiatives yet. An initiative is a goal with an owner, a target
-          date and the tasks it requires.
+          No {kind}s yet. {about}
         </p>
       ) : (
         <ul className="mt-2 grid gap-2">
-          {data.rows.map((initiative) => (
+          {data.rows.map((plan) => (
             <li
-              key={initiative.id}
+              key={plan.id}
               className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-line p-3"
             >
               <Link
-                to="/initiative/$id"
-                params={{ id: initiative.id }}
+                to={`/${kind}/$id`}
+                params={{ id: plan.id }}
                 className="min-w-0 flex-1 basis-60 wrap-anywhere font-medium underline"
               >
-                {initiative.name}
+                {plan.name}
               </Link>
-              <span className="wrap-anywhere">
-                <span className="text-ink-muted">Owner</span>{" "}
-                <ActorLink id={initiative.ownerId} />
-              </span>
+              {"ownerId" in plan && (
+                <span className="wrap-anywhere">
+                  <span className="text-ink-muted">Owner</span>{" "}
+                  <ActorLink id={plan.ownerId} />
+                </span>
+              )}
               <span>
                 <span className="text-ink-muted">Target date</span>{" "}
-                {shortDay(initiative.targetOn, today)}
+                {shortDay(plan.targetOn, today)}
               </span>
+              {!("ownerId" in plan) && <Done id={plan.id} />}
             </li>
           ))}
         </ul>
