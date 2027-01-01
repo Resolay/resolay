@@ -180,8 +180,7 @@ async function fillIn(page: Page) {
   await dialog.getByLabel("Owner").selectOption({ label: "Ada Admin" });
   await dialog.getByLabel("Target date").fill("2031-03-31");
   await expect(dialog.getByRole("checkbox", { checked: true })).toHaveCount(0);
-  await save(page).press("Enter");
-  await expect(dialog.getByText("Pick at least one task.")).toBeVisible();
+  await expect(save(page)).toBeDisabled();
   await dialog.getByRole("checkbox", { name: "Sign up" }).press("Space");
 }
 
@@ -252,6 +251,33 @@ test("saves once when the answer is lost", async ({ page }) => {
   expect(planning.saved).toHaveLength(1);
   expect(planning.requests).toHaveLength(2);
   expect(planning.requests[1]).toEqual(planning.requests[0]);
+});
+
+test("does not deny an earlier save after an edit", async ({ page }) => {
+  const fixture = await projectWithTasks();
+  const planning = await openPlanning(page, fixture);
+  await openSignedIn(page, fixture.api, fixture.path);
+  await fillIn(page);
+  planning.loseTheNextAnswer();
+  await save(page).click();
+  const alert = dialogOf(page).getByRole("alert");
+  await expect(alert).toContainText("It’s unclear");
+  await dialogOf(page).getByLabel("Name").fill("Open the first pilot");
+  await page.route(
+    "**/api/v1/outcomes/*/initiatives*",
+    (route) =>
+      route.request().method() === "GET"
+        ? route.abort("connectionreset")
+        : route.fallback(),
+    { times: 2 },
+  );
+  await save(page).click();
+  await expect(alert).toContainText("Your earlier save may be in this list.");
+  await expect(alert.getByRole("listitem")).toHaveCount(0);
+  await save(page).click();
+  await expect(alert.getByRole("listitem")).toHaveText(["Open the pilot"]);
+  await expect(alert).not.toContainText("was not saved");
+  expect(planning.saved).toHaveLength(1);
 });
 
 test("keeps the draft when the list changed", async ({ page }) => {

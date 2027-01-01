@@ -142,6 +142,9 @@ function LoadedOutcome({
   useEffect(() => {
     if (online && error && networkFailures.has(error)) void refetch();
   }, [online, error, refetch]);
+  useEffect(() => {
+    if (outcomeNotFound(error)) keepProjectDraft(me.id, `initiative/${id}`);
+  }, [error, me.id, id]);
   const failure =
     error && !(data && networkFailures.has(error)) ? (
       <LoadError error={error} onRetry={() => void refetch()} />

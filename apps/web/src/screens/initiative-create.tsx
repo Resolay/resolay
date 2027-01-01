@@ -1,5 +1,6 @@
 import {
   type ActorId,
+  type ActorSummary,
   createInitiativeRoute,
   meRoute,
   type Outcome,
@@ -12,7 +13,7 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import {
   actorsQuery,
   api,
@@ -36,32 +37,19 @@ import {
 } from "../initiatives.ts";
 import { outcomeTasksKey } from "../outcome-cache.ts";
 import { whenNothingHasFocus } from "../shell/command-host.tsx";
-import {
-  duplicateNames,
-  type EligibleActor,
-  eligibleActors,
-} from "../team-actors.ts";
+import { eligibleActors } from "../team-actors.ts";
+import { DelegateOptions } from "../ui/actor-picker.tsx";
 import { Button } from "../ui/button.tsx";
 import { DialogContent } from "../ui/dialog.tsx";
 import { MarkdownField, SelectField } from "../ui/fields.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
-import {
-  type MarkdownEditorHandle,
-  useWorkspaceMentionSource,
-} from "../ui/markdown.tsx";
+import { useWorkspaceMentionSource } from "../ui/markdown.tsx";
 import { TextField } from "../ui/text-field.tsx";
 
-function SaveError({ error }: { error: Error | null }) {
-  if (!error || isProblem(error, "actor-not-member")) return null;
-  const text = isProblem(error, "planning-suspended")
-    ? "Planning temporarily unavailable. Your draft is kept."
-    : isProblem(error, "not-found")
-      ? "The owner, a task or the project is no longer available. Check your choices and save again."
-      : unconfirmed(error)
-        ? "It’s unclear whether this initiative was saved. Your draft is kept, and saving again does not create it twice."
-        : null;
-  return text ? <FormAlert>{text}</FormAlert> : <ErrorAlert error={error} />;
-}
+type Ready = InitiativeDraft & {
+  tag: string;
+  sent: NonNullable<InitiativeDraft["sent"]>;
+};
 
 export function InitiativeCreateDialog({
   outcome,
@@ -71,7 +59,7 @@ export function InitiativeCreateDialog({
   onClose,
 }: {
   outcome: Outcome;
-  members: readonly EligibleActor[];
+  members: readonly ActorSummary[];
   list: ShownInitiatives;
   reload: () => Promise<ShownInitiatives | undefined>;
   onClose: () => void;
@@ -87,16 +75,14 @@ export function InitiativeCreateDialog({
     () => keptInitiativeDraft(me.id, home) ?? emptyInitiative,
   );
   const [seenTag, setSeenTag] = useState(list.etag);
-  const [checked, setChecked] = useState(false);
   const [filter, setFilter] = useState("");
-  const goal = useRef<MarkdownEditorHandle>(null);
-  const picker = useRef<HTMLFieldSetElement>(null);
   const keep = (next: InitiativeDraft) => {
     keepInitiativeDraft(me.id, home, next);
     setDraft(next);
   };
+  const unclear = draft.unclear || draft.sent !== undefined;
   const change = (patch: Partial<InitiativeDraft>) =>
-    keep({ ...draft, ...patch, sent: undefined });
+    keep({ ...draft, ...patch, sent: undefined, unclear });
 
   const teamIds = outcome.teams.map(({ id }) => id);
   const isPublic = teams.some(
@@ -108,23 +94,22 @@ export function InitiativeCreateDialog({
     everyone,
     me.id,
   );
-  const owners = [...eligible.members, ...eligible.others];
-  const sameNames = duplicateNames(owners);
+  const ownerId =
+    [...eligible.members, ...eligible.others].find(
+      ({ id }) => id === draft.ownerId,
+    )?.id ?? "";
   const tasks = useQuery(outcomeTasksQuery(me.id, home, teamIds));
   const choices = (tasks.data ?? []).filter((task) =>
     teamIds.includes(task.projectId),
   );
   const picked = choices.filter(({ id }) => draft.taskIds.includes(id));
-  const gone = tasks.data ? draft.taskIds.length - picked.length : 0;
   const wanted = filter.trim().toLowerCase();
   const shown = choices.filter(({ identifier, title }) =>
     `${identifier} ${title}`.toLowerCase().includes(wanted),
   );
 
   const create = useMutation({
-    mutationFn: async (ready: InitiativeDraft) => {
-      const { sent, tag } = ready;
-      if (!sent || !tag) throw new Error("This initiative is not ready.");
+    mutationFn: async ({ sent, tag }: Ready) => {
       if (connectivity.current() === "offline")
         await api.request(meRoute).catch(() => undefined);
       return api.request(createInitiativeRoute, {
@@ -159,31 +144,23 @@ export function InitiativeCreateDialog({
       const latest = await reload();
       if (!latest || !session.isCurrent()) return;
       setSeenTag(latest.etag);
-      keep({ ...refused, tag: undefined });
+      keep({ ...refused, tag: undefined, unclear: undefined });
     },
   });
 
-  const noGoal = checked && !draft.goal.trim();
-  const noTasks = checked && !picked.length;
   const errors = fieldErrors(create.error);
   const submit = () => {
-    if (create.isPending) return;
-    setChecked(true);
-    if (!draft.sent) {
-      if (!draft.goal.trim()) return goal.current?.focus();
-      if (!picked.length)
-        return picker.current?.querySelector("input")?.focus();
-    }
-    const { name, goal: text, targetOn } = draft;
+    const { name, goal, targetOn } = draft;
     const ready = {
       ...draft,
+      unclear,
       tag: draft.tag ?? seenTag,
       sent: draft.sent ?? {
         key: idempotencyKey(),
         body: {
           name,
-          goal: text,
-          ownerId: draft.ownerId as ActorId,
+          goal,
+          ownerId: ownerId as ActorId,
           targetOn,
           taskIds: picked.map(({ id }) => id),
         },
@@ -237,13 +214,12 @@ export function InitiativeCreateDialog({
             autoFocus
           />
           <MarkdownField
-            ref={goal}
             label="Goal"
             hint="What is true when this is done?"
-            error={noGoal ? "Enter a goal." : errorAt(errors, "/goal")}
+            error={errorAt(errors, "/goal")}
             defaultValue={draft.goal}
             mentions={mentions}
-            onChange={(text) => change({ goal: text })}
+            onChange={(goal) => change({ goal })}
           />
           <SelectField
             label="Owner"
@@ -252,7 +228,7 @@ export function InitiativeCreateDialog({
                 ? create.error.message
                 : errorAt(errors, "/ownerId")
             }
-            value={draft.ownerId}
+            value={ownerId}
             onChange={(event) =>
               change({ ownerId: event.target.value as ActorId })
             }
@@ -261,13 +237,7 @@ export function InitiativeCreateDialog({
             <option value="" disabled>
               Choose an owner
             </option>
-            {owners.map(({ id, displayName, handle }) => (
-              <option key={id} value={id}>
-                {sameNames.has(displayName)
-                  ? `${displayName} (@${handle})`
-                  : displayName}
-              </option>
-            ))}
+            <DelegateOptions {...eligible} />
           </SelectField>
           <TextField
             label="Target date"
@@ -277,9 +247,9 @@ export function InitiativeCreateDialog({
             onChange={(event) => change({ targetOn: event.target.value })}
             required
           />
-          <fieldset ref={picker} className="grid min-w-0 gap-1.5">
+          <fieldset className="grid min-w-0 gap-1.5">
             <legend className="mb-1.5 text-[13px] font-medium">
-              Required tasks ({picked.length} picked)
+              Required tasks, at least one ({picked.length} picked)
             </legend>
             {tasks.isError && !tasks.data ? (
               <FormAlert>
@@ -337,24 +307,17 @@ export function InitiativeCreateDialog({
                 </div>
               </>
             )}
-            {gone > 0 && (
-              <p className="text-xs text-ink-muted">
-                Picked tasks that left this project: {gone}. They are not
-                included.
-              </p>
-            )}
-            {(noTasks || errorAt(errors, "/taskIds")) && (
+            {errorAt(errors, "/taskIds") && (
               <p role="alert" className="text-xs text-danger">
-                {noTasks
-                  ? "Pick at least one task."
-                  : errorAt(errors, "/taskIds")}
+                {errorAt(errors, "/taskIds")}
               </p>
             )}
           </fieldset>
           {isProblem(create.error, "precondition-failed") ? (
             <FormAlert>
-              The initiatives of this project changed, so yours was not saved.
-              Your draft is kept. Look at the current ones, then save again.
+              {create.variables?.unclear
+                ? "Your earlier save may be in this list. Your draft is kept. Save again only if it is not."
+                : "The initiatives of this project changed, so yours was not saved. Your draft is kept. Look at the current ones, then save again."}
               <ul className="mt-1 max-h-32 list-disc overflow-y-auto pl-5">
                 {list.rows.map(({ id, name }) => (
                   <li key={id} className="wrap-anywhere">
@@ -363,8 +326,17 @@ export function InitiativeCreateDialog({
                 ))}
               </ul>
             </FormAlert>
+          ) : create.error &&
+            unconfirmed(create.error) &&
+            !isProblem(create.error, "planning-suspended") ? (
+            <FormAlert>
+              It’s unclear whether this initiative was saved. Your draft is
+              kept, and saving it again unchanged does not create it twice.
+            </FormAlert>
           ) : (
-            <SaveError error={create.error} />
+            !isProblem(create.error, "actor-not-member") && (
+              <ErrorAlert error={create.error} />
+            )
           )}
           <p className="text-ink-muted">
             Everyone who can open this project, now or later, sees the name,
@@ -372,7 +344,11 @@ export function InitiativeCreateDialog({
           </p>
           <div className="flex flex-wrap justify-end gap-2">
             <Button onClick={() => dismiss()}>Cancel</Button>
-            <Button variant="primary" type="submit">
+            <Button
+              variant="primary"
+              type="submit"
+              disabled={!draft.goal.trim() || !picked.length}
+            >
               Create initiative
             </Button>
           </div>

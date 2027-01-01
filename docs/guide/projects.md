@@ -28,7 +28,7 @@ Planning is not available yet. Until the server offers it, the Project page show
 
 An initiative is a goal with an owner, a target date and the tasks it requires. In **Initiatives**, choose **Create initiative**, fill in the form and pick at least one unarchived task of the Project. Everyone who can open the Project, now or later, sees the name, goal, owner and target date.
 
-If the form says that it is unclear whether the initiative was saved, save again. It is not created twice. If someone else added an initiative in the meantime, the form shows the current ones and keeps your draft. The draft stays in this browser tab until you save it, discard it or sign out.
+If the form says that it is unclear whether the initiative was saved, save again without changing it. It is not created twice. If you change it first, look for your earlier save in the list before you save again. If someone else added an initiative in the meantime, the form shows the current ones and keeps your draft. The draft stays in this browser tab until you save it, discard it or sign out.
 
 The page of an initiative shows how much is left. **Completion** is the share of completed tasks among the completed and remaining ones. Choose a number to list its tasks; the address keeps your choice, so you can share it. **Needs review** holds required tasks that are outside the initiative's Projects or were archived before they were finished, so it can still hold open work. Only work visible to you is counted.
 

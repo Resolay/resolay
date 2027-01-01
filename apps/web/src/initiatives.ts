@@ -20,6 +20,7 @@ export type InitiativeDraft = {
   targetOn: string;
   taskIds: TaskId[];
   tag?: string | undefined;
+  unclear?: boolean | undefined;
   sent?: { key: string; body: CreateInitiative } | undefined;
 };
 
@@ -88,8 +89,17 @@ export const initiativesQuery = (person: ActorId, home: OutcomeId) =>
     queryKey: ["initiatives", person, "list", home],
     staleTime: 0,
     refetchOnWindowFocus: "always",
-    queryFn: ({ signal }) =>
-      readInitiatives(home, signal).catch(nullWhenSuspended),
+    queryFn: async ({ client, signal }) => {
+      const shown = await readInitiatives(home, signal).catch(
+        nullWhenSuspended,
+      );
+      if (shown === null)
+        client.setQueriesData(
+          { queryKey: ["initiatives", person, "list"] },
+          null,
+        );
+      return shown;
+    },
   });
 
 export const initiativeQuery = (person: ActorId, id: InitiativeId) =>

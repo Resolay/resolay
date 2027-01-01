@@ -1,15 +1,10 @@
-import type { Outcome } from "@resolay/schema";
-import {
-  useQuery,
-  useQueryClient,
-  useSuspenseQuery,
-} from "@tanstack/react-query";
+import type { ActorSummary, Outcome } from "@resolay/schema";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { meQuery, networkFailures } from "../api.ts";
 import { shortDay } from "../due.ts";
 import { initiativesQuery } from "../initiatives.ts";
-import type { EligibleActor } from "../team-actors.ts";
 import { ActorLink } from "../ui/actor-name.tsx";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogTrigger } from "../ui/dialog.tsx";
@@ -25,23 +20,14 @@ export function Initiatives({
   editable,
 }: {
   outcome: Outcome;
-  members: readonly EligibleActor[];
+  members: readonly ActorSummary[];
   editable: boolean;
 }) {
   const { data: me } = useSuspenseQuery(meQuery);
-  const client = useQueryClient();
   const today = useToday();
   const writeTrigger = useWriteTrigger();
   const [creating, setCreating] = useState(false);
-  const list = useQuery({
-    ...initiativesQuery(me.id, outcome.id),
-    placeholderData: () =>
-      client
-        .getQueriesData({ queryKey: ["initiatives", me.id, "list"] })
-        .some(([, shown]) => shown === null)
-        ? null
-        : undefined,
-  });
+  const list = useQuery(initiativesQuery(me.id, outcome.id));
   const { data, error } = list;
   if (data === null) return null;
   const failed = error && !(data && networkFailures.has(error));
@@ -61,7 +47,10 @@ export function Initiatives({
                 outcome={outcome}
                 members={members}
                 list={data}
-                reload={async () => (await list.refetch()).data ?? undefined}
+                reload={async () => {
+                  const { data, isSuccess } = await list.refetch();
+                  return isSuccess ? (data ?? undefined) : undefined;
+                }}
                 onClose={() => setCreating(false)}
               />
             )}
