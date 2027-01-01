@@ -261,7 +261,12 @@ export async function updateInitiative(
   const [stored] = await tx
     .select({ home: initiative.homeOutcomeId })
     .from(initiative)
-    .where(eq(initiative.id, id));
+    .where(
+      and(
+        eq(initiative.id, id),
+        canReadOutcome(authenticated, initiative.homeOutcomeId),
+      ),
+    );
   const access =
     stored &&
     (await lockOutcomeWrite(tx, authenticated, {
