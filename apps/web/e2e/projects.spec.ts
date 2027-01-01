@@ -114,7 +114,7 @@ for (const openFirst of [true, false]) {
     });
     const release = Promise.withResolvers<void>();
     if (openFirst) {
-      await page.route(
+      await context.route(
         (url) => url.pathname === listOutcomesRoute.path,
         async (route) => {
           if (route.request().method() !== "GET") return route.fallback();
