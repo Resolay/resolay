@@ -104,10 +104,8 @@ export async function serve(config: Config): Promise<void> {
           port: config.port,
         });
   if (server instanceof Server) {
-    server.on("request", (_request, response) => {
-      response.once("close", () => {
-        if (!server.listening) server.closeIdleConnections();
-      });
+    server.prependListener("request", (_request, response) => {
+      if (!server.listening) response.setHeader("connection", "close");
     });
   }
   if (server) process.stdout.write(`Listening on port ${config.port}\n`);
