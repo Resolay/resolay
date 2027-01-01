@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page } from "@playwright/test";
+import type { Look } from "./acceptance/screens.ts";
 
 export async function expectNoHorizontalScroll(
   page: Page,
@@ -56,4 +57,30 @@ export async function resizeApp(
   await page.setViewportSize(size);
   const navigation = size.width < 768 ? "header" : "aside";
   await expect(page.locator(`${navigation} + div > main#main`)).toBeVisible();
+}
+
+export async function showIn(
+  page: Page,
+  look: Pick<Look, "viewport" | "colorScheme">,
+) {
+  await page.setViewportSize(look.viewport);
+  await page.emulateMedia({ colorScheme: look.colorScheme });
+  await page.evaluate(
+    () =>
+      new Promise((painted) =>
+        requestAnimationFrame(() => requestAnimationFrame(painted)),
+      ),
+  );
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter(
+          (animation) =>
+            animation.effect?.getComputedTiming().iterations !==
+            Number.POSITIVE_INFINITY,
+        )
+        .map(({ finished }) => finished),
+    ),
+  );
 }

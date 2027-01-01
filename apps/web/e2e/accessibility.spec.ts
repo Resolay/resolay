@@ -19,7 +19,7 @@ import {
 import { seedAcceptanceWorld, type World } from "./acceptance/world.ts";
 import { reflowFaults } from "./acceptance/zoom.ts";
 import { uniqueSuffix, workspaceName } from "./instance.ts";
-import { expectNoHorizontalScroll } from "./layout.ts";
+import { expectNoHorizontalScroll, showIn } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { type Browser, expect, type Page, test } from "./test.ts";
@@ -53,29 +53,6 @@ async function axeViolations(
 const softly = expect.configure({ soft: true });
 
 type NamedLook = Look & { id: string };
-
-async function showIn(page: Page, look: Look) {
-  await page.setViewportSize(look.viewport);
-  await page.emulateMedia({ colorScheme: look.colorScheme });
-  await page.evaluate(
-    () =>
-      new Promise((painted) =>
-        requestAnimationFrame(() => requestAnimationFrame(painted)),
-      ),
-  );
-  await page.evaluate(() =>
-    Promise.all(
-      document
-        .getAnimations()
-        .filter(
-          (animation) =>
-            animation.effect?.getComputedTiming().iterations !==
-            Number.POSITIVE_INFINITY,
-        )
-        .map(({ finished }) => finished),
-    ),
-  );
-}
 
 async function eachScreen(
   browser: Browser,

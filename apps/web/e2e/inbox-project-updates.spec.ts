@@ -12,7 +12,7 @@ import {
 } from "@resolay/schema";
 import { answered } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
-import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
+import { boxesOf, expectNoHorizontalScroll, showIn } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { openSignedIn, openWithoutChanges, signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
@@ -587,9 +587,8 @@ test.describe("project update notices in Inbox", () => {
         { width: 390, height: 844 },
         { width: 1280, height: 844 },
       ]) {
-        await page.setViewportSize(viewport);
         for (const colorScheme of ["light", "dark"] as const) {
-          await page.emulateMedia({ colorScheme });
+          await showIn(page, { viewport, colorScheme });
           const { violations } = await new AxeBuilder({ page })
             .setLegacyMode()
             .withTags(wcagAa)
