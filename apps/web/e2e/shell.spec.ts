@@ -39,6 +39,7 @@ test("the sidebar lists personal and workspace links and the teams the person ha
       - list:
         - listitem:
           - link "${project.name}"
+          - button "${project.name} pages"
           - button "${project.name} actions"
       - link "Browse teams"
       - link "Settings"

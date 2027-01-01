@@ -398,8 +398,22 @@ test("the first Tab shows Skip to main content and Enter focuses main; Tab reach
   );
   await keys.press("Enter");
   await keys.expectOn(`/teams/${world.project.key}/views`, world.project.name);
-  await expect(teamActions).toHaveAttribute("aria-current", "page");
+  const teamViews = nav
+    .getByRole("list", { name: world.project.name, exact: true })
+    .getByRole("link", { name: "Views", exact: true });
+  await expect(teamViews).toHaveAttribute("aria-current", "page");
+  await expect(teamActions).not.toHaveAttribute("aria-current");
   await keys.expectFocusOn(teamActions);
+  await expect(teamLink).not.toHaveAttribute("aria-current");
+  const teamPages = nav.getByRole("button", {
+    name: `${world.project.name} pages`,
+    exact: true,
+  });
+  await keys.tabBackTo(teamPages);
+  await keys.press("Enter");
+  await keys.expectFocusOn(teamPages);
+  await expect(teamViews).toHaveCount(0);
+  await expect(teamActions).toHaveAttribute("aria-current", "page");
   await expect(teamLink).not.toHaveAttribute("aria-current");
 
   await keys.tabBackTo(skip);
