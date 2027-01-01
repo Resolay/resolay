@@ -233,117 +233,126 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
           Show archived
         </label>
       </div>
-      {query.isError && !(query.data && networkFailures.has(query.error)) ? (
-        <LoadError error={query.error} onRetry={() => void query.refetch()} />
-      ) : shown ? (
-        shown.length ? (
-          <>
-            <ProgressExplanation />
-            <ul className="grid gap-3 sm:hidden">
-              {shown.map((outcome) => (
-                <li
-                  key={outcome.id}
-                  className="grid gap-2 rounded-lg border border-line p-3 text-sm"
-                >
-                  <Link
-                    className="block truncate font-medium underline"
-                    title={outcome.name}
-                    to="/project/$id"
-                    params={{ id: outcome.id }}
+      <div>
+        {query.isError && !(query.data && networkFailures.has(query.error)) ? (
+          <LoadError error={query.error} onRetry={() => void query.refetch()} />
+        ) : shown ? (
+          shown.length ? (
+            <>
+              <ProgressExplanation />
+              <ul className="grid gap-3 sm:hidden">
+                {shown.map((outcome) => (
+                  <li
+                    key={outcome.id}
+                    className="grid gap-2 rounded-lg border border-line p-3 text-sm"
                   >
-                    {outcome.name}
-                  </Link>
-                  <dl className="grid grid-cols-[6rem_minmax(0,1fr)] items-center gap-x-2 gap-y-1">
-                    <dt className="text-ink-muted">State</dt>
-                    <dd>{stateLabels[outcome.state]}</dd>
-                    <dt className="text-ink-muted">Latest update</dt>
-                    <dd>
-                      <LatestUpdate outcome={outcome} />
-                    </dd>
-                    <dt className="text-ink-muted">Lead</dt>
-                    <dd>
-                      {outcome.leadId ? <ActorName id={outcome.leadId} /> : "—"}
-                    </dd>
-                    <dt className="text-ink-muted">Target date</dt>
-                    <dd>{outcome.targetOn ?? "—"}</dd>
-                    <dt className="text-ink-muted">Progress</dt>
-                    <dd>
-                      <Progress name={outcome.name} value={outcome.progress} />
-                    </dd>
-                    {outcome.overdueCount || outcome.blockedCount ? (
-                      <>
-                        <dt className="text-ink-muted">Attention</dt>
-                        <dd>
-                          <OutcomeAttention outcome={outcome} />
-                        </dd>
-                      </>
-                    ) : null}
-                    <dt className="text-ink-muted">Teams</dt>
-                    <dd className="break-words">
-                      {outcome.teams.map((team) => team.key).join(", ")}
-                    </dd>
-                  </dl>
-                </li>
-              ))}
-            </ul>
-            <div className="hidden overflow-x-auto sm:block">
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr className="border-line border-b text-ink-muted">
-                    {[
-                      ["Name", ""],
-                      ["State", ""],
-                      ["Latest update", ""],
-                      ["Lead", ""],
-                      ["Target date", ""],
-                      ["Progress", ""],
-                      ["Attention", "hidden lg:table-cell"],
-                      ["Teams", ""],
-                    ].map(([name, hide]) => (
-                      <th className={`p-2 font-medium ${hide}`} key={name}>
-                        {name}
-                      </th>
+                    <Link
+                      className="block truncate font-medium underline"
+                      title={outcome.name}
+                      to="/project/$id"
+                      params={{ id: outcome.id }}
+                    >
+                      {outcome.name}
+                    </Link>
+                    <dl className="grid grid-cols-[6rem_minmax(0,1fr)] items-center gap-x-2 gap-y-1">
+                      <dt className="text-ink-muted">State</dt>
+                      <dd>{stateLabels[outcome.state]}</dd>
+                      <dt className="text-ink-muted">Latest update</dt>
+                      <dd>
+                        <LatestUpdate outcome={outcome} />
+                      </dd>
+                      <dt className="text-ink-muted">Lead</dt>
+                      <dd>
+                        {outcome.leadId ? (
+                          <ActorName id={outcome.leadId} />
+                        ) : (
+                          "—"
+                        )}
+                      </dd>
+                      <dt className="text-ink-muted">Target date</dt>
+                      <dd>{outcome.targetOn ?? "—"}</dd>
+                      <dt className="text-ink-muted">Progress</dt>
+                      <dd>
+                        <Progress
+                          name={outcome.name}
+                          value={outcome.progress}
+                        />
+                      </dd>
+                      {outcome.overdueCount || outcome.blockedCount ? (
+                        <>
+                          <dt className="text-ink-muted">Attention</dt>
+                          <dd>
+                            <OutcomeAttention outcome={outcome} />
+                          </dd>
+                        </>
+                      ) : null}
+                      <dt className="text-ink-muted">Teams</dt>
+                      <dd className="break-words">
+                        {outcome.teams.map((team) => team.key).join(", ")}
+                      </dd>
+                    </dl>
+                  </li>
+                ))}
+              </ul>
+              <div className="hidden overflow-x-auto sm:block">
+                <table className="w-full text-left text-sm">
+                  <thead>
+                    <tr className="border-line border-b text-ink-muted">
+                      {[
+                        ["Name", ""],
+                        ["State", ""],
+                        ["Latest update", ""],
+                        ["Lead", ""],
+                        ["Target date", ""],
+                        ["Progress", ""],
+                        ["Attention", "hidden lg:table-cell"],
+                        ["Teams", ""],
+                      ].map(([name, hide]) => (
+                        <th className={`p-2 font-medium ${hide}`} key={name}>
+                          {name}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {shown.map((outcome) => (
+                      <OutcomeRow key={outcome.id} outcome={outcome} />
                     ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {shown.map((outcome) => (
-                    <OutcomeRow key={outcome.id} outcome={outcome} />
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </>
-        ) : search.q?.normalize("NFKC").trim() && query.data?.length ? (
-          <EmptyState
-            title="No matching projects"
-            action={<Button onClick={clearSearch}>Clear search</Button>}
-          >
-            No projects match "{search.q.trim()}".
-          </EmptyState>
+                  </tbody>
+                </table>
+              </div>
+            </>
+          ) : search.q?.normalize("NFKC").trim() && query.data?.length ? (
+            <EmptyState
+              title="No matching projects"
+              action={<Button onClick={clearSearch}>Clear search</Button>}
+            >
+              No projects match "{search.q.trim()}".
+            </EmptyState>
+          ) : (
+            <EmptyState
+              title="No projects yet"
+              action={
+                <Button
+                  {...offline}
+                  onClick={() =>
+                    openOutcomeCreate(
+                      teams.find((team) => team.key === search.team)?.id,
+                    )
+                  }
+                  disabled={!offline["aria-disabled"] && teams.length === 0}
+                >
+                  Create project
+                </Button>
+              }
+            >
+              Projects shared by your teams appear here.
+            </EmptyState>
+          )
         ) : (
-          <EmptyState
-            title="No projects yet"
-            action={
-              <Button
-                {...offline}
-                onClick={() =>
-                  openOutcomeCreate(
-                    teams.find((team) => team.key === search.team)?.id,
-                  )
-                }
-                disabled={!offline["aria-disabled"] && teams.length === 0}
-              >
-                Create project
-              </Button>
-            }
-          >
-            Projects shared by your teams appear here.
-          </EmptyState>
-        )
-      ) : (
-        <LoadingRows />
-      )}
+          <LoadingRows />
+        )}
+      </div>
     </div>
   );
 }

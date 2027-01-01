@@ -14,6 +14,7 @@ import { appFor, type Credentials, send, session } from "./client.ts";
 import { createDatabase, type TestDatabase } from "./database.ts";
 import {
   addUser,
+  adminId,
   adminPassword,
   createProject,
   memberPassword,
@@ -23,6 +24,7 @@ import {
   setUpWorkspace,
 } from "./fixtures.ts";
 import { migrationsFolder, migrationsUpTo } from "./migrations-folder.ts";
+import { outcomes, result } from "./outcome-fixtures.ts";
 import {
   commentOn,
   listTasks,
@@ -3057,6 +3059,68 @@ test("personal view displays start empty and team lists still accept older write
   expect((await save("board")).rows).toEqual([
     { preferences: { layout: "board" } },
   ]);
+});
+
+test("initiative withdrawal keeps existing initiatives and older inserts active", async () => {
+  const blank = await createDatabase("empty");
+  const { pool } = blank;
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0082_initiative_storage"),
+  });
+  const w = await setUpWorkspace(blank);
+  const owner = await adminId(w);
+  const team = await createProject(w, w.admin, "ENG");
+  const home = result(
+    await outcomes(w, w.admin).create({ name: "Plan", leadTeamId: team.id }),
+    201,
+  );
+  const insert = () =>
+    pool.query(
+      `with plan as (
+         insert into initiative(name, goal, owner_id, owner_kind, target_on, home_outcome_id, version)
+         values ('Pilot', 'Open registration', $1, 'human', current_date, $2, 7)
+         returning id, home_outcome_id
+       ) insert into initiative_outcome(initiative_id, outcome_id)
+         select id, home_outcome_id from plan`,
+      [owner, home.id],
+    );
+  const storage = async () =>
+    (await pool.query("select pg_relation_filenode('initiative') as node"))
+      .rows;
+  await insert();
+  const before = (await pool.query("select * from initiative")).rows;
+  const files = await storage();
+  await migrate(db, { migrationsFolder });
+  expect(await storage()).toEqual(files);
+  expect((await pool.query("select * from initiative")).rows).toEqual([
+    { ...before[0], withdrawn: false },
+  ]);
+  await insert();
+  const plans = await pool.query("select withdrawn, version from initiative");
+  expect(plans.rows).toEqual([
+    { withdrawn: false, version: 7 },
+    { withdrawn: false, version: 7 },
+  ]);
+});
+
+test("the initiative withdrawal migration restores the lock timeout", async () => {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0082_initiative_storage"),
+  });
+  const migration = readFileSync(
+    join(migrationsFolder, "0083_initiative_withdrawal.sql"),
+    "utf8",
+  );
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`SET LOCAL lock_timeout = '4s'`);
+    await tx.execute(sql.raw(migration));
+    expect((await tx.execute(sql`SHOW lock_timeout`)).rows).toEqual([
+      { lock_timeout: "4s" },
+    ]);
+  });
 });
 
 test("workspace views keep team rows and indexes in place and accept team writes", async () => {

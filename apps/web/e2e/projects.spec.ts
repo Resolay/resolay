@@ -4,6 +4,7 @@ import {
   createProjectRoute,
   createTaskRoute,
   getOutcomeRoute,
+  listOutcomesRoute,
   meRoute,
   setProjectMemberRoute,
   updateOutcomeRoute,
@@ -14,7 +15,13 @@ import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { openSignedIn } from "./sign-in.ts";
-import { expect, type Locator, type Page, test } from "./test.ts";
+import {
+  expect,
+  fetchFromItsOwnAddress,
+  type Locator,
+  type Page,
+  test,
+} from "./test.ts";
 
 async function tabTo(page: Page, target: Locator) {
   for (let attempt = 0; attempt < 100; attempt++) {
@@ -93,6 +100,65 @@ function outcomePatches(page: Page, id: string) {
       patches.push(request.postDataJSON());
   });
   return patches;
+}
+
+for (const openFirst of [true, false]) {
+  test(`the create project dialog hides project results when it opens ${openFirst ? "before" : "after"} they load`, async ({
+    page,
+    context,
+  }) => {
+    await page.setViewportSize({ width: 640, height: 400 });
+    const { api, project } = await workspace();
+    const { name } = await api.request(createOutcomeRoute, {
+      body: { name: `Garden ${uniqueSuffix()}`, leadTeamId: project.id },
+    });
+    const release = Promise.withResolvers<void>();
+    if (openFirst) {
+      await context.route(
+        (url) => url.pathname === listOutcomesRoute.path,
+        async (route) => {
+          if (route.request().method() !== "GET") return route.fallback();
+          const response = await fetchFromItsOwnAddress(route, context);
+          await release.promise;
+          await route.fulfill({ response });
+        },
+      );
+    }
+    const list = answered(page, "GET", /\/api\/v1\/outcomes$/);
+    const row = page.getByRole("row").filter({ hasText: name });
+    const dialog = page.getByRole("dialog", {
+      name: "Create project",
+      exact: true,
+    });
+    try {
+      await openSignedIn(page, api, "/projects");
+      if (openFirst) {
+        await expect(
+          page.getByRole("status").filter({ hasText: "Loading…" }),
+        ).toBeVisible();
+      } else {
+        await expect(row).toBeVisible();
+      }
+      await page
+        .getByRole("button", { name: "Create project", exact: true })
+        .click();
+      await expect(dialog).toBeVisible();
+      await expect(
+        page.getByRole("heading", { name: "Projects", exact: true }),
+      ).toHaveCount(0);
+    } finally {
+      release.resolve();
+    }
+    expect((await list).status()).toBe(200);
+    await expect(
+      page.locator("tbody tr").filter({ hasText: name }),
+    ).toBeAttached();
+    await expect(dialog).toBeVisible();
+    await expect(row).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(row.getByRole("link", { name, exact: true })).toBeVisible();
+  });
 }
 
 test("create, filter, edit, remove a team with tasks, archive and restore", async ({

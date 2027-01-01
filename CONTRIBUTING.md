@@ -68,6 +68,13 @@ To work on the web app with hot reload, start the server on port 3000 with `RESO
 
 [TESTING.md](TESTING.md) describes the agent end-to-end test across two hosts and the agent outage test. [RELEASING.md](RELEASING.md) describes versions, image tags, and how a release is cut.
 
+## Code guidance
+
+- Keep abstractions that isolate an external boundary or share behavior across current callers. Inline pass-through wrappers and remove extension points with no current use.
+- Return early for guard conditions, combine branches that do the same work, and remove fallbacks that validated inputs cannot reach.
+- Validate `unknown` inputs at the boundary and use discriminated unions to require the fields each variant needs. For decisions that must handle every variant, ensure a missing variant causes a type error. Use partial projections when omitted cases have a defined meaning.
+- In a refactor, preserve observable behavior and existing test assertions.
+
 ## Checks that CI runs
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs these checks on every pull request. Run them before you open one.
@@ -104,6 +111,7 @@ The comment lint allows two directives: `@ts-expect-error` with a reason, and `b
 ## Pull requests
 
 - Say in the description what behavior the pull request changes. Reviewers read the description to learn what users and API clients will see, so name each changed route, field, command, and setting.
+- For a simplification, report before and after counts of branches and nonblank production lines in the pull request description, using the pull request base for the before counts. Use the same scope and counting rules, including moved code and extracted helpers.
 - Add or change tests with the behavior. Tests assert what a user or an API client can observe.
 - Update the page under [`docs/`](docs/index.md) that describes the behavior, in the same pull request.
 
