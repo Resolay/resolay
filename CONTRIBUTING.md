@@ -98,7 +98,7 @@ To work on the web app with hot reload, start the server on port 3000 with `RESO
 
 [`.github/workflows/full.yml`](.github/workflows/full.yml) runs every check of a pull request and these:
 
-- The Vitest tests with the tag `full`, as in `test("name", { tags: ["full"] }, …)`. Add the tag `migrations` to also run one on pull requests that change a migration.
+- The Vitest tests with the tag `full`, as in `test("name", { tags: ["full"] }, …)`, and the browser tests with the tag `@full`, as in `test("name", { tag: "@full" }, …)`. Add the tag `migrations` to also run a Vitest test on pull requests that change a migration.
 - The Inbox, push, offline, card drag and wide box tests in Firefox and WebKit.
 - The [acceptance tests](#web-acceptance-screens) of widths, accessibility and keyboard use.
 - The browser tests that changed since the previous release, with delayed API responses.

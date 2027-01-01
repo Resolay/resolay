@@ -49,6 +49,7 @@ const browserRun = [
   ".dockerignore",
   "apps/web/scripts/failure-artifacts.ts",
 ];
+const browserTestsInCi = `exec scripts/e2e.sh \${{ matrix.projects }} \${{ !inputs.full && '--grep-invert=@full' || '' }}`;
 const checklistSpec = "apps/web/e2e/authentik-checklist.spec.ts";
 const agentRuns = [
   ...productSources,
@@ -140,7 +141,7 @@ export const checks: Record<CheckId, Check> = {
   },
   e2e: {
     cost: "heavy",
-    ciCommands: [`exec scripts/e2e.sh \${{ matrix.projects }}`],
+    ciCommands: [browserTestsInCi],
     local: [
       [
         "scripts/e2e.sh",
@@ -153,7 +154,7 @@ export const checks: Record<CheckId, Check> = {
   },
   "e2e-browsers": {
     cost: "heavy",
-    ciCommands: [`exec scripts/e2e.sh \${{ matrix.projects }}`],
+    ciCommands: [browserTestsInCi],
     local: [["scripts/e2e.sh", "--project=firefox", "--project=webkit"]],
     inputs: [migrationFiles, ...browserRun],
   },
