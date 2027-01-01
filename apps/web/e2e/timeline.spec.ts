@@ -891,6 +891,59 @@ test("a saved view whose filter another person changes shows the tasks of the ne
   await expect(link(page, urgent)).toHaveCount(0);
 });
 
+test("when another person removes the last hidden task from the filter, focus moves from Show more to the last row", async ({
+  page,
+}) => {
+  test.slow();
+  const { key, mira, status, task, change } = await seed();
+  const dueOn = "2020-01-01";
+  await Promise.all(
+    Array.from({ length: 50 }, (_, n) =>
+      task(`Water tree ${n}`, { dueOn, statusId: status("Todo") }),
+    ),
+  );
+  const hidden = await task("Prune the pear trees", { dueOn });
+  await installApiSession(page, mira.api);
+  await showTimeline(page, key, "?due=overdue");
+  const more = main(page).getByRole("button", { name: "Show more" });
+  const rows = main(page).locator("a[data-row]");
+  await expect(main(page).getByText("50 of 51 tasks")).toBeVisible();
+  await expect(link(page, hidden)).toHaveCount(0);
+  const focusMore = async () => {
+    await expect(more).toBeVisible({ timeout: 20_000 });
+    await more.focus();
+    await expect(more).toBeFocused();
+  };
+  const removeHidden = async () => {
+    await change(hidden, { dueOn: null });
+    await expect(more).toHaveCount(0, { timeout: 20_000 });
+  };
+
+  await focusMore();
+  await removeHidden();
+  await expect(rows.last()).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(rows.nth(-2)).toBeFocused();
+
+  await change(hidden, { dueOn });
+  await focusMore();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(rows.last()).not.toBeInViewport();
+  await expect(more).toBeFocused();
+  await removeHidden();
+  await expect(rows.last()).toBeFocused();
+  await expect(rows.last()).not.toBeInViewport();
+  expect(await page.evaluate(() => [scrollX, scrollY])).toEqual([0, 0]);
+
+  await change(hidden, { dueOn });
+  await focusMore();
+  await rows.first().focus();
+  await removeHidden();
+  await expect(rows.first()).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(rows.nth(1)).toBeFocused();
+});
+
 test("50 of 120 rows ask once for their spans, also with a filter on due dates, and Show more asks for the next 50 and moves the focus there", async ({
   page,
 }) => {

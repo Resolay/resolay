@@ -1,5 +1,5 @@
 import { useQueries } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { taskSpansQuery } from "../api.ts";
 import { problemMessage } from "../problem-message.ts";
@@ -11,6 +11,7 @@ import { FormAlert } from "./form-alert.tsx";
 import { Legend } from "./row-spans.tsx";
 import { TaskList } from "./task-views.tsx";
 import { useOnline } from "./use-online.ts";
+import { rowsAround } from "./use-row-navigation.ts";
 import { useSelectedIds } from "./use-task-selection.ts";
 
 const pageSize = 50;
@@ -34,6 +35,16 @@ export function TaskAxis({
   const [asked, setAsked] = useState(pageSize);
   const selected = useSelectedIds();
   const region = useRef<HTMLDivElement>(null);
+  const keepFocus = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    return () => {
+      if (document.activeElement !== button) return;
+      queueMicrotask(() => {
+        if (document.activeElement === document.body)
+          rowsAround(region.current).at(-1)?.focus({ preventScroll: true });
+      });
+    };
+  }, []);
   const online = useOnline();
   const all = groups.flatMap((group) => group.rows);
   const limit = byAgent ? all.length : asked;
@@ -106,7 +117,9 @@ export function TaskAxis({
       />
       {rows.size < all.length && (
         <div className="mt-4 flex flex-wrap items-center gap-3">
-          <Button onClick={showMore}>Show more</Button>
+          <Button ref={keepFocus} onClick={showMore}>
+            Show more
+          </Button>
           <span role="status" className="text-ink-muted text-xs">
             {rows.size} of {all.length} tasks
           </span>
