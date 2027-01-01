@@ -36,7 +36,7 @@ export const refusals = (notFound: string) => ({
 });
 
 export const writeHeaders = (
-  parent: "initiative" | "milestone" | "task",
+  parent: "initiative" | "milestone" | "project" | "task",
   etagDescription: string,
 ) =>
   z.object({

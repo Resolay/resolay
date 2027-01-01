@@ -70,6 +70,11 @@ import {
 import { healthzRoute, readyzRoute } from "./health.ts";
 import { JitProvisioningInput, OidcScopesInput } from "./identity-providers.ts";
 import {
+  getInitiativeOutcomeRoute,
+  listInitiativeOutcomesRoute,
+  saveInitiativeOutcomeRoute,
+} from "./initiative-outcomes.ts";
+import {
   getInitiativeTaskRoute,
   saveInitiativeTaskRoute,
 } from "./initiative-tasks.ts";
@@ -432,6 +437,9 @@ export const contractRoutes = [
   listInitiativeTasksRoute,
   getInitiativeTaskRoute,
   saveInitiativeTaskRoute,
+  listInitiativeOutcomesRoute,
+  getInitiativeOutcomeRoute,
+  saveInitiativeOutcomeRoute,
   listMilestonesRoute,
   createMilestoneRoute,
   getMilestoneRoute,

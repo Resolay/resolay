@@ -161,6 +161,7 @@ The server defines these problems in [`packages/schema/src/problem.ts`](https://
 | `task-in-milestone`          | 422    | A task is already in another milestone of the project                        |
 | `task-not-in-milestone`      | 422    | The milestone to move the task from does not include it                      |
 | `initiative-withdrawn`       | 422    | The initiative is withdrawn                                                  |
+| `home-outcome-linked`        | 422    | The home project is always linked                                            |
 | `lead-team-required`         | 422    | The lead team must take part in the project                                  |
 | `handoff-without-change`     | 422    | A handoff note needs a write that changes the assignee or delegate           |
 | `status-not-in-project`      | 422    | A task's status belongs to the task's project                                |
@@ -326,15 +327,18 @@ The project list and detail include `latestUpdate` with the newest update's `id`
 
 An initiative is a goal with an owner, a target date and the tasks it requires. Everyone who can open its home project, now or later, sees its name, goal, owner and target date.
 
-| Request under `/api/v1`                | Result                                                                                                                                                                        |
-| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /outcomes/{id}/initiatives`       | A page of the project's initiatives, newest first, and an `etag` that covers all of them.                                                                                     |
-| `POST /outcomes/{id}/initiatives`      | Creates an initiative from `name`, `goal` (Markdown), `ownerId`, `targetOn` and `taskIds`, with status `201`. Name 1 to 1,000 unarchived tasks of the project by their UUIDs. |
-| `GET /initiatives/{id}`                | One initiative.                                                                                                                                                               |
-| `PATCH /initiatives/{id}`              | Changes any of `name`, `goal`, `ownerId` and `targetOn`. An edit equal to the stored values changes nothing and keeps the `etag`.                                             |
-| `GET /initiatives/{id}/tasks`          | The counts of the tasks that the initiative requires, and a page of these tasks. See [Remaining work](#remaining-work).                                                       |
-| `GET /initiatives/{id}/tasks/{taskId}` | One task and its place in the initiative, also before the initiative requires it.                                                                                             |
-| `PUT /initiatives/{id}/tasks/{taskId}` | Adds, restores or excludes one task. See [Change what an initiative requires](#change-what-an-initiative-requires).                                                           |
+| Request under `/api/v1`                      | Result                                                                                                                                                                                                                                                    |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /outcomes/{id}/initiatives`             | A page of the project's initiatives, newest first, and an `etag` that covers all of them.                                                                                                                                                                 |
+| `POST /outcomes/{id}/initiatives`            | Creates an initiative from `name`, `goal` (Markdown), `ownerId`, `targetOn` and `taskIds`, with status `201`. Name 1 to 1,000 unarchived tasks by their UUIDs. `linkedOutcomeIds` links up to 100 more projects, and the tasks can come from any of them. |
+| `GET /initiatives/{id}`                      | One initiative.                                                                                                                                                                                                                                           |
+| `PATCH /initiatives/{id}`                    | Changes any of `name`, `goal`, `ownerId` and `targetOn`. An edit equal to the stored values changes nothing and keeps the `etag`.                                                                                                                         |
+| `GET /initiatives/{id}/tasks`                | The counts of the tasks that the initiative requires, and a page of these tasks. See [Remaining work](#remaining-work).                                                                                                                                   |
+| `GET /initiatives/{id}/tasks/{taskId}`       | One task and its place in the initiative, also before the initiative requires it.                                                                                                                                                                         |
+| `PUT /initiatives/{id}/tasks/{taskId}`       | Adds, restores or excludes one task. See [Change what an initiative requires](#change-what-an-initiative-requires).                                                                                                                                       |
+| `GET /initiatives/{id}/outcomes`             | A page of the linked projects that you can open, the home project included, newest first. See [Link projects](#link-projects).                                                                                                                            |
+| `GET /initiatives/{id}/outcomes/{outcomeId}` | One project and whether it is linked, also before it is.                                                                                                                                                                                                  |
+| `PUT /initiatives/{id}/outcomes/{outcomeId}` | Links or unlinks one project.                                                                                                                                                                                                                             |
 
 Reads need `read`. Creation and edits need `read` and `tasks:write`, and these two headers:
 
@@ -344,6 +348,18 @@ Reads need `read`. Creation and edits need `read` and `tasks:write`, and these t
 The owner must be an active member of a participating team you can see, or an active person when such a team is public. `ownerNeedsReassignment` is `true` when that no longer holds. An edit that keeps the owner is still accepted then.
 
 An edit of a withdrawn initiative returns `422 initiative-withdrawn`, and a creation or edit in an archived project returns `422 outcome-archived`.
+
+#### Link projects
+
+Link another project to add its tasks to an initiative. Linking gives nobody access to anything. Everyone sees only the linked projects, tasks and counts that they can open themselves.
+
+Get the project with `GET /initiatives/{id}/outcomes/{outcomeId}`. Then send `{ "linked": true }` or `{ "linked": false }` to the same path with `PUT`, with a new `Idempotency-Key` and the `etag` of that answer as `If-Match`. You must be able to edit both the home project and the other one. A request that changes nothing keeps the `etag`.
+
+Unlinking removes no task. Required tasks of the project count as `needsReview` until you link it again, move them to a linked project or exclude them.
+
+- `412 precondition-failed` means that the link changed since. Changes of other links do not matter.
+- `404 not-found` means that the initiative or project is unknown or hidden. A repeat also answers it when you can no longer open one of them.
+- `422` means that one of the two projects is archived, that the initiative is withdrawn, or that you unlink the home project, which is always linked.
 
 #### Remaining work
 

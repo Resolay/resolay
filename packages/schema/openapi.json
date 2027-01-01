@@ -4650,7 +4650,15 @@
             },
             "minItems": 1,
             "maxItems": 1000,
-            "description": "The tasks that the initiative requires. All are unarchived tasks of the home project."
+            "description": "The tasks that the initiative requires. All are unarchived tasks of the home project or of a project in `linkedOutcomeIds`."
+          },
+          "linkedOutcomeIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OutcomeId"
+            },
+            "maxItems": 100,
+            "description": "Projects to link besides the home project, which is always linked. Linking gives nobody access to anything."
           }
         },
         "required": [
@@ -4975,6 +4983,73 @@
         },
         "required": [
           "included"
+        ],
+        "additionalProperties": false
+      },
+      "InitiativeOutcomeList": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InitiativeOutcome"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "nextCursor"
+        ]
+      },
+      "InitiativeOutcome": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/OutcomeId"
+              },
+              {
+                "description": "The ID of the project."
+              }
+            ]
+          },
+          "name": {
+            "type": "string",
+            "description": "The name of the project."
+          },
+          "linked": {
+            "type": "boolean",
+            "description": "Whether the initiative can require tasks of the project."
+          },
+          "etag": {
+            "type": "string",
+            "description": "Send it unchanged, with its quotes, as `If-Match`. It changes when the project is linked or unlinked, and when `admin mark-restored` runs after a database restore."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "linked",
+          "etag"
+        ]
+      },
+      "SaveInitiativeOutcome": {
+        "type": "object",
+        "properties": {
+          "linked": {
+            "type": "boolean",
+            "description": "`true` links the project and `false` unlinks it."
+          }
+        },
+        "required": [
+          "linked"
         ],
         "additionalProperties": false
       },
@@ -29369,7 +29444,7 @@
             }
           },
           "404": {
-            "description": "The project, initiative, owner or a task is unknown or hidden, or a task is not in the project.",
+            "description": "A project, the initiative, the owner or a task is unknown or hidden, or a task is not in a named project.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -29501,7 +29576,7 @@
             }
           },
           "404": {
-            "description": "The project, initiative, owner or a task is unknown or hidden, or a task is not in the project.",
+            "description": "A project, the initiative, the owner or a task is unknown or hidden, or a task is not in a named project.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -29641,7 +29716,7 @@
             }
           },
           "404": {
-            "description": "The project, initiative, owner or a task is unknown or hidden, or a task is not in the project.",
+            "description": "A project, the initiative, the owner or a task is unknown or hidden, or a task is not in a named project.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -29773,7 +29848,7 @@
             }
           },
           "404": {
-            "description": "The project, initiative, owner or a task is unknown or hidden, or a task is not in the project.",
+            "description": "A project, the initiative, the owner or a task is unknown or hidden, or a task is not in a named project.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -30255,6 +30330,406 @@
           },
           "422": {
             "description": "initiative-withdrawn, outcome-archived, task-archived or idempotency-key-reused",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "description": "planning-suspended",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/initiatives/{id}/outcomes": {
+      "get": {
+        "tags": [
+          "Planning"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "operationId": "listInitiativeOutcomes",
+        "description": "Lists the projects linked to an initiative that you can open, its home project included, newest first.",
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/InitiativeId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of linked projects.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InitiativeOutcomeList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The initiative is unknown or hidden.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "description": "planning-suspended",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/initiatives/{id}/outcomes/{outcomeId}": {
+      "get": {
+        "tags": [
+          "Planning"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "operationId": "getInitiativeOutcome",
+        "description": "Gets one project and whether it is linked to the initiative, also before it is linked.",
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/InitiativeId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/OutcomeId"
+            },
+            "required": true,
+            "name": "outcomeId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The project and its link.",
+            "headers": {
+              "ETag": {
+                "description": "The `etag` of the body.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InitiativeOutcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The initiative or project is unknown or hidden.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "description": "planning-suspended",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Planning"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "operationId": "saveInitiativeOutcome",
+        "description": "Links a project to the initiative, so that its tasks can be required, or unlinks it. Linking gives nobody access to anything. Unlinking keeps the required tasks of the project, which need review until they are in a linked project again or are excluded. Needs the `read` and `tasks:write` scopes.",
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/InitiativeId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/OutcomeId"
+            },
+            "required": true,
+            "name": "outcomeId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "pattern": "^[\\x20-\\x7e]+$",
+              "description": "Repeat the same request within 24 hours to get the project as it is now with `Idempotency-Replayed: true`, or 404 when you can no longer open it."
+            },
+            "required": true,
+            "description": "Repeat the same request within 24 hours to get the project as it is now with `Idempotency-Replayed: true`, or 404 when you can no longer open it.",
+            "name": "idempotency-key",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\"[^\"]+\"$",
+              "description": "The `etag` of this project's link."
+            },
+            "required": true,
+            "description": "The `etag` of this project's link.",
+            "name": "if-match",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveInitiativeOutcome"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The project and its link.",
+            "headers": {
+              "ETag": {
+                "description": "The `etag` of the body.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InitiativeOutcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The initiative or project is unknown or hidden.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency-key-in-use",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "precondition-failed, without a version. Get the project's link again before you decide.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "outcome-archived, initiative-withdrawn, home-outcome-linked or idempotency-key-reused",
             "content": {
               "application/problem+json": {
                 "schema": {

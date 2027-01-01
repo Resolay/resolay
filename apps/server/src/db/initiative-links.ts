@@ -1,7 +1,18 @@
-import type { OutcomeId } from "@resolay/schema";
-import { and, eq, sql } from "drizzle-orm";
-import type { Transaction } from "./client.ts";
+import {
+  type InitiativeId,
+  InitiativeOutcome,
+  type InitiativeOutcomeList,
+  type OutcomeId,
+} from "@resolay/schema";
+import { and, desc, eq, lt, type SQL, sql } from "drizzle-orm";
+import type { Refusable } from "../events/log.ts";
+import type { Caller } from "../http/caller.ts";
+import { pageOf } from "../http/pagination.ts";
+import { type Database, readSnapshot, type Transaction } from "./client.ts";
 import { lockTaskGraph } from "./locks.ts";
+import { canReadOutcome } from "./outcome-visibility.ts";
+import { callerInSnapshot, lockOutcomeWrite } from "./outcomes.ts";
+import { planningTags } from "./planning-tag.ts";
 import {
   initiative,
   initiativeOutcome,
@@ -68,4 +79,128 @@ export async function changeContributor(
     from placed where required_task.id = placed.id
   `);
   return "changed";
+}
+
+export const staleLink = {
+  problem: "precondition-failed",
+  title: "The project's link changed since the etag in If-Match",
+} as const;
+
+type Refusal =
+  | typeof staleLink
+  | {
+      problem:
+        | "not-found"
+        | "outcome-archived"
+        | "initiative-withdrawn"
+        | "home-outcome-linked";
+    };
+
+async function visibleLinks(
+  tx: Transaction,
+  caller: Caller,
+  id: InitiativeId,
+  where?: SQL,
+  limit = 1,
+) {
+  const rows = await tx
+    .select({
+      id: outcome.id,
+      name: outcome.name,
+      linked: sql<boolean>`coalesce(${initiativeOutcome.linked}, false)`,
+      version: sql<number>`coalesce(${initiativeOutcome.version}, 0)`,
+      home: initiative.homeOutcomeId,
+      withdrawn: initiative.withdrawn,
+    })
+    .from(initiative)
+    .innerJoin(outcome, canReadOutcome(caller, outcome.id))
+    .leftJoin(
+      initiativeOutcome,
+      and(
+        eq(initiativeOutcome.initiativeId, initiative.id),
+        eq(initiativeOutcome.outcomeId, outcome.id),
+      ),
+    )
+    .where(
+      and(
+        eq(initiative.id, id),
+        canReadOutcome(caller, initiative.homeOutcomeId),
+        where,
+      ),
+    )
+    .orderBy(desc(outcome.id))
+    .limit(limit);
+  const tag = await planningTags(tx);
+  return rows.map((row) => ({
+    ...row,
+    etag: tag("initiative-outcome", id, row.id, `${row.linked}`, row.version),
+  }));
+}
+
+export function findInitiativeOutcome(
+  db: Database,
+  authenticated: Caller,
+  id: InitiativeId,
+  outcomeId: OutcomeId,
+): Promise<InitiativeOutcome | null> {
+  return db.transaction(async (tx) => {
+    const caller = await callerInSnapshot(tx, authenticated);
+    if (!caller) return null;
+    const named = eq(outcome.id, outcomeId);
+    const [found] = await visibleLinks(tx, caller, id, named);
+    return found ? InitiativeOutcome.parse(found) : null;
+  }, readSnapshot);
+}
+
+export function listInitiativeOutcomes(
+  db: Database,
+  authenticated: Caller,
+  id: InitiativeId,
+  after: string | null,
+  limit: number,
+): Promise<InitiativeOutcomeList | null> {
+  return db.transaction(async (tx) => {
+    const caller = await callerInSnapshot(tx, authenticated);
+    if (!caller || !(await visibleLinks(tx, caller, id)).length) return null;
+    const linked = and(
+      initiativeOutcome.linked,
+      after ? lt(outcome.id, after as OutcomeId) : undefined,
+    );
+    const rows = await visibleLinks(tx, caller, id, linked, limit + 1);
+    return pageOf(rows, limit, (row) => InitiativeOutcome.parse(row));
+  }, readSnapshot);
+}
+
+export async function saveInitiativeOutcome(
+  tx: Transaction,
+  authenticated: Caller,
+  id: InitiativeId,
+  outcomeId: OutcomeId,
+  linked: boolean,
+  expectedTag: string,
+): Promise<Refusable<{ id: OutcomeId }, Refusal>> {
+  const named = eq(outcome.id, outcomeId);
+  const [seen] = await visibleLinks(tx, authenticated, id, named);
+  const access =
+    seen &&
+    (await lockOutcomeWrite(tx, authenticated, {
+      id: seen.home,
+      linkedIds: [outcomeId],
+    }));
+  const [current] = access
+    ? await visibleLinks(tx, access.caller, id, named)
+    : [];
+  if (!access || !current) return { refusal: { problem: "not-found" } };
+  if (current.etag !== expectedTag) return { refusal: staleLink };
+  if (access.rows.some(({ archivedAt }) => archivedAt))
+    return { refusal: { problem: "outcome-archived" } };
+  if (current.withdrawn)
+    return { refusal: { problem: "initiative-withdrawn" } };
+  const change = { initiativeId: id, outcomeId, linked };
+  if (
+    linked !== current.linked &&
+    (await changeContributor(tx, change)) === "home"
+  )
+    return { refusal: { problem: "home-outcome-linked" } };
+  return { result: { id: outcomeId }, events: [] };
 }

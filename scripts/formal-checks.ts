@@ -582,6 +582,10 @@ export const inventory = {
     actions: ["send", "arrive", "create"],
     invariants: ["oneCreationPerTag"],
   },
+  "initiative-links": {
+    actions: ["send", "save"],
+    invariants: ["noStaleChange"],
+  },
   "committed-placement": {
     actions: [
       "moveTeam",
@@ -1369,6 +1373,11 @@ export const checks = {
   "formal/initiative-creation.tla.ts": {
     inventory: inventory["initiative-creation"],
     minimumStates: 10,
+    singleWorker: true,
+  },
+  "formal/initiative-links.tla.ts": {
+    inventory: inventory["initiative-links"],
+    minimumStates: 20,
     singleWorker: true,
   },
   "formal/committed-placement.tla.ts": {
@@ -2359,6 +2368,12 @@ export const checks = {
     "send(0) send(1) arrive(0) arrive(1) create(*) create(*)",
     valueIs("created", 0, 0),
     valueIs("created", 0, 1),
+  ),
+  "formal/mutants/initiative-links-state-only.tla.ts": mutant(
+    "initiative-links",
+    "noStaleChange",
+    "send(0,true) send(1,true) save(*) send(*,false) save(*) save(1)",
+    valueIs("savedStale", true),
   ),
   "formal/mutants/committed-placement-eager.tla.ts": mutant(
     "committed-placement",
