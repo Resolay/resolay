@@ -11,6 +11,7 @@ import {
   getWorkspaceViewRoute,
   listFavoritesRoute,
   listLabelsRoute,
+  listProjectsRoute,
   listStatusesRoute,
   listTasksRoute,
   listWorkspaceViewsRoute,
@@ -1842,6 +1843,104 @@ test("workspace views and their copies show the priority and time in status that
     expect(copy).toMatchObject({ shared: false, display: chosen });
     expect(copy.personalDisplay).toEqual({});
   }
+});
+
+test("choices made before a workspace view opens stay", async ({ page }) => {
+  test.setTimeout(90_000);
+  const { api } = await workspace();
+  const key = `V${uniqueSuffix().toUpperCase()}`;
+  const team = await api.request(createProjectRoute, {
+    body: { name: "Harbor", key, visibility: "private" },
+  });
+  const reader = await newReader(api, team);
+  for (const [title, priority] of [
+    ["Check the lantern", 2],
+    ["Clean the lantern", 3],
+    ["Coil the rope", 2],
+  ] as const)
+    await api.request(createTaskRoute, {
+      body: { projectId: team.id, title, priority },
+    });
+  const view = await reader.api.request(createWorkspaceViewRoute, {
+    body: {
+      name: "Lantern work",
+      filter: [{ field: "text", operator: "is", values: ["lantern"] }],
+      display: { layout: "list", taskGrouping: "team" },
+    },
+  });
+  const draft = JSON.stringify({
+    filter: [{ field: "priority", operator: "is", values: ["2"] }],
+    removeFields: [],
+    version: view.version,
+  });
+  const main = page.getByRole("main");
+  const address = () => {
+    const { pathname, searchParams } = new URL(page.url());
+    return { pathname, ...Object.fromEntries(searchParams) };
+  };
+  await openSignedIn(page, reader.api);
+
+  for (const path of [
+    listProjectsRoute.path,
+    getWorkspaceViewRoute.path.replace("{id}", view.id),
+  ])
+    for (const [layout, group, layoutName, groupName] of [
+      ["list", "team", "List", "Team"],
+      ["board", "statusType", "Board", "Status type"],
+    ] as const)
+      await test.step(`${layoutName} and ${groupName} before ${path}`, async () => {
+        const chosen = { pathname: `/views/${view.id}`, layout, group, draft };
+        const options = [layoutName, groupName].map((name) =>
+          main.getByRole("link", { name, exact: true }),
+        );
+        const asked = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        await page.route(
+          (url) => url.pathname === path,
+          async (route) => {
+            if (route.request().headers()[liveOnlyHeader] === "true") {
+              asked.resolve();
+              await release.promise;
+            }
+            await route.fallback();
+          },
+        );
+        try {
+          await page.goto(
+            `/views/${view.id}?draft=${encodeURIComponent(draft)}`,
+          );
+          await asked.promise;
+          for (const option of options) await option.click();
+          await expect.poll(address).toEqual(chosen);
+          await expect(
+            main.getByRole("heading", { name: "Workspace view", exact: true }),
+          ).toBeVisible();
+        } finally {
+          release.resolve();
+        }
+        await expect(
+          main.getByRole("heading", { name: view.name, exact: true }),
+        ).toBeVisible();
+        await expect(
+          main.getByRole("link", { name: "Check the lantern" }),
+        ).toBeVisible();
+        await expect(
+          main.getByRole("link", { name: /Clean the lantern|Coil the rope/ }),
+        ).toHaveCount(0);
+        await expect(
+          main.getByRole("button", { name: "Save", exact: true }),
+        ).toBeVisible();
+        for (const option of options)
+          await expect(option).toHaveAttribute("aria-current", "page");
+        await expect(
+          main.getByRole("region", { name: "Board", exact: true }),
+        ).toHaveCount(layout === "board" ? 1 : 0);
+        await expect(
+          main.getByRole("region", { name: `${key} · Harbor` }),
+        ).toHaveCount(group === "team" ? 1 : 0);
+        expect(address()).toEqual(chosen);
+        await page.unrouteAll({ behavior: "wait" });
+      });
 });
 
 test.describe("while a workspace filter is saving", () => {
