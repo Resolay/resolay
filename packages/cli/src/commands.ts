@@ -4,9 +4,11 @@ import {
   createViewRoute,
   createWorkspaceViewRoute,
   getOutcomeRoute,
+  getTeamRoute,
   getViewRoute,
   getWorkspaceViewRoute,
   listOutcomesRoute,
+  listTeamsRoute,
   listViewsRoute,
   listWorkspaceViewsRoute,
   updateViewRoute,
@@ -31,7 +33,9 @@ export const commandUsage = `  resolay view list [--workspace | --team KEY] [--l
   resolay view update ID [--workspace] --if-match VERSION < changes.json
   resolay project list [--team KEY] [--state STATE]... [--archived]
                        [--time-zone ZONE] [--limit N] [--cursor CURSOR]
-  resolay project get ID [--time-zone ZONE]`;
+  resolay project get ID [--time-zone ZONE]
+  resolay team list [--limit N] [--cursor CURSOR]
+  resolay team get KEY`;
 
 export class UsageError extends Error {}
 
@@ -59,10 +63,12 @@ function checked<Schema extends z.ZodType>(
   return parsed.data;
 }
 
-function onlyId(positionals: string[]) {
-  if (positionals.length !== 1) throw new UsageError("Pass one ID.");
-  return { id: positionals[0] };
+function only(name: string, positionals: string[]) {
+  if (positionals.length !== 1) throw new UsageError(`Pass one ${name}.`);
+  return positionals[0];
 }
+
+const onlyId = (positionals: string[]) => ({ id: only("ID", positionals) });
 
 async function inputAs<Schema extends z.ZodType>(schema: {
   content: { "application/json": { schema: Schema } };
@@ -191,6 +197,19 @@ function getProject(args: string[]): Call {
   return (client) => client.request(getOutcomeRoute, { params, query });
 }
 
+function listTeams(args: string[]): Call {
+  const { values } = argumentsOf({ args, options: paging });
+  const query = checked(listTeamsRoute.request.query, values);
+  return (client) => pageOf(client, listTeamsRoute, { query });
+}
+
+function getTeam(args: string[]): Call {
+  const { positionals } = argumentsOf({ args, allowPositionals: true });
+  const key = only("team key", positionals);
+  const params = checked(getTeamRoute.request.params, { key });
+  return (client) => client.request(getTeamRoute, { params });
+}
+
 const commands = new Map<string, (args: string[]) => Call | Promise<Call>>([
   ["view list", listViews],
   ["view get", getView],
@@ -198,6 +217,8 @@ const commands = new Map<string, (args: string[]) => Call | Promise<Call>>([
   ["view update", updateView],
   ["project list", listProjects],
   ["project get", getProject],
+  ["team list", listTeams],
+  ["team get", getTeam],
 ]);
 
 function jsonLine(value: unknown): string {

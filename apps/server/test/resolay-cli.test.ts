@@ -475,16 +475,23 @@ describe("reading views and projects", { timeout: 60_000 }, () => {
     [["project", "list", "--state", "open"], "at state"],
     [["project", "list", "--all"], "--all"],
     [["view", "delete"], "view delete"],
+    [["team", "get"], "one team key"],
+    [["team", "get", "ENG", "OPS"], "one team key"],
+    [["team", "get", "eng"], "at key"],
+    [["team", "list", "--team", "ENG"], "'--team'"],
+    [["team", "list", "--limit", "201"], "at limit"],
+    [["team", "create"], "team create"],
   ])("%j is refused before any request and names %s", (args, named) => {
     const ran = run(args);
     expect(ran).toMatchObject({ status: 2, stdout: "" });
     expect(ran.stderr).toContain(named);
   });
 
-  test("view --help prints the usage", () => {
-    const ran = run(["view", "list", "--help"]);
+  test.each(["view", "team"])("%s --help prints the usage", (resource) => {
+    const ran = run([resource, "list", "--help"]);
     expect(ran).toMatchObject({ status: 0, stderr: "" });
     expect(ran.stdout).toContain("resolay project get");
+    expect(ran.stdout).toContain("resolay team get");
   });
 });
 
@@ -553,6 +560,102 @@ function expectRefusal(ran: Ran, slug: ProblemSlug, more: object = {}) {
   expect(problem).toMatchObject({ type: problemType(slug), ...more });
   expect(problem).not.toHaveProperty("result");
 }
+
+describe("reading teams", { timeout: 60_000 }, () => {
+  function expectProblem(ran: Ran, problem: unknown) {
+    expect(ran).toMatchObject({ status: 1, stdout: "" });
+    expect(JSON.parse(ran.stderr)).toEqual(problem);
+  }
+
+  test("team list and team get print only joined teams to a person, an agent and an admin key", async () => {
+    const { app, mia, coder, privileged, api } = await readers();
+    for (const [{ as, env }, keys] of [
+      [mia, ["ENG"]],
+      [coder, ["ENG"]],
+      [privileged, ["ACM", "ENG"]],
+    ] as const) {
+      const listed = await read(["team", "list"], env);
+      expect(listed).toEqual(await api(as, "teams"));
+      expect(listed.data).toMatchObject(keys.map((key) => ({ key })));
+      expect(await read(["team", "get", "ENG"], env)).toEqual(
+        await api(as, "teams/ENG"),
+      );
+      for (const key of ["HID", "OPEN", "GONE"])
+        expectProblem(
+          await runAsync(["team", "get", key], env),
+          await api(as, `teams/${key}`, 404),
+        );
+    }
+    const as = privileged.as;
+    const visit = await send(app, "GET", "/api/v1/teams/OPEN", { as });
+    expect(visit.status).toBe(200);
+  });
+
+  test("team list pages name every team once when one is created in between", async () => {
+    const { workspace, admin, privileged, api } = await readers();
+    const { as, env } = privileged;
+    const list = ["team", "list", "--limit", "1"];
+    const first = await read(list, env);
+    await createProject(workspace, admin, "NEW");
+    const second = await read(
+      [...list, "--cursor", `${first.nextCursor}`],
+      env,
+    );
+    const last = await read([...list, "--cursor", `${second.nextCursor}`], env);
+    expect([first, second, last]).toMatchObject([
+      { data: [{ key: "ACM" }] },
+      { data: [{ key: "ENG" }] },
+      { data: [{ key: "NEW" }], nextCursor: null },
+    ]);
+    expectProblem(
+      await runAsync(["team", "list", "--cursor", "nope"], env),
+      await api(as, "teams?cursor=nope", 400),
+    );
+  });
+
+  test("team get with a former key prints the team with its current key", async () => {
+    const { app, admin, mia, api } = await readers();
+    const before = await read(["team", "get", "ENG"], mia.env);
+    const key = "CORE";
+    const renamed = await send(app, "PATCH", "/api/v1/teams/ENG", {
+      as: admin,
+      body: { key },
+    });
+    expect(renamed.status, renamed.text).toBe(200);
+    const after = await read(["team", "get", "ENG"], mia.env);
+    expect(after).toEqual({ ...before, key });
+    expect(after).toEqual(await api(mia.as, "teams/CORE"));
+    expect((await read(["team", "list"], mia.env)).data).toEqual([after]);
+  });
+
+  test("a key without read gets the API's refusal from team list and team get", async () => {
+    const { workspace, zoe, mia, api } = await readers();
+    const as = await personalToken(workspace, zoe, ["comments:write"]);
+    const env = { ...mia.env, RESOLAY_TOKEN: as.secret };
+    for (const [args, path] of [
+      [["list"], "teams"],
+      [["get", "HID"], "teams/HID"],
+    ] as const)
+      expectProblem(
+        await runAsync(["team", ...args], env),
+        await api(as, path, 403),
+      );
+  });
+
+  test("team list counts a team of a newer server that it skips", async () => {
+    const { privileged } = await readers();
+    const { url } = await relay(privileged.env.RESOLAY_URL, (reply) => ({
+      ...reply,
+      body: reply.body.replace('"private"', '"later"'),
+    }));
+    const env = { ...privileged.env, RESOLAY_URL: url };
+    expect(await read(["team", "list"], env)).toMatchObject({
+      data: [{ key: "ENG" }],
+      nextCursor: null,
+      unreadableCount: 1,
+    });
+  });
+});
 
 const priority = (value: string) => ({
   field: "priority",

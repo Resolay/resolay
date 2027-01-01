@@ -22,7 +22,7 @@ printf '%s\n' \
   | jq -e 'select(.id == 2) | (.error == null and .result.isError != true)'
 ```
 
-## Views and projects
+## Views, projects and teams
 
 These commands call the API with the same variables as [`resolay mcp`](mcp.md#over-stdio). `--help` after any of them prints the usage.
 
@@ -34,10 +34,12 @@ These commands call the API with the same variables as [`resolay mcp`](mcp.md#ov
 | `resolay view update ID --if-match VERSION` | Changes the fields in the JSON on standard input if the view is still at that `version`. |
 | `resolay project list`                      | Lists projects. `--team KEY`, `--state STATE` and `--archived` narrow the list.          |
 | `resolay project get ID`                    | Prints one project.                                                                      |
+| `resolay team list`                         | Lists the teams you have joined.                                                         |
+| `resolay team get KEY`                      | Prints one team. A key it used before also works.                                        |
 
 Add `--workspace` to a `view` command for [workspace views](api.md#workspace-views), which take no `--team`. Repeat `--state` for several states. `--archived` lists only archived projects. `--time-zone ZONE` sets the zone in which both `project` commands count overdue tasks.
 
-Here `project` is a [project that teams share](api.md#projects-outcomes), which API version 1 names `outcome`. That version names a Team `project`, but the CLI takes a Team key only as `--team`.
+Here `project` is a [project that teams share](api.md#projects-outcomes), which API version 1 names `outcome`. That version names a Team `project`, but the CLI names it `team`.
 
 A list prints one page. `--limit` takes 1 to 200 and is 50 by default. Pass `nextCursor` as `--cursor` for the next page, until it is `null`.
 
