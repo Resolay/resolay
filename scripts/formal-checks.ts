@@ -176,6 +176,18 @@ export const inventory = {
     actions: ["openMenu", "pressArrow", "arrivePeople", "closeMenu"],
     invariants: ["currentLeadFocus"],
   },
+  "latest-update-focus": {
+    actions: [
+      "pressEscape",
+      "focusSearch",
+      "blurTrigger",
+      "removeLastUpdate",
+      "focusAnotherProject",
+      "finishRemoval",
+      "postAgain",
+    ],
+    invariants: ["latestUpdateFocus"],
+  },
   "inbox-action-focus": {
     actions: ["receiveAnswer", "loadMarkdown", "focusTitle"],
     invariants: ["focusFollowsTheLatestAction"],
@@ -1070,6 +1082,11 @@ export const checks = {
     minimumStates: 6,
     singleWorker: true,
   },
+  "formal/latest-update-focus.tla.ts": {
+    inventory: inventory["latest-update-focus"],
+    minimumStates: 28,
+    singleWorker: true,
+  },
   "formal/inbox-action-focus.tla.ts": {
     inventory: inventory["inbox-action-focus"],
     minimumStates: 8,
@@ -1883,6 +1900,15 @@ export const checks = {
     "newerFilterReadCanFinish",
     "receiveDenial requestAnotherFilter finishEarlierCheck",
     valueIs("filterRead", "canceled"),
+  ),
+  "formal/mutants/latest-update-focus-stale.tla.ts": mutant(
+    "latest-update-focus",
+    "latestUpdateFocus",
+    "removeLastUpdate finishRemoval postAgain",
+    valueIs("atRemoval", "preview"),
+    valueIs("afterRemoval", "body"),
+    valueIs("open", true),
+    valueIs("focus", "preview"),
   ),
   "formal/mutants/lead-focus-late-arrival.tla.ts": mutant(
     "lead-focus",
