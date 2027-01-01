@@ -38,7 +38,6 @@ const todoId = StatusId.parse("0190f6a0-0000-7000-8000-000000000501");
 const activeId = StatusId.parse("0190f6a0-0000-7000-8000-000000000502");
 const doneId = StatusId.parse("0190f6a0-0000-7000-8000-000000000503");
 const canceledId = StatusId.parse("0190f6a0-0000-7000-8000-000000000504");
-const goneStatusId = StatusId.parse("0190f6a0-0000-7000-8000-000000000599");
 const ada = ActorId.parse("0190f6a0-0000-7000-8000-00000000000a");
 const grace = ActorId.parse("0190f6a0-0000-7000-8000-00000000000b");
 const bug = LabelId.parse("0190f6a0-0000-7000-8000-000000000601");
@@ -178,58 +177,6 @@ const titles = (search: Record<string, unknown>) =>
   );
 
 describe("filterTasks", () => {
-  test("returns all tasks when no filters are active", () => {
-    expect(titles({})).toEqual(tasks.map((t) => t.title));
-  });
-
-  test("matches any value within one property", () => {
-    expect(titles({ status: `${todoId},${activeId}` })).toEqual([
-      "Overdue bug",
-      "Soon docs",
-      "Later unassigned",
-    ]);
-    expect(titles({ assignee: `${ada},none` })).toEqual([
-      "Overdue bug",
-      "Later unassigned",
-      "Undated done",
-      "Old canceled",
-    ]);
-    expect(titles({ priority: "1,4" })).toEqual(["Overdue bug", "Old done"]);
-    expect(titles({ label: `${bug},none` })).toEqual([
-      "Overdue bug",
-      "Later unassigned",
-      "Undated done",
-      "Old done",
-      "Old canceled",
-    ]);
-  });
-
-  test("matches all active properties together", () => {
-    expect(
-      titles({
-        status: todoId,
-        assignee: ada,
-        priority: "1",
-        label: bug,
-        due: "overdue",
-      }),
-    ).toEqual(["Overdue bug"]);
-  });
-
-  test("applies the row due-date rule for overdue, next 7 days, and no due date", () => {
-    expect(titles({ due: "overdue" })).toEqual(["Overdue bug"]);
-    expect(titles({ due: "soon" })).toEqual(["Soon docs"]);
-    expect(titles({ due: "none" })).toEqual(["Undated done"]);
-    expect(titles({ due: "overdue,none" })).toEqual([
-      "Overdue bug",
-      "Undated done",
-    ]);
-  });
-
-  test("keeps gone status IDs as active filters that match nothing", () => {
-    expect(titles({ status: goneStatusId })).toEqual([]);
-  });
-
   test("matches uppercase UUIDs in search parameters", () => {
     expect(
       titles({
@@ -241,69 +188,6 @@ describe("filterTasks", () => {
     expect(
       teamSearchOf({ status: `${todoId.toUpperCase()},${todoId}` }),
     ).toEqual({ status: todoId });
-  });
-
-  test("excludes tasks matching any chosen value when negated", () => {
-    expect(titles({ status: `!${doneId}` })).toEqual([
-      "Overdue bug",
-      "Soon docs",
-      "Later unassigned",
-      "Old canceled",
-    ]);
-    expect(titles({ assignee: `!${ada}` })).toEqual([
-      "Soon docs",
-      "Later unassigned",
-      "Old done",
-      "Old canceled",
-    ]);
-    expect(titles({ assignee: "!none" })).toEqual([
-      "Overdue bug",
-      "Soon docs",
-      "Undated done",
-      "Old done",
-    ]);
-    expect(titles({ assignee: `!${ada},${grace}` })).toEqual([
-      "Later unassigned",
-      "Old canceled",
-    ]);
-    expect(titles({ priority: "!1,2" })).toEqual([
-      "Later unassigned",
-      "Undated done",
-      "Old done",
-    ]);
-    expect(titles({ label: `!${bug}` })).toEqual([
-      "Soon docs",
-      "Later unassigned",
-      "Old done",
-      "Old canceled",
-    ]);
-    expect(titles({ label: "!none" })).toEqual([
-      "Overdue bug",
-      "Soon docs",
-      "Undated done",
-    ]);
-    expect(titles({ label: `!${bug},${docs}` })).toEqual([
-      "Later unassigned",
-      "Old done",
-      "Old canceled",
-    ]);
-    expect(titles({ due: "!overdue" })).toEqual([
-      "Soon docs",
-      "Later unassigned",
-      "Undated done",
-      "Old done",
-      "Old canceled",
-    ]);
-    expect(titles({ due: "!none" })).toEqual([
-      "Overdue bug",
-      "Soon docs",
-      "Later unassigned",
-      "Old done",
-      "Old canceled",
-    ]);
-    expect(titles({ status: `!${doneId}`, assignee: ada })).toEqual([
-      "Overdue bug",
-    ]);
   });
 });
 

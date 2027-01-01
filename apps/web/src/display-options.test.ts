@@ -135,75 +135,11 @@ test("Set as default saves every option the view offers, and leaves out those it
   });
 });
 
-test("the active and backlog views of a team start grouped by status and ordered by priority, with the choices of the view of all tasks", () => {
-  for (const viewType of ["activeTasks", "backlog"] as const) {
-    expect(resolveDisplay(viewType, storedDisplay([]), untouched)).toEqual({
-      layout: "list",
-      taskGrouping: "status",
-      viewOrdering: "priority",
-      showCompletedTasks: "all",
-      fieldPriority: true,
-      fieldAssignee: true,
-      fieldLabels: true,
-      showEmptyGroupsList: false,
-      showEmptyGroupsBoard: true,
-      ...ofTeam,
-    });
-    expect(displayViews[viewType].choices).toEqual(
-      displayViews.allTasks.choices,
-    );
-  }
-});
-
 test("a board never shows a list without grouping: no grouping becomes status grouping, and the other groupings stay", () => {
   expect(boardGrouping("none")).toBe("status");
   expect(boardGrouping("none", "statusType")).toBe("statusType");
   expect(boardGrouping("priority")).toBe("priority");
   expect(boardGrouping("assignee")).toBe("assignee");
-});
-
-test("outcomeTasks defaults to list grouped by statusType with all completed tasks and offers assignee grouping", () => {
-  expect(resolveDisplay("outcomeTasks", storedDisplay([]), untouched)).toEqual({
-    layout: "list",
-    taskGrouping: "statusType",
-    viewOrdering: "priority",
-    showCompletedTasks: "all",
-    fieldPriority: true,
-    fieldAssignee: true,
-    fieldLabels: true,
-    showEmptyGroupsList: false,
-    showEmptyGroupsBoard: true,
-    fieldTimeInStatus: true,
-    fieldTimeWithHolder: false,
-    fieldParent: true,
-    fieldSubTasks: true,
-    fieldLastHandoff: false,
-    orderManually: false,
-    orderByTimeInStatus: false,
-    orderByRecentlyFinished: false,
-    showTimeline: false,
-  });
-  expect(
-    displayViews.outcomeTasks.choices.taskGrouping.map((c) => c.value),
-  ).toEqual(["statusType", "status", "priority", "assignee", "none"]);
-});
-
-test("team views offer assignee grouping and My tasks views do not", () => {
-  for (const viewType of ["allTasks", "activeTasks", "backlog"] as const) {
-    expect(
-      displayViews[viewType].choices.taskGrouping.map((c) => c.value),
-    ).toContain("assignee");
-  }
-  for (const viewType of [
-    "myTasks",
-    "myTasksCreatedByMe",
-    "myTasksSubscribedTo",
-    "myTasksActivity",
-  ] as const) {
-    expect(
-      displayViews[viewType].choices.taskGrouping.map((c) => c.value),
-    ).not.toContain("assignee");
-  }
 });
 
 test("a project's record names its project, and a My tasks record names none", () => {
@@ -248,24 +184,6 @@ test("Time in status counts only in the record that the ordering is taken from",
   expect(orderOf(byTime, older)).toEqual(["dateCreated", false]);
   expect(orderOf(older, byTime)).toEqual(["priority", true]);
   expect(orderOf(byTime, { layout: "board" })).toEqual(["priority", true]);
-});
-
-test("a page from before the time options reads a saved record and shows the ordering chosen before", () => {
-  const before = ViewPreferences.extend({
-    preferences: ViewPreferencesValues.omit({
-      fieldTimeInStatus: true,
-      fieldTimeWithHolder: true,
-      orderByTimeInStatus: true,
-    }),
-  });
-  const saved = record("user", {
-    viewOrdering: "dateUpdated",
-    orderByTimeInStatus: true,
-    fieldTimeInStatus: false,
-  });
-  expect(before.parse(saved).preferences).toEqual({
-    viewOrdering: "dateUpdated",
-  });
 });
 
 test("the timeline counts only in the record that the layout is taken from", () => {

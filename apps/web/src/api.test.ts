@@ -38,29 +38,28 @@ afterEach(() => {
 
 const networkError = new TypeError("Failed to fetch");
 
-test("a failed request is retried twice while online", () => {
-  vi.stubGlobal("navigator", { onLine: true });
-  expect([0, 1, 2].map((count) => shouldRetry(count, networkError))).toEqual([
-    true,
-    true,
+const notFound = new ProblemError({
+  type: "about:blank",
+  title: "Not found",
+  status: 404,
+  code: "not-found",
+});
+
+test.each([
+  ["a failed request, first retry", true, 0, networkError, true],
+  ["a failed request, second retry", true, 1, networkError, true],
+  ["a failed request, no third retry", true, 2, networkError, false],
+  [
+    "a failed request while offline, so an unsaved page says so at once",
     false,
-  ]);
-});
-
-test("a failed request is not retried while offline, so an unsaved page says so at once", () => {
-  vi.stubGlobal("navigator", { onLine: false });
-  expect(shouldRetry(0, networkError)).toBe(false);
-});
-
-test("a client error is not retried", () => {
-  vi.stubGlobal("navigator", { onLine: true });
-  const notFound = new ProblemError({
-    type: "about:blank",
-    title: "Not found",
-    status: 404,
-    code: "not-found",
-  });
-  expect(shouldRetry(0, notFound)).toBe(false);
+    0,
+    networkError,
+    false,
+  ],
+  ["a client error", true, 0, notFound, false],
+])("retry of %s", (_, onLine, count, error, retried) => {
+  vi.stubGlobal("navigator", { onLine });
+  expect(shouldRetry(count, error)).toBe(retried);
 });
 
 describe("apiFetch", () => {

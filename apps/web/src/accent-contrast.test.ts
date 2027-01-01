@@ -41,6 +41,12 @@ const rules = [
     backgrounds: ["--focus"],
     least: 4.5,
   },
+  {
+    rule: "field boundaries reach 3:1 against canvas and surface",
+    foreground: "--field-boundary",
+    backgrounds: ["--canvas", "--surface"],
+    least: 3,
+  },
 ];
 
 for (const [theme, tokens] of [
