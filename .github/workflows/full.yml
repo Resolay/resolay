@@ -1,0 +1,25 @@
+name: Full checks
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 16 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    with:
+      full: true
+    permissions:
+      contents: read
+      packages: read
+
+  formal:
+    uses: ./.github/workflows/formal.yml
+
+  authentik-checklist:
+    uses: ./.github/workflows/authentik-checklist.yml

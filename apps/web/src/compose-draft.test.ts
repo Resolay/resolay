@@ -92,37 +92,37 @@ describe("inProject", () => {
 });
 
 describe("defaultStatusOf", () => {
-  test("is the first triage status for a non-member, as the server picks it", () => {
-    expect(
-      defaultStatusOf([
+  const withoutTriage = [
+    status("Todo", "unstarted", 1),
+    status("Icebox", "backlog", 3),
+    status("Backlog", "backlog", 2),
+  ];
+
+  test.each<[string, Status[], boolean | undefined, string]>([
+    [
+      "triage for a non-member, as the server picks it",
+      [
         status("Backlog", "backlog", 1),
         status("Later", "triage", 3),
         status("Triage", "triage", 2),
-      ])?.name,
-    ).toBe("Triage");
-  });
-
-  test("is the first backlog status for a team member even when the team has triage", () => {
-    expect(
-      defaultStatusOf(
-        [
-          status("Triage", "triage", 0),
-          status("Icebox", "backlog", 3),
-          status("Backlog", "backlog", 2),
-        ],
-        true,
-      )?.name,
-    ).toBe("Backlog");
-  });
-
-  test("is the first backlog status when there is no triage", () => {
-    const statuses = [
-      status("Todo", "unstarted", 1),
-      status("Icebox", "backlog", 3),
-      status("Backlog", "backlog", 2),
-    ];
-    expect(defaultStatusOf(statuses)?.name).toBe("Backlog");
-    expect(defaultStatusOf(statuses, true)?.name).toBe("Backlog");
+      ],
+      undefined,
+      "Triage",
+    ],
+    [
+      "backlog for a team member even when the team has triage",
+      [
+        status("Triage", "triage", 0),
+        status("Icebox", "backlog", 3),
+        status("Backlog", "backlog", 2),
+      ],
+      true,
+      "Backlog",
+    ],
+    ["backlog without triage", withoutTriage, undefined, "Backlog"],
+    ["backlog for a member without triage", withoutTriage, true, "Backlog"],
+  ])("is the first status of %s", (_, statuses, member, name) => {
+    expect(defaultStatusOf(statuses, member)?.name).toBe(name);
   });
 });
 

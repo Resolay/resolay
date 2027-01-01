@@ -41,7 +41,7 @@ jobs:
             exit 1
           fi
           scripts/highest-release-tag.sh
-      - name: CI and the Authentik checklist passed on the tagged commit's push to main
+      - name: Every full check passed on the tagged commit's push to main
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/verify-release-ci.sh

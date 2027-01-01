@@ -191,39 +191,37 @@ describe("matchExcerpt", () => {
     ).toBe("Setup Use ferrocyan with sync_token and docs.");
   });
 
-  test("cuts around a match at the start without a leading ellipsis", () => {
-    const text = `ferrocyan ${"alpha ".repeat(25)}tail`;
-    const cut = matchExcerpt(text, "ferrocyan", 40);
-    expect(cut).not.toBeNull();
-    expect(cut?.startsWith("ferrocyan")).toBe(true);
-    expect(cut?.endsWith("…")).toBe(true);
-  });
-
-  test("cuts around a match at the end without a trailing ellipsis", () => {
-    const text = `${"alpha ".repeat(25)}ferrocyan`;
-    const cut = matchExcerpt(text, "ferrocyan", 40);
-    expect(cut).not.toBeNull();
-    expect(cut?.startsWith("…")).toBe(true);
-    expect(cut?.endsWith("ferrocyan")).toBe(true);
-  });
-
-  test("cuts around the first of several matches", () => {
-    const text = `${"a".repeat(30)}first ferrocyan ${"b".repeat(120)}second ferrocyan`;
-    const cut = matchExcerpt(text, "ferrocyan", 45);
-    expect(cut).not.toBeNull();
-    expect(cut).toContain("first ferrocyan");
-    expect(cut).not.toContain("second ferrocyan");
-    expect(cut?.startsWith("…")).toBe(true);
-    expect(cut?.endsWith("…")).toBe(true);
-  });
-
-  test("cuts around Japanese text with NFKC width equivalence", () => {
-    const text = `${"あ".repeat(40)}カートの配送日時を確認${"い".repeat(40)}`;
-    const cut = matchExcerpt(text, "ｶｰﾄ", 24);
-    expect(cut).not.toBeNull();
-    expect(cut).toContain("カート");
-    expect(cut?.startsWith("…")).toBe(true);
-    expect(cut?.endsWith("…")).toBe(true);
+  test.each([
+    [
+      "a match at the start, without a leading ellipsis",
+      `ferrocyan ${"alpha ".repeat(25)}tail`,
+      "ferrocyan",
+      40,
+      /^ferrocyan.*…$/,
+    ],
+    [
+      "a match at the end, without a trailing ellipsis",
+      `${"alpha ".repeat(25)}ferrocyan`,
+      "ferrocyan",
+      40,
+      /^….*ferrocyan$/,
+    ],
+    [
+      "the first of several matches",
+      `${"a".repeat(30)}first ferrocyan ${"b".repeat(120)}second ferrocyan`,
+      "ferrocyan",
+      45,
+      /^…(?!.*second ferrocyan).*first ferrocyan.*…$/,
+    ],
+    [
+      "Japanese text with NFKC width equivalence",
+      `${"あ".repeat(40)}カートの配送日時を確認${"い".repeat(40)}`,
+      "ｶｰﾄ",
+      24,
+      /^….*カート.*…$/,
+    ],
+  ])("cuts around %s", (_, text, query, length, cut) => {
+    expect(matchExcerpt(text, query, length)).toMatch(cut);
   });
 
   test("keeps letters outside the basic plane intact without lone surrogates", () => {

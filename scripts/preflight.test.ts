@@ -40,7 +40,6 @@ import {
   parseNameStatus,
   planSummary,
   type Result,
-  renderPlan,
   renderTable,
   reusedMigrationNumbers,
   runChecks,
@@ -56,25 +55,21 @@ import {
   checkOrder,
   checks,
   ciCommandsPreflightLeavesToCi,
-  formalPullRequestPaths,
   globPattern,
-  matchesWorkflowPaths,
   plan,
-  readFormalPaths,
 } from "./preflight-rules.ts";
 
 vi.setConfig({ testTimeout: 30_000 });
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const script = fileURLToPath(new URL("preflight.ts", import.meta.url));
-const formalPaths = formalPullRequestPaths(root);
 
 function modified(...paths: string[]): Change[] {
   return paths.map((path) => ({ path, kind: "modified" }));
 }
 
 function selectedIn(paths: Change[]): CheckId[] {
-  return [...plan(paths, formalPaths).checks.keys()];
+  return [...plan(paths).checks.keys()];
 }
 
 function temporaryDirectory(prefix: string): string {
@@ -97,7 +92,7 @@ async function runStubs(
   const ran: CheckId[] = [];
   const printed: string[] = [];
   const results = await runChecks(
-    plan(modified(...paths), formalPaths),
+    plan(modified(...paths)),
     options(...argv),
     async (id): Promise<CheckRun> => {
       ran.push(id);
@@ -131,7 +126,7 @@ function preflight(...args: string[]) {
 
 test("a documentation page selects the docs build and the link test, but no server test and no formal", () => {
   for (const page of ["docs/index.md", "docs/guide/tasks.md"]) {
-    const selection = plan(modified(page), formalPaths);
+    const selection = plan(modified(page));
     expect([...selection.checks.keys()]).toEqual(["lint", "tests", "docs"]);
     expect(selection.tests).toEqual({
       projects: [],
@@ -142,13 +137,11 @@ test("a documentation page selects the docs build and the link test, but no serv
 
 test("a change to the server's domain code selects formal", () => {
   const path = "apps/server/src/domain/tasks.ts";
-  expect(plan(modified(path), formalPaths).checks.get("formal")).toEqual([
-    path,
-  ]);
+  expect(plan(modified(path)).checks.get("formal")).toEqual([path]);
 });
 
 test("a path that no rule matches selects every check, formal included, and is named as the cause", () => {
-  const selection = plan(modified("notes.txt"), formalPaths);
+  const selection = plan(modified("notes.txt"));
   expect([...selection.checks.keys()]).toEqual(checkOrder);
   expect(selection.everything).toEqual(["notes.txt"]);
   expect(commandsFor("tests", selection, () => true)).toEqual(
@@ -165,13 +158,13 @@ test("every file under apps/web/e2e that is not a spec, such as api.ts, selects 
     "apps/web/e2e/workspace.setup.ts",
     "apps/web/playwright.config.ts",
   ]) {
-    const selection = plan(modified(path), formalPaths);
+    const selection = plan(modified(path));
     expect(selection.everything, path).toEqual([path]);
     expect([...selection.checks.keys()], path).toEqual(checkOrder);
-    expect(plan(modified(path, spec), formalPaths).e2eSpecs).toBeUndefined();
+    expect(plan(modified(path, spec)).e2eSpecs).toBeUndefined();
   }
-  expect(plan(modified(spec), formalPaths).everything).toEqual([]);
-  expect(plan(modified(spec, "docs/index.md"), formalPaths).e2eSpecs).toEqual([
+  expect(plan(modified(spec)).everything).toEqual([]);
+  expect(plan(modified(spec, "docs/index.md")).e2eSpecs).toEqual([
     "e2e/inbox.spec.ts",
   ]);
 });
@@ -228,41 +221,11 @@ test("the authentik checklist scripts and spec select their own heavy check and 
   expect(selectedIn(modified("scripts/push-latency.ts"))).not.toContain("e2e");
 });
 
-test("without a readable paths list in formal.yml, every changed path selects formal and the plan says why", () => {
-  const missing = temporaryDirectory("resolay-preflight-root-");
-  const withoutPaths = temporaryDirectory("resolay-preflight-root-");
-  const folderInstead = temporaryDirectory("resolay-preflight-root-");
-  mkdirSync(join(withoutPaths, ".github/workflows"), { recursive: true });
-  writeFileSync(
-    join(withoutPaths, ".github/workflows/formal.yml"),
-    "on:\n  push:\n    branches: [main]\n",
-  );
-  mkdirSync(join(folderInstead, ".github/workflows/formal.yml"), {
-    recursive: true,
-  });
-  const changes = modified("docs/index.md", "README.md");
-  for (const workflowRoot of [missing, withoutPaths, folderInstead]) {
-    const selection = plan(changes, readFormalPaths(workflowRoot));
-    const [why = "", ...paths] = selection.checks.get("formal") ?? [];
-    expect(why).toMatch(
-      /^every path selects formal, because \.github\/workflows\/formal\.yml could not be read: \S/,
-    );
-    expect(paths).toEqual(["docs/index.md", "README.md"]);
-    expect(
-      renderPlan({ source: "arguments", changes }, selection, () => true),
-    ).toMatch(/^ {2}formal +heavy +every path selects formal, because /m);
-  }
-  expect(plan(changes, formalPaths).checks.has("formal")).toBe(false);
-});
-
 test("when the change deletes a file, an added source file runs its whole test projects, because the two may be a move", () => {
-  const moved = plan(
-    [
-      { path: "apps/server/src/a.ts", kind: "deleted" },
-      { path: "packages/sdk/src/a.ts", kind: "added" },
-    ],
-    formalPaths,
-  );
+  const moved = plan([
+    { path: "apps/server/src/a.ts", kind: "deleted" },
+    { path: "packages/sdk/src/a.ts", kind: "added" },
+  ]);
   expect(moved.tests.projects).toEqual(
     expect.arrayContaining([
       "@resolay/sdk",
@@ -273,7 +236,7 @@ test("when the change deletes a file, an added source file runs its whole test p
   );
   expect(moved.tests.related).not.toContain("packages/sdk/src/a.ts");
   expect(
-    plan([{ path: "packages/sdk/src/a.ts", kind: "added" }], formalPaths).tests,
+    plan([{ path: "packages/sdk/src/a.ts", kind: "added" }]).tests,
   ).toEqual({ projects: [], related: ["packages/sdk/src/a.ts"] });
 });
 
@@ -323,10 +286,10 @@ test("a migration selects the CI-only compose smoke and agent checks, because th
 });
 
 test("a path with a newline in its name still matches the globs of its folder", () => {
-  const formal = plan(modified("formal/model\nnotes.tla"), formalPaths);
+  const formal = plan(modified("formal/model\nnotes.tla"));
   expect(formal.everything).toEqual([]);
   expect([...formal.checks.keys()]).toEqual(["lint", "tests", "formal"]);
-  const server = plan(modified("apps/server/src/new\nfile.ts"), formalPaths);
+  const server = plan(modified("apps/server/src/new\nfile.ts"));
   expect(server.everything).toEqual([]);
   expect(server.checks.has("openapi")).toBe(true);
   expect(server.checks.has("formal")).toBe(true);
@@ -334,7 +297,7 @@ test("a path with a newline in its name still matches the globs of its folder", 
 
 test("a narrowed e2e run passes Playwright a filter that matches only the changed spec, even with brackets in its name", () => {
   const spec = "apps/web/e2e/inbo[x].spec.ts";
-  const selection = plan(modified(spec), formalPaths);
+  const selection = plan(modified(spec));
   const [command = []] = commandsFor("e2e", selection, () => true);
   expect(command.slice(0, -1)).toEqual(checks.e2e.local[0]);
   const filter = new RegExp(command.at(-1) ?? "", "gi");
@@ -349,10 +312,9 @@ test("a narrowed e2e run passes Playwright a filter that matches only the change
 });
 
 test("deleting a server source file runs the whole server test project", () => {
-  const selection = plan(
-    [{ path: "apps/server/src/domain/tasks.ts", kind: "deleted" }],
-    formalPaths,
-  );
+  const selection = plan([
+    { path: "apps/server/src/domain/tasks.ts", kind: "deleted" },
+  ]);
   expect(selection.tests.projects).toContain("@resolay/server");
   expect(selection.tests.related).not.toContain(
     "apps/server/src/domain/tasks.ts",
@@ -360,13 +322,10 @@ test("deleting a server source file runs the whole server test project", () => {
 });
 
 test("a rename selects the checks of both its old and its new path", () => {
-  const selection = plan(
-    [
-      { path: "apps/web/src/old.ts", kind: "renamed" },
-      { path: "packages/sdk/src/new.ts", kind: "renamed" },
-    ],
-    formalPaths,
-  );
+  const selection = plan([
+    { path: "apps/web/src/old.ts", kind: "renamed" },
+    { path: "packages/sdk/src/new.ts", kind: "renamed" },
+  ]);
   expect(selection.checks.get("e2e")).toContain("apps/web/src/old.ts");
   expect(selection.checks.get("openapi")).toEqual(["packages/sdk/src/new.ts"]);
   expect(selection.tests.projects).toEqual(
@@ -375,7 +334,7 @@ test("a rename selects the checks of both its old and its new path", () => {
 });
 
 test("an empty change set selects nothing", () => {
-  const selection = plan([], formalPaths);
+  const selection = plan([]);
   expect(selection.checks.size).toBe(0);
   expect(selection.tests).toEqual({ projects: [], related: [] });
   expect(planSummary(selection)).toBe(
@@ -385,14 +344,14 @@ test("an empty change set selects nothing", () => {
 
 test("a server test helper runs the server tests that import it and the browser checks, not every check", () => {
   const path = "apps/server/test/receiver.ts";
-  const selection = plan(modified(path), formalPaths);
+  const selection = plan(modified(path));
   expect(selection.everything).toEqual([]);
   expect(selection.tests).toEqual({ projects: [], related: [path] });
   expect(selection.checks.has("e2e")).toBe(true);
   expect(selection.checks.has("openapi")).toBe(false);
-  expect(plan([{ path, kind: "deleted" }], formalPaths).tests.projects).toEqual(
-    ["@resolay/server"],
-  );
+  expect(plan([{ path, kind: "deleted" }]).tests.projects).toEqual([
+    "@resolay/server",
+  ]);
 });
 
 test("the lockfile and the server's database test harness select every check and run every test", () => {
@@ -403,7 +362,7 @@ test("the lockfile and the server's database test harness select every check and
     "apps/server/test/database.setup.ts",
     "apps/server/test/connection-budget.ts",
   ]) {
-    const selection = plan(modified(path), formalPaths);
+    const selection = plan(modified(path));
     expect(selection.everything).toEqual([path]);
     expect(commandsFor("tests", selection, () => true)).toEqual(
       checks.tests.local,
@@ -413,30 +372,27 @@ test("the lockfile and the server's database test harness select every check and
 });
 
 test("an edited e2e spec narrows e2e to that spec, and a renamed spec runs the whole suite", () => {
+  expect(plan(modified("apps/web/e2e/inbox.spec.ts")).e2eSpecs).toEqual([
+    "e2e/inbox.spec.ts",
+  ]);
   expect(
-    plan(modified("apps/web/e2e/inbox.spec.ts"), formalPaths).e2eSpecs,
-  ).toEqual(["e2e/inbox.spec.ts"]);
-  expect(
-    plan(
-      [
-        { path: "apps/web/e2e/old.spec.ts", kind: "renamed" },
-        { path: "apps/web/e2e/new.spec.ts", kind: "renamed" },
-      ],
-      formalPaths,
-    ).e2eSpecs,
+    plan([
+      { path: "apps/web/e2e/old.spec.ts", kind: "renamed" },
+      { path: "apps/web/e2e/new.spec.ts", kind: "renamed" },
+    ]).e2eSpecs,
   ).toBeUndefined();
 });
 
 test("a captures spec runs the whole e2e suite, because e2e does not run the captures project", () => {
   expect(
-    plan(modified("apps/web/e2e/captures.spec.ts"), formalPaths).e2eSpecs,
+    plan(modified("apps/web/e2e/captures.spec.ts")).e2eSpecs,
   ).toBeUndefined();
 });
 
 test("a test run for a file that no test imports ran no test, so it is reported as not run, never as passed", {
   timeout: 60_000,
 }, async () => {
-  const selection = plan(modified("scripts/push-latency.ts"), formalPaths);
+  const selection = plan(modified("scripts/push-latency.ts"));
   const results = await runChecks(
     selection,
     options("--only", "tests"),
@@ -478,25 +434,7 @@ test("a path given to a run that is not on disk counts as deleted", () => {
   expect(report.exitCode).toBe(3);
 });
 
-test("every path that formal.yml runs on selects formal", () => {
-  const samples = formalPaths
-    .filter((glob) => !glob.startsWith("!"))
-    .map((glob) => {
-      const sample = glob
-        .replaceAll("**", "deep/sample.ts")
-        .replaceAll("*", "x");
-      expect(globPattern(glob).test(sample), glob).toBe(true);
-      return sample;
-    });
-  expect(samples.length).toBeGreaterThan(0);
-  expect(
-    samples.filter(
-      (sample) => !selectedIn(modified(sample)).includes("formal"),
-    ),
-  ).toEqual([]);
-});
-
-test("a path that formal.yml does not run on does not select formal", () => {
+test("a path that no formal model describes does not select formal", () => {
   const outside = [
     "README.md",
     "docs/guide/tasks.md",
@@ -504,9 +442,6 @@ test("a path that formal.yml does not run on does not select formal", () => {
     "packages/sdk/src/client.ts",
     "scripts/check-comments.ts",
   ];
-  expect(
-    outside.filter((path) => matchesWorkflowPaths(path, formalPaths)),
-  ).toEqual([]);
   expect(
     outside.filter((path) => selectedIn(modified(path)).includes("formal")),
   ).toEqual([]);
@@ -527,6 +462,11 @@ const workflows: Workflow[] = [
   return { file, jobs: parse(readFileSync(join(root, file), "utf8")).jobs };
 });
 
+function partsOfTheFullRun(include = ""): Record<string, unknown>[] {
+  const json = include.match(/inputs\.full && '(\[.+\])' \|\| '\[\]'/s)?.[1];
+  return JSON.parse(json ?? "[]");
+}
+
 test("local and CI browser commands select the intended projects and CI shards", () => {
   expect(checks.e2e.local).toEqual([
     [
@@ -543,15 +483,13 @@ test("local and CI browser commands select the intended projects and CI shards",
     ["scripts/e2e.sh", "--project=authentik checklist"],
   ]);
   const jobs = Object.assign({}, ...workflows.map((workflow) => workflow.jobs));
-  const { projects, include, part, parts } = jobs["e2e-parts"].strategy.matrix;
+  const { projects, part, parts } = jobs["e2e-parts"].strategy.matrix;
+  const include = partsOfTheFullRun(jobs["e2e-parts"].strategy.matrix.include);
   expect(parts).toEqual([part.length]);
   expect(part).toEqual(Array.from({ length: part.length }, (_, i) => i + 1));
   for (const project of include)
     expect(project).toMatchObject({ part: 1, parts: 1 });
-  expect([
-    projects[0],
-    ...include.map((part: { projects: string }) => part.projects),
-  ]).toEqual([
+  expect([projects[0], ...include.map(({ projects }) => projects)]).toEqual([
     '--project="first run" --project=workspace',
     "--project=acceptance",
     "--project=firefox",
@@ -563,7 +501,7 @@ test("local and CI browser commands select the intended projects and CI shards",
       env: {
         E2E_VOLUME: "1",
         E2E_SHARDS: "2",
-        E2E_DELAY_CHANGED: `\${{ github.event_name == 'pull_request' && matrix.tests == 'workspace' && contains(fromJSON('[1,4,5]'), matrix.part) }}`,
+        E2E_DELAY_CHANGED: `\${{ inputs.full && matrix.tests == 'workspace' && matrix.part <= 3 }}`,
         E2E_PART: `\${{ matrix.part }}/\${{ matrix.parts }}`,
       },
     }),
@@ -596,10 +534,11 @@ test.for([
   ([gate, id, prefix]) => {
     const jobs = Object.assign({}, ...workflows.map(({ jobs }) => jobs));
     const { strategy, outputs, steps } = jobs[id];
-    const { tests = ["part"], part, include = [] } = strategy.matrix;
+    const { tests = ["part"], part } = strategy.matrix;
+    const include = partsOfTheFullRun(strategy.matrix.include);
     const names = [
       ...tests.flatMap((t: string) => part.map((p: number) => `${t}-${p}`)),
-      ...include.map((i: Record<string, unknown>) => `${i.tests}-${i.part}`),
+      ...include.map((i) => `${i.tests}-${i.part}`),
     ];
     expect(outputs).toEqual(
       Object.fromEntries(
@@ -618,8 +557,11 @@ test.for([
           env: {
             RESULT: `\${{ needs.${id}.result }}`,
             PASSED: `\${{ toJSON(needs.${id}.outputs) }}`,
+            ...(include.length > 0 && {
+              PARTS: `\${{ inputs.full && ${names.length} || ${part.length} }}`,
+            }),
           },
-          run: `test "$RESULT $(jq '[.[] | select(. == "1")] | length' <<< "$PASSED")" = "success ${names.length}"`,
+          run: `test "$RESULT $(jq '[.[] | select(. == "1")] | length' <<< "$PASSED")" = "success ${include.length > 0 ? "$PARTS" : names.length}"`,
         },
       ],
     });
@@ -649,8 +591,13 @@ test("the parts of check run every share of the unit tests", () => {
     steps: { run?: string }[];
   };
   const { part } = strategy.matrix;
-  expect(steps.map(({ run }) => run)).toContain(
-    `pnpm test --maxWorkers=4 --shard=\${{ matrix.part }}/${part.length}`,
+  expect(steps).toContainEqual(
+    expect.objectContaining({
+      env: { TAGS: `\${{ !inputs.full && '!full' || '' }}` },
+      run: expect.stringContaining(
+        `\npnpm test --maxWorkers=4 --shard=\${{ matrix.part }}/${part.length} \${TAGS:+"--tags-filter=$TAGS"}\n`,
+      ),
+    }),
   );
 });
 
@@ -674,7 +621,7 @@ test.for(["missing", "offline", "ready"])(
         `#!/bin/sh\n[ "$1" = info ] || exit 1\nexit ${state === "ready" ? 0 : 1}\n`,
         { mode: 0o755 },
       );
-    const selection = plan(modified("scripts/e2e.sh"), formalPaths);
+    const selection = plan(modified("scripts/e2e.sh"));
     const ids = ["e2e", "e2e-browsers", "authentik-checklist"];
     const results = await runChecks(
       selection,
@@ -903,7 +850,7 @@ test("a branch behind its base gets a notice to merge, in the text and in --json
   ];
   const report = jsonReport(
     changeSet,
-    plan([], formalPaths),
+    plan([]),
     passed,
     exitCodeOf(passed),
     summaryOf(passed),
@@ -1083,7 +1030,7 @@ test("a check whose needed check failed is unavailable and does not run", async 
 
 test("a check that throws is failed with the error as its reason", async () => {
   const results = await runChecks(
-    plan(modified("README.md"), formalPaths),
+    plan(modified("README.md")),
     options("--only", "lint"),
     async () => {
       throw new Error("pnpm is not installed");
@@ -1171,7 +1118,7 @@ test("--json prints one object with the change set, the plan, the results, the e
     behind: 0,
     changes: modified("scripts/check-comments.ts"),
   };
-  const selection = plan(changeSet.changes, formalPaths);
+  const selection = plan(changeSet.changes);
   const { results } = await runStubs(
     ["scripts/check-comments.ts"],
     ["--skip", "tests"],
@@ -1213,14 +1160,11 @@ test("--json prints one object with the change set, the plan, the results, the e
 });
 
 test("tests run whole projects once and the related files outside those projects, with CI's worker limit", () => {
-  const selection = plan(
-    [
-      { path: "apps/web/src/gone.tsx", kind: "deleted" },
-      { path: "scripts/check-comments.ts", kind: "modified" },
-      { path: "scripts/not-written-yet.ts", kind: "modified" },
-    ],
-    formalPaths,
-  );
+  const selection = plan([
+    { path: "apps/web/src/gone.tsx", kind: "deleted" },
+    { path: "scripts/check-comments.ts", kind: "modified" },
+    { path: "scripts/not-written-yet.ts", kind: "modified" },
+  ]);
   const exists = (path: string) => existsSync(join(root, path));
   expect(commandsFor("tests", selection, exists)).toEqual([
     [
@@ -1246,7 +1190,7 @@ test("tests run whole projects once and the related files outside those projects
 });
 
 test("a change that selects every test runs CI's test command", () => {
-  const selection = plan(modified("pnpm-lock.yaml"), formalPaths);
+  const selection = plan(modified("pnpm-lock.yaml"));
   expect(commandsFor("tests", selection, () => true)).toEqual([
     ["pnpm", "test", "--maxWorkers=3"],
   ]);
@@ -1296,7 +1240,7 @@ test("a check whose pnpm --filter names no workspace package, also inside a root
     "packages/mcp": "@resolay/mcp",
     "packages/cli": "@resolay/cli",
   });
-  const selection = plan(modified("packages/schema/openapi.json"), formalPaths);
+  const selection = plan(modified("packages/schema/openapi.json"));
   const results = await runChecks(
     selection,
     options("--only", "openapi"),
@@ -1564,7 +1508,7 @@ test("the API check is unavailable and says to fetch the tags when the clone has
   const apiCheckOnly = async () =>
     (
       await runChecks(
-        plan(modified("scripts/api-check.ts"), formalPaths),
+        plan(modified("scripts/api-check.ts")),
         options("--only", "api-check"),
         () => checkApi(context),
         () => {},
@@ -1625,7 +1569,7 @@ test("a check whose command cannot start, because it is missing or not executabl
     ],
   ] as const) {
     const results = await runChecks(
-      plan(modified("README.md"), formalPaths),
+      plan(modified("README.md")),
       options("--only", "lint"),
       () => runCommands([[command, "--version"]], context),
       () => {},
@@ -1654,7 +1598,7 @@ test("a check whose command spawn refuses at once, as when PATH names a file, is
   const file = join(context.scratch, "not-a-folder");
   writeFileSync(file, "");
   const results = await runChecks(
-    plan(modified("README.md"), formalPaths),
+    plan(modified("README.md")),
     options("--only", "lint"),
     () =>
       runCommands([["resolay-no-such-command"]], context, {
@@ -2048,7 +1992,7 @@ test("the migrations check fails and names both migrations when one here has the
     ...migrationFiles({ "0000_first": 0 }),
   });
   gitIn(directory, "switch", "--quiet", "--create", "feature");
-  const selection = plan(modified("apps/server/drizzle/x.sql"), formalPaths);
+  const selection = plan(modified("apps/server/drizzle/x.sql"));
   const check = checkRunner(selection, context, () => true);
   expect(await check("migrations")).toMatchObject({
     outcome: "unavailable",

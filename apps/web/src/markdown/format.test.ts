@@ -41,20 +41,6 @@ describe("typed text that looks like Markdown syntax", () => {
 const loadAndSave = (markdown: string) =>
   serializeMarkdown(parseMarkdown(markdown));
 
-test.each([
-  ["<https://example.test/a_b_c>", "<https://example.test/a_b_c>"],
-  [
-    "see https://example.test/a_b_c now",
-    "see <https://example.test/a_b_c> now",
-  ],
-  [
-    "[https://example.test/x_y](https://example.test/x_y)",
-    "<https://example.test/x_y>",
-  ],
-])("%s", (markdown, expected) => {
-  expect(loadAndSave(markdown)).toBe(expected);
-});
-
 describe("every corpus file", () => {
   test.each(corpus)(
     "%s reaches a fixed point after one load and save",
@@ -98,17 +84,26 @@ test.each([
   expect(parseMarkdown(serializeMarkdown(doc)).toJSON()).toEqual(doc.toJSON());
 });
 
-test.each(["https://example.test/a b", "https://example.test/<a> b"])(
-  "a link labeled with its own address %j round-trips",
-  (href) => {
-    const doc = paragraph(schema.text(href, [marks.link.create({ href })]));
-    expect(parseMarkdown(serializeMarkdown(doc)).toJSON()).toEqual(
-      doc.toJSON(),
-    );
-  },
-);
+test.each([
+  "https://example.test/a b",
+  "https://example.test/<a> b",
+  "https://example.test/?a=1&copy;=2",
+])("a link labeled with its own address %j round-trips", (href) => {
+  const doc = paragraph(schema.text(href, [marks.link.create({ href })]));
+  expect(parseMarkdown(serializeMarkdown(doc)).toJSON()).toEqual(doc.toJSON());
+});
 
 test.each([
+  ["<https://example.test/a_b_c>", "<https://example.test/a_b_c>"],
+  [
+    "see https://example.test/a_b_c now",
+    "see <https://example.test/a_b_c> now",
+  ],
+  [
+    "[https://example.test/x_y](https://example.test/x_y)",
+    "<https://example.test/x_y>",
+  ],
+  ["a-_b_", "a-*b*"],
   ["[label](</a b>)", "[label](</a b>)"],
   ["[label](/a%20b)", "[label](/a%20b)"],
   ['[label](/x "")', '[label](/x "")'],
@@ -144,12 +139,6 @@ test.each([
     expect(node.marks).toEqual([]);
     expect(node.type).not.toBe(nodes.image);
   });
-});
-
-test("an autolink with an entity-shaped query round-trips", () => {
-  const href = "https://example.test/?a=1&copy;=2";
-  const doc = paragraph(schema.text(href, [marks.link.create({ href })]));
-  expect(parseMarkdown(serializeMarkdown(doc)).toJSON()).toEqual(doc.toJSON());
 });
 
 const serverMentionPattern = /(?<![\w@.-])@([a-z0-9][a-z0-9_-]{0,38})/gi;
@@ -197,10 +186,6 @@ test("a link label keeps the underscore of a handle", () => {
   const saved = serializeMarkdown(source);
   expect(saved).toBe("[@ada_ \\_x\\_](/x)");
   expect(parseMarkdown(saved).toJSON()).toEqual(source.toJSON());
-});
-
-test("an underscore after a hyphen still opens emphasis outside a mention", () => {
-  expect(loadAndSave("a-_b_")).toBe("a-*b*");
 });
 
 const linkedLabel = (text: string) =>
