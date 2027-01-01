@@ -46,17 +46,14 @@ async function tabTo(page: Page, target: Locator) {
   await expect(target).toBeFocused();
 }
 
-async function setup(
-  subject = `signal${uniqueSuffix()}`,
-  visibility: "private" | "public" = "private",
-) {
+async function setup(subject = `signal${uniqueSuffix()}`) {
   const { api } = await workspace();
   const team = (name: string) =>
     api.request(createProjectRoute, {
       body: {
         name,
         key: `R${uniqueSuffix().toUpperCase()}`,
-        visibility,
+        visibility: "private",
       },
     });
   const project = await team("Relations");
@@ -214,10 +211,7 @@ test("by keyboard alone a related task is added, shown on both tasks, excluded f
 test("when another person removes a related link, focus stays near it without scrolling or taking focus back", async ({
   page,
 }) => {
-  const { reader, first, second, add, change, stored } = await setup(
-    undefined,
-    "public",
-  );
+  const { reader, first, second, add, change, stored } = await setup();
   const tasks = [
     second,
     await add("Plan"),
