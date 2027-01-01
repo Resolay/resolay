@@ -199,6 +199,10 @@ type Edit = {
   finish?: (error: Error | null) => void;
 };
 
+function editsTeams({ body }: Edit) {
+  return body.teamIds !== undefined || body.leadTeamId !== undefined;
+}
+
 type Picker =
   | "state"
   | "lead"
@@ -505,8 +509,8 @@ function OutcomeDetail({
   };
   const edit = useMutation({
     scope: { id: outcome.id },
-    onMutate: ({ body }) => {
-      if (body.teamIds || body.leadTeamId) lastChoice.current = null;
+    onMutate: (change) => {
+      if (editsTeams(change)) lastChoice.current = null;
       setRemovalError(null);
       return { session: captureSession(queryClient) };
     },
@@ -623,7 +627,7 @@ function OutcomeDetail({
     focusPageHeading();
   }, [locked, openPicker]);
   const rememberChoice = () => {
-    if (edit.isPending) return;
+    if (addDisabled || (edit.isPending && editsTeams(edit.variables))) return;
     lastChoice.current = {
       id: teamChoices.length === 1 ? teamChoices[0]?.id : undefined,
       previous: visibleIds,
@@ -681,12 +685,7 @@ function OutcomeDetail({
     onOpenChange: (open: boolean) => {
       if (!(open ? !edit.isPending && !locked : openPicker === name)) return;
       if (open) (document.activeElement as HTMLElement).blur();
-      if (name === "addTeam") {
-        const id = lastChoice.current?.id;
-        if (open) rememberChoice();
-        else if (addDisabled && (!id || !visibleIds.includes(id)))
-          lastChoice.current = null;
-      }
+      if (open && name === "addTeam") rememberChoice();
       setOpenPicker(open ? name : null);
       setDateVersion(open ? outcome.version : null);
     },
