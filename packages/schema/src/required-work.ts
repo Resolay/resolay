@@ -1,6 +1,6 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import { authenticated } from "./auth.ts";
-import { getInitiativeRoute, planningNotice } from "./initiatives.ts";
+import { getInitiativeRoute } from "./initiatives.ts";
 import { OutcomeId } from "./outcome-id.ts";
 import { PageQuery, page } from "./pagination.ts";
 import { problemResponse } from "./problem.ts";
@@ -134,7 +134,7 @@ export const listInitiativeTasksRoute = createRoute({
   method: "get",
   path: "/api/v1/initiatives/{id}/tasks",
   operationId: "listInitiativeTasks",
-  description: `${planningNotice} Lists the tasks that an initiative requires, newest first, beside the counts of the whole initiative. Filters narrow the tasks and never the counts. ${visibleWorkNotice} ${requiredWorkPagesNotice}`,
+  description: `Lists the tasks that an initiative requires, newest first, beside the counts of the whole initiative. Filters narrow the tasks and never the counts. ${visibleWorkNotice} ${requiredWorkPagesNotice}`,
   request: {
     params: getInitiativeRoute.request.params,
     query: RequiredWorkQuery,

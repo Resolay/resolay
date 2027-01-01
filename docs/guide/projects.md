@@ -24,11 +24,13 @@ Choose **New task** in **Tasks**, or press **C** with single-key shortcuts on, t
 
 ## Plan an initiative
 
-Planning is not available yet. Until the server offers it, the Project page shows nothing about initiatives.
+An initiative is a goal with an owner, a target date and the tasks it requires. Use one to agree on a result that needs several tasks, and to see how much of it is left.
 
-An initiative is a goal with an owner, a target date and the tasks it requires. In **Initiatives**, choose **Create initiative**, fill in the form and pick at least one unarchived task of the Project. Everyone who can open the Project, now or later, sees the name, goal, owner and target date.
+On the Project page, under **Initiatives**, choose **Create initiative**, fill in the form and pick at least one unarchived task of the Project. Everyone who can open the Project, now or later, sees the name, goal, owner and target date. Tasks and counts include only the work that the reader can see.
 
 If the form says that it is unclear whether the initiative was saved, save again without changing it. It is not created twice. If you change it first, look for your earlier save in the list before you save again. If someone else added an initiative in the meantime, the form shows the current ones and keeps your draft. The draft stays in this browser tab until you save it, discard it or sign out.
+
+The web app creates and shows initiatives. For now, use the [CLI](../cli.md), the [API](../api.md#initiatives) or an [agent](../mcp.md#initiatives) to edit one, to add or exclude tasks, and to read its counts and remaining work. An initiative cannot be removed yet.
 
 ## Share a Project update
 

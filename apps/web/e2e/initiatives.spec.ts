@@ -156,6 +156,17 @@ test("shows nothing on the project page while planning is closed", async ({
   page,
 }) => {
   const { api, path } = await projectWithTasks();
+  await page.route(/\/api\/v1\/(outcomes\/[^/]+\/)?initiatives/, (route) =>
+    route.fulfill({
+      status: 503,
+      contentType: "application/problem+json",
+      json: {
+        type: problemType("planning-suspended"),
+        title: "Planning is not available",
+        status: 503,
+      },
+    }),
+  );
   const closed = answered(page, "GET", /\/initiatives$/);
   await openSignedIn(page, api, path);
   expect((await closed).status()).toBe(503);

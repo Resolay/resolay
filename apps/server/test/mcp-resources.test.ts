@@ -3,11 +3,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { McpError } from "@modelcontextprotocol/sdk/types.js";
-import {
-  planningNotice,
-  requiredWorkPagesNotice,
-  scopesHeldBy,
-} from "@resolay/schema";
+import { requiredWorkPagesNotice, scopesHeldBy } from "@resolay/schema";
 import { expect, onTestFinished, test } from "vitest";
 import { type Credentials, listen, send } from "./client.ts";
 import {
@@ -191,9 +187,13 @@ test.each(transports)(
           [
             "Initiatives of a Project",
             "resolay://outcomes/{id}/initiatives",
-            planningNotice,
+            "The first 200 initiatives of a home project, newest first, withdrawn ones included.",
           ],
-          ["Initiative", "resolay://initiatives/{id}", planningNotice],
+          [
+            "Initiative",
+            "resolay://initiatives/{id}",
+            "The name, goal, owner and target date of an initiative.",
+          ],
           [
             "Tasks of an initiative",
             "resolay://initiatives/{id}/tasks",

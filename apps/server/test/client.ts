@@ -39,6 +39,7 @@ export function appFor(
       | "trustedProxies"
       | "publicUrl"
       | "secretKey"
+      | "planning"
       | "now"
     >
   > & { githubApiUrl?: string } = {},

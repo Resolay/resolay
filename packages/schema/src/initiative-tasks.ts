@@ -1,10 +1,6 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import { authenticated } from "./auth.ts";
-import {
-  createInitiativeRoute,
-  getInitiativeRoute,
-  planningNotice,
-} from "./initiatives.ts";
+import { createInitiativeRoute, getInitiativeRoute } from "./initiatives.ts";
 import { problemResponse } from "./problem.ts";
 import { RequiredWorkTask } from "./required-work.ts";
 import { Task, TaskId } from "./tasks.ts";
@@ -70,7 +66,8 @@ export const getInitiativeTaskRoute = createRoute({
   ...shared,
   method: "get",
   operationId: "getInitiativeTask",
-  description: `${planningNotice} Gets one task and its place in the initiative, also before the initiative requires it.`,
+  description:
+    "Gets one task and its place in the initiative, also before the initiative requires it.",
   request: { params },
   responses,
 });
@@ -81,7 +78,7 @@ export const saveInitiativeTaskRoute = createRoute({
   ...shared,
   method: "put",
   operationId: "saveInitiativeTask",
-  description: `${planningNotice} Adds one task to what the initiative requires, excludes it or restores it. An archived task can only be excluded. A request that changes nothing is not recorded. Needs the \`read\` and \`tasks:write\` scopes.`,
+  description: `Adds one task to what the initiative requires, excludes it or restores it. An archived task can only be excluded. A request that changes nothing is not recorded. Needs the \`read\` and \`tasks:write\` scopes.`,
   request: {
     params,
     headers: z.object({

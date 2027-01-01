@@ -3,7 +3,6 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
   getInitiativeTaskRoute,
   InitiativeId,
-  planningNotice,
   replayNotice,
   saveInitiativeTaskRoute,
   TaskId,
@@ -41,7 +40,7 @@ export function registerInitiativeTaskTools(
   register(
     "get_initiative_task",
     {
-      description: `${planningNotice} Get a task and its place in an initiative, also before the initiative requires it. Pass the \`etag\` of the answer to save_initiative_task.`,
+      description: `Get a task and its place in an initiative, also before the initiative requires it. Pass the \`etag\` of the answer to save_initiative_task.`,
       inputSchema: z.strictObject(target),
     },
     ({ initiativeId: id, taskId }) => {
@@ -53,7 +52,7 @@ export function registerInitiativeTaskTools(
   register(
     "save_initiative_task",
     {
-      description: `${planningNotice} Add one task to what an initiative requires, exclude it or restore it. Change only a task that you were asked to change. An archived task, or one outside the linked projects, can only be excluded. After a lost answer or a 5xx other than planning-suspended, repeat the same call with the same idempotencyKey. A 404 on a repeat means that you can no longer open the task or initiative, although the change may be saved. After a 412, call get_initiative_task again before you decide.`,
+      description: `Add one task to what an initiative requires, exclude it or restore it. Change only a task that you were asked to change. An archived task, or one outside the linked projects, can only be excluded. After a lost answer or a 5xx other than planning-suspended, repeat the same call with the same idempotencyKey. A 404 on a repeat means that you can no longer open the task or initiative, although the change may be saved. After a 412, call get_initiative_task again before you decide.`,
       inputSchema: z.strictObject({
         ...target,
         ...body.content["application/json"].schema.shape,

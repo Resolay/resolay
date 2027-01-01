@@ -12,9 +12,6 @@ import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
 import { IdempotencyKey, TaskId } from "./tasks.ts";
 
-export const planningNotice =
-  "Planning is not available yet, so this answers 503 planning-suspended.";
-
 export const replayNotice =
   "This was saved by an earlier request with the same key. It may have changed since.";
 
@@ -127,7 +124,8 @@ export const listInitiativesRoute = createRoute({
   ...ofProject,
   method: "get",
   operationId: "listInitiatives",
-  description: `${planningNotice} Lists the initiatives of a home project, newest first, withdrawn ones included.`,
+  description:
+    "Lists the initiatives of a home project, newest first, withdrawn ones included.",
   request: { params, query: PageQuery },
   responses: {
     200: answer(
@@ -142,7 +140,7 @@ export const createInitiativeRoute = createRoute({
   ...ofProject,
   method: "post",
   operationId: "createInitiative",
-  description: `${planningNotice} Creates an initiative in its home project. Everyone who can open the project, now or later, sees the name, goal, owner and target date. Needs the \`read\` and \`tasks:write\` scopes.`,
+  description: `Creates an initiative in its home project. Everyone who can open the project, now or later, sees the name, goal, owner and target date. Needs the \`read\` and \`tasks:write\` scopes.`,
   request: {
     params,
     headers: writeHeaders("The `etag` of the project's list of initiatives."),
@@ -166,7 +164,7 @@ export const getInitiativeRoute = createRoute({
   method: "get",
   path: "/api/v1/initiatives/{id}",
   operationId: "getInitiative",
-  description: `${planningNotice} Gets one initiative.`,
+  description: "Gets one initiative.",
   request: { params: z.object({ id: InitiativeId }) },
   responses: { 200: answer("The initiative.", Initiative), ...errors },
 });
@@ -176,7 +174,7 @@ export const updateInitiativeRoute = createRoute({
   method: "patch",
   path: getInitiativeRoute.path,
   operationId: "updateInitiative",
-  description: `${planningNotice} Changes the name, goal, owner or target date of an initiative. Everyone who can open its home project sees them. An edit that changes nothing keeps the \`etag\`. Needs the \`read\` and \`tasks:write\` scopes.`,
+  description: `Changes the name, goal, owner or target date of an initiative. Everyone who can open its home project sees them. An edit that changes nothing keeps the \`etag\`. Needs the \`read\` and \`tasks:write\` scopes.`,
   request: {
     params: getInitiativeRoute.request.params,
     headers: writeHeaders("The `etag` of the initiative."),
