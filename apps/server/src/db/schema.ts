@@ -1717,12 +1717,18 @@ export const requiredTask = pgTable(
     origin: text().notNull().$type<"initial" | "added">(),
     included: boolean().notNull().default(true),
     version: integer().notNull().default(1),
+    lastTeamId: uuid().$type<ProjectId>(),
+    lastOutcomeId: uuid().$type<OutcomeId>(),
   },
   (t) => [
     check(
       "required_task_parent",
       sql`num_nonnulls(${t.initiativeId}, ${t.milestoneId}) = 1
         AND (${t.milestoneId} IS NULL) = (${t.outcomeId} IS NULL)`,
+    ),
+    check(
+      "required_task_placement",
+      sql`(${t.lastTeamId} IS NULL) = (${t.lastOutcomeId} IS NULL)`,
     ),
     foreignKey({
       name: "required_task_milestone",

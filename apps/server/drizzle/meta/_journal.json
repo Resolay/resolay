@@ -589,6 +589,13 @@
       "when": 1798771591126,
       "tag": "0083_initiative_withdrawal",
       "breakpoints": true
+    },
+    {
+      "idx": 84,
+      "version": "7",
+      "when": 1798782791090,
+      "tag": "0084_required_task_placement",
+      "breakpoints": true
     }
   ]
 }
