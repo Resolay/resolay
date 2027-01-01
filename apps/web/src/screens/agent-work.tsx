@@ -24,6 +24,7 @@ import { partitionAgentRows } from "../elapsed.ts";
 import { projectKeysOf } from "../my-tasks.ts";
 import type { AxisDays } from "../task-axis.ts";
 import { taskRows } from "../task-list.ts";
+import { ActorName } from "../ui/actor-name.tsx";
 import { useAgentMentions } from "../ui/agent-mention.tsx";
 import { Button } from "../ui/button.tsx";
 import { Segments } from "../ui/display-menu.tsx";
@@ -314,6 +315,11 @@ export function AgentWorkScreen() {
           )}
         </nav>
       </header>
+      {selected?.ownerId && (
+        <p className="mt-1 px-2 text-sm wrap-anywhere text-ink-muted">
+          @{selected.handle} · Owner: <ActorName id={selected.ownerId} />
+        </p>
+      )}
       <Suspense fallback={null}>
         {online ? (
           <AgentGroups key={key} choose={choose} found={found} />
