@@ -1,11 +1,16 @@
+import { buffer } from "node:stream/consumers";
 import { type ParseArgsConfig, parseArgs } from "node:util";
 import {
+  createViewRoute,
+  createWorkspaceViewRoute,
   getOutcomeRoute,
   getViewRoute,
   getWorkspaceViewRoute,
   listOutcomesRoute,
   listViewsRoute,
   listWorkspaceViewsRoute,
+  updateViewRoute,
+  updateWorkspaceViewRoute,
 } from "@resolay/schema";
 import {
   type Client,
@@ -18,15 +23,17 @@ import {
 import { z } from "zod";
 import { mcpClientOptionsFromEnv } from "./mcp-client.ts";
 
-export const readUsage = `  resolay view list [--workspace | --team KEY] [--limit N] [--cursor CURSOR]
+export const commandUsage = `  resolay view list [--workspace | --team KEY] [--limit N] [--cursor CURSOR]
   resolay view get ID [--workspace]
+  resolay view create [--workspace] --idempotency-key KEY < view.json
+  resolay view update ID [--workspace] --if-match VERSION < changes.json
   resolay project list [--team KEY] [--state STATE]... [--archived]
                        [--time-zone ZONE] [--limit N] [--cursor CURSOR]
   resolay project get ID [--time-zone ZONE]`;
 
 export class UsageError extends Error {}
 
-type Read = (client: Client) => Promise<unknown>;
+type Call = (client: Client) => Promise<unknown>;
 
 const text = { type: "string" } as const;
 const flag = { type: "boolean" } as const;
@@ -55,6 +62,26 @@ function onlyId(positionals: string[]) {
   return { id: positionals[0] };
 }
 
+async function inputAs<Schema extends z.ZodType>(schema: {
+  content: { "application/json": { schema: Schema } };
+}) {
+  let input: unknown;
+  try {
+    const utf8 = new TextDecoder("utf-8", { fatal: true });
+    input = JSON.parse(utf8.decode(await buffer(process.stdin)));
+  } catch {
+    throw new UsageError("Pass one JSON value on standard input.");
+  }
+  return checked(schema.content["application/json"].schema, input);
+}
+
+const createHeaders = createViewRoute.request.headers
+  .required()
+  .refine(
+    ({ "idempotency-key": key }) => !/[^\x20-\x7e]/.test(key),
+    "Use printable ASCII characters in the idempotency key.",
+  );
+
 async function pageOf<R extends ContractRoute>(
   client: Client,
   route: R,
@@ -66,7 +93,7 @@ async function pageOf<R extends ContractRoute>(
   return unreadableCount ? Object.assign({}, page, { unreadableCount }) : page;
 }
 
-function listViews(args: string[]): Read {
+function listViews(args: string[]): Call {
   const { values } = argumentsOf({
     args,
     options: { workspace: flag, team: text, ...paging },
@@ -80,7 +107,7 @@ function listViews(args: string[]): Read {
   return (client) => pageOf(client, listViewsRoute, { query });
 }
 
-function getView(args: string[]): Read {
+function getView(args: string[]): Call {
   const { values, positionals } = argumentsOf({
     args,
     options: { workspace: flag },
@@ -91,7 +118,43 @@ function getView(args: string[]): Read {
   return (client) => client.request(route, { params });
 }
 
-function listProjects(args: string[]): Read {
+async function createView(args: string[]): Promise<Call> {
+  const { values } = argumentsOf({
+    args,
+    options: { workspace: flag, "idempotency-key": text },
+  });
+  const headers = checked(createHeaders, values);
+  if (values.workspace) {
+    const body = await inputAs(createWorkspaceViewRoute.request.body);
+    return (client) =>
+      client.request(createWorkspaceViewRoute, { headers, body });
+  }
+  const body = await inputAs(createViewRoute.request.body);
+  return (client) => client.request(createViewRoute, { headers, body });
+}
+
+async function updateView(args: string[]): Promise<Call> {
+  const { values, positionals } = argumentsOf({
+    args,
+    options: { workspace: flag, "if-match": text },
+    allowPositionals: true,
+  });
+  const { params, headers } = updateWorkspaceViewRoute.request;
+  const version = values["if-match"];
+  const target = {
+    params: checked(params, onlyId(positionals)),
+    headers: checked(headers, { "if-match": version && `"${version}"` }),
+  };
+  if (values.workspace) {
+    const body = await inputAs(updateWorkspaceViewRoute.request.body);
+    return (client) =>
+      client.request(updateWorkspaceViewRoute, { ...target, body });
+  }
+  const body = await inputAs(updateViewRoute.request.body);
+  return (client) => client.request(updateViewRoute, { ...target, body });
+}
+
+function listProjects(args: string[]): Call {
   const { values } = argumentsOf({
     args,
     options: {
@@ -113,7 +176,7 @@ function listProjects(args: string[]): Read {
     });
 }
 
-function getProject(args: string[]): Read {
+function getProject(args: string[]): Call {
   const { values, positionals } = argumentsOf({
     args,
     options: { "time-zone": text },
@@ -126,9 +189,11 @@ function getProject(args: string[]): Read {
   return (client) => client.request(getOutcomeRoute, { params, query });
 }
 
-const reads = new Map([
+const commands = new Map<string, (args: string[]) => Call | Promise<Call>>([
   ["view list", listViews],
   ["view get", getView],
+  ["view create", createView],
+  ["view update", updateView],
   ["project list", listProjects],
   ["project get", getProject],
 ]);
@@ -153,21 +218,31 @@ function failureOf(error: unknown): object {
   return { title: "The server gave no readable answer." };
 }
 
-export async function runRead(
+function mayHaveSaved(action: string | undefined, error: unknown): boolean {
+  if (action !== "create" && action !== "update") return false;
+  if (error instanceof ProblemError) return error.status >= 500;
+  return !(error instanceof OAuthTokenError);
+}
+
+export async function runCommand(
   [resource, action, ...args]: readonly string[],
   env: NodeJS.ProcessEnv,
 ): Promise<void> {
-  const command = [resource, action].join(" ").trim();
-  const parse = reads.get(command);
+  const name = [resource, action].join(" ").trim();
+  const parse = commands.get(name);
   if (!parse) {
-    throw new UsageError(`Unknown command: ${command}\n\nUsage:\n${readUsage}`);
+    throw new UsageError(`Unknown command: ${name}\n\nUsage:\n${commandUsage}`);
   }
-  const read = parse(args);
+  const call = await parse(args);
   const client = createClient(mcpClientOptionsFromEnv(env));
   try {
-    process.stdout.write(jsonLine(await read(client)));
+    process.stdout.write(jsonLine(await call(client)));
   } catch (error) {
-    process.stderr.write(jsonLine(failureOf(error)));
+    const failure = failureOf(error);
+    const unknown = mayHaveSaved(action, error);
+    process.stderr.write(
+      jsonLine(unknown ? { ...failure, result: "unknown" } : failure),
+    );
     process.exitCode = 1;
   }
 }

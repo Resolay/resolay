@@ -1,6 +1,8 @@
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { text } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -10,7 +12,10 @@ import {
   ActorSummary,
   Comment,
   Me,
+  type ProblemSlug,
   page,
+  problemType,
+  type SavedView,
   Status,
   Workspace,
 } from "@resolay/schema";
@@ -33,10 +38,11 @@ const resolay = [
   fileURLToPath(new URL("src/main.ts", cliPackage)),
 ];
 
-function run(args: string[], env: Record<string, string> = {}) {
+function run(args: string[], env: Record<string, string> = {}, input = "") {
   return spawnSync(process.execPath, [...resolay, ...args], {
     encoding: "utf8",
     env,
+    input,
   });
 }
 
@@ -245,11 +251,16 @@ describe("the resolay CLI", { timeout: 20_000 }, () => {
   );
 });
 
-async function runAsync(args: string[], env: Record<string, string>) {
+async function runAsync(
+  args: string[],
+  env: Record<string, string>,
+  input = "",
+) {
   const child = spawn(process.execPath, [...resolay, ...args], {
     env,
     timeout: 15_000,
   });
+  child.stdin.end(input);
   const [stdout, stderr, [status]] = await Promise.all([
     text(child.stdout),
     text(child.stderr),
@@ -270,6 +281,10 @@ async function readers() {
   await changeVisibility(workspace, zoe.credentials, "OPEN", "public");
   for (const { id } of [mia, coder]) await setMember(workspace, "ENG", id);
   const asMia = await personalToken(workspace, mia.credentials, ["read"]);
+  const asWriter = await personalToken(workspace, mia.credentials, [
+    "read",
+    "tasks:write",
+  ]);
   const asAdmin = await personalToken(workspace, admin, [
     "read",
     "tasks:write",
@@ -299,6 +314,7 @@ async function readers() {
     open,
     admin,
     mia: { as: asMia, env: withToken(asMia) },
+    writer: { as: asWriter, env: withToken(asWriter) },
     privileged: { as: asAdmin, env: withToken(asAdmin) },
     coder: {
       as: asCoder,
@@ -467,3 +483,204 @@ describe("reading views and projects", { timeout: 60_000 }, () => {
     expect(ran.stdout).toContain("resolay project get");
   });
 });
+
+async function dropFirstAnswer(url: string) {
+  let dropped = false;
+  const server = createServer(async (request, response) => {
+    const headers = new Headers();
+    for (const name of [
+      "authorization",
+      "content-type",
+      "idempotency-key",
+      "if-match",
+      "resolay-client",
+    ]) {
+      const value = request.headers[name];
+      if (typeof value === "string") headers.set(name, value);
+    }
+    const answer = await fetch(`${url}${request.url}`, {
+      method: request.method ?? "GET",
+      headers,
+      body: await text(request),
+    });
+    const body = await answer.text();
+    if (!dropped) {
+      dropped = true;
+      response.destroy();
+      return;
+    }
+    const type = answer.headers.get("content-type") ?? "";
+    response.writeHead(answer.status, { "content-type": type }).end(body);
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  onTestFinished(() => void server.close());
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+
+type Ran = Awaited<ReturnType<typeof runAsync>>;
+
+function saved(ran: Ran) {
+  expect(ran).toMatchObject({ status: 0, stderr: "" });
+  return JSON.parse(ran.stdout) as SavedView;
+}
+
+function expectRefusal(ran: Ran, slug: ProblemSlug, more: object = {}) {
+  expect(ran).toMatchObject({ status: 1, stdout: "" });
+  const problem = JSON.parse(ran.stderr);
+  expect(problem).toMatchObject({ type: problemType(slug), ...more });
+  expect(problem).not.toHaveProperty("result");
+}
+
+const priority = (value: string) => ({
+  field: "priority",
+  operator: "is",
+  values: [value],
+});
+const mine = { field: "assignee", operator: "is", values: ["me"] };
+
+describe.each([
+  { path: "views", flags: [] },
+  { path: "workspace-views", flags: ["--workspace"] },
+])("saving $path", { timeout: 60_000 }, ({ path, flags }) => {
+  const inTeam = path === "views";
+
+  async function writers() {
+    const at = await readers();
+    const body = {
+      name: "Open",
+      filter: [priority("1"), mine],
+      ...(inTeam && { teamId: at.team.id }),
+    };
+    const create = (env: Record<string, string>, key: string, input: object) =>
+      runAsync(
+        ["view", "create", ...flags, "--idempotency-key", key],
+        env,
+        JSON.stringify(input),
+      );
+    const update = (
+      env: Record<string, string>,
+      id: string,
+      version: number,
+      input: object,
+    ) =>
+      runAsync(
+        ["view", "update", id, ...flags, "--if-match", String(version)],
+        env,
+        JSON.stringify(input),
+      );
+    const stored = (as: Credentials, id: string) => at.api(as, `${path}/${id}`);
+    return { ...at, body, save: { create, update }, stored };
+  }
+
+  test("view create saves a personal view, and view update changes only the fields it names", async () => {
+    const { writer, body, save, stored } = await writers();
+    const made = saved(await save.create(writer.env, "new", body));
+    expect(made).toMatchObject({ ...body, shared: false, version: 1 });
+    expect(await stored(writer.as, made.id)).toEqual({
+      ...made,
+      personalDisplay: {},
+    });
+    const filter = [priority("2")];
+    const next = saved(await save.update(writer.env, made.id, 1, { filter }));
+    expect(next).toEqual({
+      ...made,
+      filter: inTeam ? filter : [...filter, mine],
+      personalDisplay: {},
+      version: 2,
+      updatedAt: expect.any(String),
+    });
+    expect(await stored(writer.as, made.id)).toEqual(next);
+  });
+
+  test("a create repeated after a lost answer saves one view", async () => {
+    const { writer, body, save, api } = await writers();
+    const url = await dropFirstAnswer(writer.env.RESOLAY_URL);
+    const env = { ...writer.env, RESOLAY_URL: url };
+    const lost = await save.create(env, "once", body);
+    expect(lost).toMatchObject({ status: 1, stdout: "" });
+    expect(JSON.parse(lost.stderr)).toEqual({
+      title: expect.any(String),
+      result: "unknown",
+    });
+    const before = await api(writer.as, path);
+    const repeated = saved(await save.create(env, "once", body));
+    expect(before.data).toMatchObject([{ id: repeated.id }]);
+    const other = { ...body, name: "Other" };
+    expectRefusal(
+      await save.create(env, "once", other),
+      "idempotency-key-reused",
+    );
+    expect(await api(writer.as, path)).toEqual(before);
+  });
+
+  test("an update with an old version changes nothing, also after a lost answer", async () => {
+    const { writer, body, save, stored, create } = await writers();
+    const { id } = await create(writer.as, path, body);
+    const url = await dropFirstAnswer(writer.env.RESOLAY_URL);
+    const env = { ...writer.env, RESOLAY_URL: url };
+    const lost = await save.update(env, id, 1, { name: "Now" });
+    expect(lost).toMatchObject({ status: 1, stdout: "" });
+    expect(JSON.parse(lost.stderr)).toHaveProperty("result", "unknown");
+    const before = await stored(writer.as, id);
+    expect(before).toMatchObject({ name: "Now", version: 2 });
+    for (const name of ["Now", "Later"])
+      expectRefusal(
+        await save.update(env, id, 1, { name }),
+        "precondition-failed",
+        { version: 2 },
+      );
+    expect(await stored(writer.as, id)).toEqual(before);
+  });
+
+  test("a read-only key, an agent and an admin key get no more than the API allows over MCP", async () => {
+    const at = await writers();
+    const { mia, coder, privileged, body, save, api, create } = at;
+    const own = await create(at.writer.as, path, body);
+    const agents = await create(coder.as, path, body);
+    const before = await api(coder.as, path);
+    const beforeMine = await api(mia.as, path);
+    const personalDisplay = { layout: "board" };
+    const wide = inTeam
+      ? { ...body, teamId: at.open.id }
+      : { ...body, shared: true };
+    const [created, updated, display, widened] = await Promise.all([
+      save.create(mia.env, "a", body),
+      save.update(mia.env, own.id, 1, { name: "Changed" }),
+      save.update(coder.env, agents.id, 1, { personalDisplay }),
+      save.create(privileged.env, "b", wide),
+    ]);
+    for (const ran of [created, updated, display])
+      expectRefusal(ran, "forbidden");
+    expectRefusal(widened, inTeam ? "not-found" : "forbidden");
+    expect(await api(coder.as, path)).toEqual(before);
+    expect(await api(mia.as, path)).toEqual(beforeMine);
+    expect((await api(privileged.as, path)).data).toEqual([]);
+  });
+});
+
+const someId = "00000000-0000-4000-8000-000000000000";
+const create = ["view", "create", "--idempotency-key", "k"];
+const update = ["view", "update", someId, "--if-match", "1"];
+const named = '{"name":"Open"}';
+test.each([
+  [["view", "create", "--workspace"], named, '"idempotency-key"'],
+  [["view", "create", "--idempotency-key", ""], named, '"idempotency-key"'],
+  [["view", "create", "--idempotency-key", "鍵"], named, "idempotency key"],
+  [["view", "update", someId], named, '"if-match"'],
+  [["view", "update", someId, "--if-match", "*"], named, '"if-match"'],
+  [["view", "update", "..", "--if-match", "1"], named, "at id"],
+  [create, named, "at teamId"],
+  [[...create, "--workspace"], `{"teamId":"${someId}"}`, '"teamId"'],
+  [[...create, "--workspace"], "", "one JSON value"],
+  [update, '{"name":', "one JSON value"],
+  [update, '{"version":1}', '"version"'],
+  [[...update, "--workspace"], '{"name":""}', "at name"],
+])(
+  "%j with %s is refused before any request and names %s",
+  (args, input, part) => {
+    const ran = run(args, {}, input);
+    expect(ran).toMatchObject({ status: 2, stdout: "" });
+    expect(ran.stderr).toContain(part);
+  },
+);
