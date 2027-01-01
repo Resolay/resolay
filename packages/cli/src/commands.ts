@@ -7,6 +7,7 @@ import {
   getTeamRoute,
   getViewRoute,
   getWorkspaceViewRoute,
+  IdempotencyKey,
   listOutcomesRoute,
   listTeamsRoute,
   listViewsRoute,
@@ -27,9 +28,10 @@ import {
 import { z } from "zod";
 import { mcpClientOptionsFromEnv } from "./mcp-client.ts";
 import { taskCommands, taskUsage } from "./task-commands.ts";
+import { writeCommands, writeUsage } from "./write-commands.ts";
 
 export type { Call };
-export { argumentsOf, checked, only, pageOf, paging, text };
+export { argumentsOf, checked, only, pageOf, paging, printableKey, text };
 
 export const commandUsage = `  resolay view list [--workspace | --team KEY] [--limit N] [--cursor CURSOR]
   resolay view get ID [--workspace]
@@ -40,7 +42,8 @@ export const commandUsage = `  resolay view list [--workspace | --team KEY] [--l
   resolay project get ID [--time-zone ZONE]
   resolay team list [--limit N] [--cursor CURSOR]
   resolay team get KEY
-${taskUsage}`;
+${taskUsage}
+${writeUsage}`;
 
 export class UsageError extends Error {}
 
@@ -97,12 +100,11 @@ async function inputAs<Schema extends z.ZodType>(schema: {
   return checked(schema.content["application/json"].schema, input);
 }
 
-const createHeaders = createViewRoute.request.headers
-  .required()
-  .refine(
-    ({ "idempotency-key": key }) => !/[^\x20-\x7e]/.test(key),
-    "Use printable ASCII characters in the idempotency key.",
-  );
+const printableKey = IdempotencyKey.refine(
+  (key) => !/[^\x20-\x7e]/.test(key),
+  "Use printable ASCII characters in the idempotency key.",
+);
+const createHeaders = z.object({ "idempotency-key": printableKey });
 
 async function pageOf<R extends ContractRoute>(
   client: Client,
@@ -234,6 +236,7 @@ const commands = new Map<string, (args: string[]) => Call | Promise<Call>>([
   ["team list", listTeams],
   ["team get", getTeam],
   ...taskCommands,
+  ...writeCommands,
 ]);
 
 export const commandNames = [...commands.keys()];

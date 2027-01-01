@@ -34,7 +34,7 @@ export const taskUsage = `  resolay whoami
 const { outcome, ...shape } = listTasksRoute.request.query.shape;
 const filters = z.object({ ...shape, team: shape.project, project: outcome });
 
-const optionOf = (field: string) =>
+export const optionOf = (field: string) =>
   field.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
 
 const options: NonNullable<ParseArgsConfig["options"]> = Object.fromEntries(

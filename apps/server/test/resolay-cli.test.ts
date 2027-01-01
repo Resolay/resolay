@@ -1,8 +1,9 @@
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
 import { text } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -11,6 +12,8 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
   ActorSummary,
   Comment,
+  CreateComment,
+  CreateTask,
   contractRoutes,
   Me,
   type ProblemSlug,
@@ -18,6 +21,9 @@ import {
   problemType,
   type SavedView,
   Status,
+  type Task,
+  type TaskWriteResult,
+  UpdateTask,
   Workspace,
 } from "@resolay/schema";
 import { describe, expect, onTestFinished, test } from "vitest";
@@ -26,12 +32,17 @@ import {
   taskListOptions,
   taskUsage,
 } from "../../../packages/cli/src/task-commands.ts";
+import {
+  optionsOf,
+  writeUsage,
+} from "../../../packages/cli/src/write-commands.ts";
 import { operationsNoStepRequests } from "../../../packages/mcp/test/operations-no-step-requests.ts";
 import { lockUserAccount } from "../src/db/locks.ts";
 import { type Credentials, listen, send } from "./client.ts";
 import { requestDuringChange } from "./during-lock.ts";
 import {
   addAgentCreatedBy,
+  agentScopes,
   agentToken,
   changeVisibility,
   createProject,
@@ -43,6 +54,7 @@ import {
   act,
   commentOn,
   newTask,
+  patchTask,
   person,
   postTask,
   statusIdOf,
@@ -297,10 +309,7 @@ async function readers() {
   await changeVisibility(workspace, zoe.credentials, "OPEN", "public");
   for (const { id } of [mia, coder]) await setMember(workspace, "ENG", id);
   const asMia = await personalToken(workspace, mia.credentials, ["read"]);
-  const asWriter = await personalToken(workspace, mia.credentials, [
-    "read",
-    "tasks:write",
-  ]);
+  const asWriter = await personalToken(workspace, mia.credentials, agentScopes);
   const asAdmin = await personalToken(workspace, admin, [
     "read",
     "tasks:write",
@@ -326,6 +335,7 @@ async function readers() {
   return {
     workspace,
     miaId: mia.id,
+    coderId: coder.id,
     app,
     team,
     hidden,
@@ -819,6 +829,217 @@ describe("reading tasks", { timeout: 60_000 }, () => {
   });
 });
 
+describe("writing tasks and comments", { timeout: 60_000 }, () => {
+  const pull = "https://github.com/example/service/pull/17";
+  const hard = 'It\'s "$(id)" `id` $HOME\\n\n\n- 2 %s\t鍵\n';
+
+  async function taskWriters() {
+    const at = await readers();
+    const { workspace, admin, team, miaId, create } = at;
+    const project = { name: "Launch", leadTeamId: team.id };
+    const { id: outcomeId } = await create(admin, "outcomes", project);
+    const label = { name: "Bug", color: "#ff0000", projectId: team.id };
+    const { id: labelId } = await create(admin, "labels", label);
+    const first = { projectId: team.id, title: "First" };
+    await newTask(workspace, admin, first);
+    const fields = {
+      ...first,
+      description: hard,
+      priority: 0,
+      assigneeId: miaId,
+      parentId: "ENG-1",
+      labelIds: [labelId],
+      dueOn: "2027-02-01",
+      outcomeId,
+    };
+    await newTask(workspace, admin, fields);
+    return { ...at, fields };
+  }
+
+  const printed = (ran: Ran) => {
+    expect(ran).toMatchObject({ status: 0, stderr: "" });
+    return JSON.parse(ran.stdout) as TaskWriteResult & Comment;
+  };
+
+  test("REST replays each write of a person and an agent as the same request with the same answer", async () => {
+    const at = await taskWriters();
+    const { app, workspace, admin, writer, coder, fields, coderId } = at;
+    const path = `${tmpdir()}/resolay-${coderId}.md`;
+    writeFileSync(path, hard);
+    onTestFinished(() => rmSync(path));
+    for (const { as, env } of [writer, coder]) {
+      const same = async (
+        args: string,
+        [method, url]: [string, string],
+        body: object,
+        match = {},
+      ) => {
+        const key = `${method} ${url}`;
+        const all = [...args.split(" "), "--idempotency-key", key];
+        const answer = printed(await runAsync(all, env, hard));
+        const client = { "Resolay-Client": "mcp", "idempotency-key": key };
+        const headers = { ...client, ...match };
+        const options = { as, body, headers };
+        const sent = await send(app, method, `/api/v1/${url}`, options);
+        expect(sent.headers.get("idempotency-replayed"), sent.text).toBe(
+          "true",
+        );
+        expect(answer).toEqual(sent.body);
+        return answer;
+      };
+      const { task } = await same(
+        `task create --team ${fields.projectId} --title First --description-file - --priority 0 --assignee ${fields.assigneeId} --parent ENG-1 --project ${fields.outcomeId} --label ${fields.labelIds} --due-on 2027-02-01 --blocks ENG-2 --pull-request ${pull}`,
+        ["POST", "tasks"],
+        { ...fields, blocks: ["ENG-2"], pullRequests: [{ url: pull }] },
+      );
+      expect(task.description).toBe(hard);
+      const ref = task.identifier;
+      await same(
+        `task update ${ref} --if-match ${task.version} --delegate ${coderId} --handoff-note-file ${path} --label none --remove-blocks ENG-2 --related ENG-2 --remove-pull-request ${pull}`,
+        ["PATCH", `tasks/${ref}`],
+        {
+          delegateId: coderId,
+          handoffNote: hard,
+          labelIds: [],
+          removeBlocks: ["ENG-2"],
+          related: ["ENG-2"],
+          removePullRequests: [pull],
+        },
+        { "if-match": `"${task.version}"` },
+      );
+      const { id: parentId } = await commentOn(workspace, admin, ref, "Root");
+      const reply = await same(
+        `comment create ${ref} --parent ${parentId} --body-file -`,
+        ["POST", `tasks/${ref}/comments`],
+        { body: hard, parentId },
+      );
+      expect(reply).toMatchObject({ body: hard.trim(), parentId });
+      expect(await read(["status", "list", "--team", "ENG"], env)).toEqual(
+        await at.api(as, "teams/ENG/statuses"),
+      );
+    }
+  });
+
+  test("an update changes the named field and leaves every other one", async () => {
+    const { writer, api } = await taskWriters();
+    const stored = async () =>
+      (await api(
+        writer.as,
+        "tasks/ENG-2?include=pullRequests",
+      )) as unknown as Task;
+    const pullRequests = [{ url: pull, title: "Fix the export" }];
+    for (const [given, changed] of [
+      ["--due-on=none", { dueOn: null }],
+      ["--project=none", { outcomeId: null }],
+      ["--parent=none", { parentId: null }],
+      ["--assignee=none", { assigneeId: null, holderId: null }],
+      ["--label=none", { labelIds: [] }],
+      ["--description=", { description: "" }],
+      [`--title=${hard}`, { title: hard.trim() }],
+      [
+        `--pull-request=${pull} Fix the export`,
+        { pullRequests, pullRequestCount: 1 },
+      ],
+    ] as const) {
+      const { version, updatedAt, holderSince, ...before } = await stored();
+      expect(before).not.toMatchObject(changed);
+      printed(await runAsync(["task", "update", "ENG-2", given], writer.env));
+      expect(await stored()).toMatchObject({ ...before, ...changed });
+    }
+  });
+
+  test("an old version, a hidden task and a read-only key are refused after one request and change nothing", async () => {
+    const at = await taskWriters();
+    const { workspace, writer, mia, zoe, hidden, team, api } = at;
+    await newTask(workspace, zoe, { projectId: hidden.id, title: "Hidden" });
+    await patchTask(workspace, at.admin, "ENG-2", { priority: 1 });
+    const { url, keys } = await relay(writer.env.RESOLAY_URL, (reply) => reply);
+    const state = async () => [
+      await api(zoe, "tasks"),
+      await api(writer.as, "tasks"),
+      await api(writer.as, "tasks/ENG-2/comments"),
+    ];
+    const before = await state();
+    const unseen: string[] = [];
+    for (const [args, { env }, slug] of [
+      [
+        "task update ENG-2 --title=A --if-match=1",
+        writer,
+        "precondition-failed",
+      ],
+      ["task update HID-1 --title=A", writer, "not-found"],
+      ["task update HID-99 --title=A", writer, "not-found"],
+      ["comment create HID-1 --body=A", writer, "not-found"],
+      ["comment create HID-99 --body=A", writer, "not-found"],
+      [`task create --team=${hidden.id} --title=A`, writer, "not-found"],
+      [`task create --team=${someId} --title=A`, writer, "not-found"],
+      ["task update ENG-2 --title=A", mia, "forbidden"],
+      ["comment create ENG-2 --body=A", mia, "forbidden"],
+      [`task create --team=${team.id} --title=A`, mia, "forbidden"],
+    ] as const) {
+      const all = [...args.split(" "), "--idempotency-key=k"];
+      const ran = await runAsync(all, { ...env, RESOLAY_URL: url });
+      expectRefusal(ran, slug);
+      expect(keys.splice(0)).toEqual(["k"]);
+      if (slug === "not-found") unseen.push(ran.stderr);
+    }
+    expect(new Set(unseen).size).toBe(1);
+    expect(await state()).toEqual(before);
+  });
+
+  test("a write whose answer is lost is unknown, and its repeat with the key saves once", async () => {
+    const { writer, team, api } = await taskWriters();
+    for (const [args, path, more] of [
+      [`task create --team=${team.id} --title=New`, "tasks", 1],
+      ["task update ENG-2 --title=Now --if-match=1", "tasks", 0],
+      ["comment create ENG-1 --body=Hi", "tasks/ENG-1/comments", 1],
+    ] as const) {
+      const before = await api(writer.as, path);
+      const url = await dropFirstAnswer(writer.env.RESOLAY_URL);
+      const env = { ...writer.env, RESOLAY_URL: url };
+      const all = [...args.split(" "), "--idempotency-key", args];
+      const lost = await runAsync(all, env);
+      expect(lost).toMatchObject({ status: 1, stdout: "" });
+      expect(JSON.parse(lost.stderr)).toHaveProperty("result", "unknown");
+      const saved = await api(writer.as, path);
+      expect(saved).not.toEqual(before);
+      expect(saved.data).toHaveLength(before.data.length + more);
+      printed(await runAsync(all, env));
+      expect(await api(writer.as, path)).toEqual(saved);
+    }
+  });
+
+  test("the usage names every option of the writing commands", () => {
+    const schemas = [CreateTask, UpdateTask, CreateComment];
+    const options = schemas.flatMap((each) => Object.keys(optionsOf(each)));
+    expect(new Set(writeUsage.match(/(?<=--)[a-z-]+/g))).toEqual(
+      new Set([...options, "if-match"]),
+    );
+  });
+
+  const change = "task update ENG-1";
+  test.each([
+    ["task create --title=New", "at team"],
+    [`task create New --title=A --team=${crypto.randomUUID()}`, "--title"],
+    [`${change} --team ENG`, "at team"],
+    [`${change} --project ENG`, "at project"],
+    [`${change} --priority=`, "at priority"],
+    [`${change} --title none --due-on soon`, '"due-on"'],
+    [`${change} --if-match *`, '"if-match"'],
+    [`${change} --idempotency-key 鍵`, "idempotency key"],
+    [`${change} --title A --title B`, "--title once"],
+    [`${change} --duplicate-of ENG-2 --priority 1`, "on its own"],
+    [`${change} --description A --description-file -`, "either"],
+    [`${change} --description-file - --handoff-note-file -`, "no UTF-8 text"],
+    ["comment create ENG-1 --body-file /dev/null", "no UTF-8 text"],
+    ["comment create --body Hi", "one task"],
+  ])("%s is refused before any request and names %s", (args, part) => {
+    const ran = run(args.split(" "), {}, "Text");
+    expect(ran).toMatchObject({ status: 2, stdout: "" });
+    expect(ran.stderr).toContain(part);
+  });
+});
+
 const priority = (value: string) => ({
   field: "priority",
   operator: "is",
@@ -1073,6 +1294,10 @@ const commandSteps: [operationId: string, args: string[], input?: string][] = [
   ["listTasks", ["task", "list"]],
   ["getTask", ["task", "get", "ENG-1"]],
   ["listComments", ["comment", "list", "ENG-1"]],
+  ["listStatuses", ["status", "list", "--team", "ENG"]],
+  ["createTask", ["task", "create", "--team", someId, "--title", "New"]],
+  ["updateTask", ["task", "update", "ENG-1", "--status", someId]],
+  ["createComment", ["comment", "create", "ENG-1", "--body-file", "-"], "Hi"],
 ];
 
 const operationsWithoutCommand = [
@@ -1081,7 +1306,6 @@ const operationsWithoutCommand = [
   "getWorkspace",
   "listActors",
   "getActor",
-  "listStatuses",
   "listLabels",
   "createLabel",
   "updateLabel",
@@ -1091,10 +1315,7 @@ const operationsWithoutCommand = [
   "createOutcomeUpdate",
   "editOutcomeUpdate",
   "setOutcomeUpdateReaction",
-  "createTask",
-  "updateTask",
   "reorderTask",
-  "createComment",
   "updateComment",
   "deleteComment",
   "resolveComment",
