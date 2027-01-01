@@ -338,12 +338,12 @@ An initiative is a goal with an owner, a target date and the tasks it requires. 
 
 Reads need `read`. Creation and edits need `read` and `tasks:write`, and these two headers:
 
-- `If-Match` is the `etag` of the list for a creation and of the initiative for an edit, unchanged, with its quotes. When another initiative was added since, or the initiative changed, the answer is `412 precondition-failed`. Read again before you decide. Running `admin mark-restored` after a [database restore](operating/backup-and-restore.md#restore) also makes every earlier `etag` stale.
+- `If-Match` is the `etag` of the list for a creation and of the initiative for an edit, unchanged, with its quotes. When another initiative was added, withdrawn or reinstated since, or the initiative changed, the answer is `412 precondition-failed`. Read again before you decide, for a creation also with `withdrawn=true`. Running `admin mark-restored` after a [database restore](operating/backup-and-restore.md#restore) also makes every earlier `etag` stale.
 - `Idempotency-Key` is a new key for each decision. Within 24 hours, the same request with the same key answers the initiative as it is now, with `Idempotency-Replayed: true`, or `404 not-found` when you can no longer open it.
 
 The owner must be an active member of a participating team you can see, or an active person when such a team is public. `ownerNeedsReassignment` is `true` when that no longer holds. An edit that keeps the owner is still accepted then.
 
-Send `withdrawn: true` on its own to withdraw an initiative that is not wanted, and `withdrawn: false` to reinstate it. Until then, any other change to it or to what it requires returns `422 initiative-withdrawn`. You can still read it, its counts stay current, and its tasks do not change. A creation or edit in an archived project returns `422 outcome-archived`.
+Send `withdrawn: true` on its own to withdraw an initiative that is not wanted, and `withdrawn: false` to reinstate it. Until then, any other change to it, a second withdrawal included, or to what it requires returns `422 initiative-withdrawn`. You can still read it, its counts stay current, and its tasks do not change. A creation or edit in an archived project returns `422 outcome-archived`.
 
 #### Remaining work
 
@@ -393,7 +393,7 @@ A milestone is a name, a target date and the tasks it requires, in one project f
 | `GET /milestones/{id}/tasks/{taskId}` | One task and its place in the milestone, also before the milestone requires it.                                                               |
 | `PUT /milestones/{id}/tasks/{taskId}` | Adds a task of the project, excludes it, restores it or moves it here.                                                                        |
 
-The scopes, `If-Match`, `Idempotency-Key` and the `412` and `404` answers work as for [initiatives](#initiatives), with the `etag` of the project's list of milestones for a creation and of the milestone for an edit. A creation or edit in an archived project returns `422 outcome-archived`.
+The scopes, `If-Match`, `Idempotency-Key` and the `412` and `404` answers work as for [initiatives](#initiatives), with the `etag` of the project's list of milestones for a creation and of the milestone for an edit. A milestone cannot be withdrawn. A creation or edit in an archived project returns `422 outcome-archived`.
 
 One milestone of a project at a time can include a task. Creating a milestone with a task that another one includes returns `422 task-in-milestone`.
 

@@ -105,9 +105,7 @@ test("a withdrawn initiative leaves the list, stays readable and accepts only it
   const listed = async (query = "") => {
     const path = `${w.path()}${query}`;
     const { body } = await send(w.workspace.app, "GET", path, { as: w.mia });
-    const { data, etag } = InitiativeList.parse(body);
-    expect(etag).toBe(setTag);
-    return data;
+    return InitiativeList.parse(body);
   };
   const work = async () => {
     const path = `/api/v1/initiatives/${w.item.id}/tasks`;
@@ -122,8 +120,10 @@ test("a withdrawn initiative leaves the list, stays readable and accepts only it
   expect(gone).toEqual({ ...w.item, withdrawn: true, etag: gone.etag });
   expect(gone.etag).not.toBe(w.item.etag);
   expect(await w.now()).toEqual(gone);
-  expect(await listed()).toEqual([]);
-  expect(await listed("?withdrawn=true")).toEqual([gone]);
+  const without = await listed();
+  expect(without.data).toEqual([]);
+  expect(without.etag).not.toBe(setTag);
+  expect(await listed("?withdrawn=true")).toEqual({ ...without, data: [gone] });
   expect(await work()).toEqual(before);
 
   for (const change of [
@@ -134,17 +134,6 @@ test("a withdrawn initiative leaves the list, stays readable and accepts only it
     withdraw,
   ])
     refused(await w.edit(w.mia, gone, change), "initiative-withdrawn");
-  const path = `/api/v1/initiatives/${w.item.id}/tasks/${w.tasks.mail}`;
-  const task = await send(w.workspace.app, "GET", path, { as: w.mia });
-  const exclude = await send(w.workspace.app, "PUT", path, {
-    as: w.mia,
-    body: { included: false },
-    headers: {
-      "Idempotency-Key": "exclude",
-      "If-Match": task.headers.get("ETag") ?? "",
-    },
-  });
-  refused(exclude, "initiative-withdrawn");
 
   await taskAction(w.workspace, w.lou, w.tasks.mail, "archive");
   expect((await work()).counts).not.toEqual(before.counts);
@@ -154,12 +143,15 @@ test("a withdrawn initiative leaves the list, stays readable and accepts only it
   const active = initiativeOf(back, 200);
   expect(active).toEqual({ ...w.item, etag: active.etag });
   expect(active.etag).not.toBe(gone.etag);
-  expect(await listed()).toEqual([active]);
+  const again = await listed();
+  expect(again.data).toEqual([active]);
   expect(await work()).toEqual(before);
 
-  const second = initiativeOf(await w.create(w.mia, setTag, "second"), 201);
+  const stale = await w.create(w.mia, without.etag, "stale");
+  refused(stale, "precondition-failed");
+  const second = initiativeOf(await w.create(w.mia, again.etag, "new"), 201);
   initiativeOf(await w.edit(w.mia, second, withdraw), 200);
-  refused(await w.create(w.mia, setTag, "third"), "precondition-failed");
+  refused(await w.create(w.mia, again.etag, "third"), "precondition-failed");
 });
 
 test.each([

@@ -137,7 +137,7 @@ A successful `delete_comment` returns empty `content`. The API answers `204` wit
 
 ### Initiatives
 
-To create an [initiative](api.md#initiatives), call `list_initiatives` and pass its `etag` as `ifMatch` to `save_initiative`, with a new `idempotencyKey`. To edit one, pass its `id`, its own `etag` as `ifMatch` and only the fields to change, or only `withdrawn` to withdraw or reinstate it. An answer with a `notice` was saved by an earlier call and may have changed since. After a `412`, read again before you decide.
+To create an [initiative](api.md#initiatives), call `list_initiatives` and pass its `etag` as `ifMatch` to `save_initiative`, with a new `idempotencyKey`. To edit one, pass its `id`, its own `etag` as `ifMatch` and only the fields to change, or only `withdrawn` to withdraw or reinstate it. An answer with a `notice` was saved by an earlier call and may have changed since. After a `412`, read again before you decide, for a creation also with `withdrawn: true`.
 
 To see what is left, call `list_initiative_tasks` with `bucket: "remaining"` and again with `bucket: "needsReview"`. [Remaining work](api.md#remaining-work) explains the counts and when a list is complete. The resource gives the first 200 required tasks.
 

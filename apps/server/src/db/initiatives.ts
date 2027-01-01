@@ -123,12 +123,15 @@ async function shown(
 
 async function setTag(tx: Transaction, home: OutcomeId) {
   const rows = await tx
-    .select({ id: initiative.id })
+    .select({ id: initiative.id, withdrawn: initiative.withdrawn })
     .from(initiative)
     .where(eq(initiative.homeOutcomeId, home))
     .orderBy(asc(initiative.id));
   const tag = await planningTags(tx);
-  return tag("initiatives", home, ...rows.map(({ id }) => id));
+  const state = rows.flatMap(({ id, withdrawn }) =>
+    withdrawn ? [id, "withdrawn"] : [id],
+  );
+  return tag("initiatives", home, ...state);
 }
 
 export function findInitiative(

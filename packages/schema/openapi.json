@@ -29539,7 +29539,7 @@
             }
           },
           "412": {
-            "description": "precondition-failed, without a version. List the initiatives again before you decide.",
+            "description": "precondition-failed, without a version. List the initiatives and the withdrawn ones again before you decide.",
             "content": {
               "application/problem+json": {
                 "schema": {

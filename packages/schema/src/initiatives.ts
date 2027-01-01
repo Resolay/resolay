@@ -137,7 +137,7 @@ export const createInitiativeRoute = createRoute({
     201: answer("The initiative.", Initiative),
     ...errors,
     ...writeRefusals(
-      "List the initiatives",
+      "List the initiatives and the withdrawn ones",
       "outcome-archived, task-archived, actor-not-member",
     ),
   },

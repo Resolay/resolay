@@ -260,7 +260,11 @@ test("REST, the CLI and MCP withdraw, list and reinstate an initiative with the 
 }, async () => {
   const w = await planningWorld();
   const as = await personalToken(w.workspace, w.mia, scopes);
-  const { cli, connect } = clientsOf(await listen(w.workspace.app), as.secret);
+  const { cli, connect } = clientsOf(
+    await listen(w.workspace.app),
+    as.secret,
+    "initiative",
+  );
   const [stdio, http] = await Promise.all([connect("stdio"), connect("/mcp")]);
   const created = await w.create(as, await w.setTag(as), "creation");
   const item = initiativeOf(created, 201);
