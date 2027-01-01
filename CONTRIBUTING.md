@@ -72,7 +72,7 @@ To work on the web app with hot reload, start the server on port 3000 with `RESO
 
 - Keep abstractions that isolate an external boundary or share behavior across current callers. Inline pass-through wrappers and remove extension points with no current use.
 - Return early for guard conditions, combine branches that do the same work, and remove fallbacks that validated inputs cannot reach.
-- Validate `unknown` inputs at the boundary and use discriminated unions to require the fields each variant needs. For decisions that must handle every variant, check coverage with `never` or a compiler-checked lookup such as a `Record` keyed by the full union. Use partial projections when omitted cases have a defined meaning.
+- Validate `unknown` inputs at the boundary and use discriminated unions to require the fields each variant needs. For decisions that must handle every variant, ensure a missing variant causes a type error. Use partial projections when omitted cases have a defined meaning.
 - In a refactor, preserve observable behavior and existing test assertions.
 
 ## Checks that CI runs
