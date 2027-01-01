@@ -53,6 +53,17 @@ const outcome = (n: number) => ({
   updatedAt: at,
 });
 
+const team = (key: string, visibility = "private") => ({
+  id: idOf(901),
+  key,
+  name: `Team ${key}`,
+  description: null,
+  agentGuidance: null,
+  createdAt: at,
+  visibility,
+  myRole: "member",
+});
+
 const page = (data: object[], nextCursor: string | null = null) =>
   Response.json({ data, nextCursor });
 const problem = (status: number, slug: string) =>
@@ -96,6 +107,8 @@ test("resource pages visit every source once with one API request each", async (
     "/api/v1/workspace-views": () => page([]),
     "/api/v1/outcomes": () => page([outcome(9)], "more"),
     "/api/v1/outcomes?cursor=more": () => page([outcome(6)]),
+    "/api/v1/teams": () => page([team("ENG")], "last"),
+    "/api/v1/teams?cursor=last": () => page([team("OPS")]),
   });
   const pages: string[][] = [];
   let cursor: string | undefined;
@@ -111,6 +124,8 @@ test("resource pages visit every source once with one API request each", async (
     [],
     [`resolay://outcomes/${idOf(9)}`],
     [`resolay://outcomes/${idOf(6)}`],
+    ["resolay://teams/ENG"],
+    ["resolay://teams/OPS"],
   ]);
   expect(requests()).toEqual([
     "/api/v1/views",
@@ -118,6 +133,8 @@ test("resource pages visit every source once with one API request each", async (
     "/api/v1/workspace-views",
     "/api/v1/outcomes",
     "/api/v1/outcomes?cursor=more",
+    "/api/v1/teams",
+    "/api/v1/teams?cursor=last",
   ]);
 });
 
@@ -126,6 +143,18 @@ test("unreadable resources are counted, skipped and never end the listing", asyn
     "/api/v1/views": () => page([teamView(9, "later"), teamView(8)], "next"),
     "/api/v1/views?cursor=next": () => page([teamView(7, "later")]),
     [`/api/v1/views/${idOf(9)}`]: () => Response.json(teamView(9, "later")),
+    "/api/v1/teams": () => page([team("NEW", "later"), team("ENG")]),
+  });
+  expect(await mcp.listResources({ cursor: "teams." })).toEqual({
+    resources: [
+      {
+        uri: "resolay://teams/ENG",
+        name: "Team ENG",
+        description: "Team",
+        mimeType: "application/json",
+      },
+    ],
+    _meta: { "resolay/unreadableCount": 1 },
   });
   const first = await mcp.listResources();
   expect(first).toMatchObject({
@@ -154,19 +183,24 @@ test("unreadable resources are counted, skipped and never end the listing", asyn
 test("an invalid resource cursor gives one error, whether the server or the API refuses it", async () => {
   const { mcp, requests } = await connect({
     "/api/v1/views?cursor=nope": () => problem(400, "validation"),
+    "/api/v1/teams?cursor=nope": () => problem(400, "validation"),
   });
   const refused = await refusalOf(mcp.listResources({ cursor: "views.nope" }));
   expect(refused.code).toBe(-32602);
   expect(refused.data).toBeUndefined();
   expect(requests()).toHaveLength(1);
-  for (const cursor of ["", "nope", "views", "teams.nope", " views.nope"])
+  expect(await refusalOf(mcp.listResources({ cursor: "teams.nope" }))).toEqual(
+    refused,
+  );
+  expect(requests()).toHaveLength(2);
+  for (const cursor of ["", "nope", "views", "projects.nope", " views.nope"])
     expect(await refusalOf(mcp.listResources({ cursor })), cursor).toEqual(
       refused,
     );
   expect(
     await refusalOf(mcp.listResourceTemplates({ cursor: "views." })),
   ).toEqual(refused);
-  expect(requests()).toHaveLength(1);
+  expect(requests()).toHaveLength(2);
 });
 
 test("a resource URI is checked before any request and reads like a missing one", async () => {
@@ -189,6 +223,10 @@ test("a resource URI is checked before any request and reads like a missing one"
     `resolay://views/${id}#top`,
     `resolay://projects/${id}`,
     `resolay://teams/${id}`,
+    "resolay://teams/eng",
+    "resolay://teams/E",
+    "resolay://teams/ENG/",
+    "resolay://teams/%45NG",
     `https://views/${id}`,
     ` resolay://views/${id}`,
     "resolay://views/ENG",
@@ -202,12 +240,12 @@ test("any other API refusal keeps its problem", async () => {
   const { mcp } = await connect({
     "/api/v1/views": () => problem(403, "forbidden"),
     [`/api/v1/outcomes/${idOf(1)}`]: () => problem(403, "forbidden"),
+    "/api/v1/teams/ENG": () => problem(403, "forbidden"),
   });
   const expected = { code: -32603, data: { status: 403, title: "forbidden" } };
   expect(await refusalOf(mcp.listResources())).toMatchObject(expected);
-  expect(
-    await refusalOf(mcp.readResource({ uri: `resolay://outcomes/${idOf(1)}` })),
-  ).toMatchObject(expected);
+  for (const uri of [`resolay://outcomes/${idOf(1)}`, "resolay://teams/ENG"])
+    expect(await refusalOf(mcp.readResource({ uri }))).toMatchObject(expected);
 });
 
 test.each(["request", "connection"])(
