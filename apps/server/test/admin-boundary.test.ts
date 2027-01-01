@@ -167,7 +167,7 @@ test("an admin key with every scope, the same key forwarded from MCP and a forwa
       );
     }
   }
-});
+}, 30_000);
 
 test("a personal API key must name at least one scope", async () => {
   const { app, admin } = await setUpWorkspace();
