@@ -21,6 +21,7 @@ import {
   Workspace,
 } from "@resolay/schema";
 import { describe, expect, onTestFinished, test } from "vitest";
+import { commandNames } from "../../../packages/cli/src/commands.ts";
 import { operationsNoStepRequests } from "../../../packages/mcp/test/operations-no-step-requests.ts";
 import { lockUserAccount } from "../src/db/locks.ts";
 import { type Credentials, listen, send } from "./client.ts";
@@ -911,45 +912,41 @@ const commandSteps: [operationId: string, args: string[], input?: string][] = [
   ["getTeam", ["team", "get", "ENG"]],
 ];
 
-const operationsWithoutCommand = {
-  "team list and team get request the Team path": [
-    "listProjects",
-    "getProject",
-  ],
-  "no command yet": [
-    "getMe",
-    "getWorkspace",
-    "listActors",
-    "getActor",
-    "listStatuses",
-    "listLabels",
-    "createLabel",
-    "updateLabel",
-    "createOutcome",
-    "updateOutcome",
-    "listOutcomeUpdates",
-    "createOutcomeUpdate",
-    "editOutcomeUpdate",
-    "setOutcomeUpdateReaction",
-    "listTasks",
-    "createTask",
-    "getTask",
-    "updateTask",
-    "reorderTask",
-    "listComments",
-    "createComment",
-    "updateComment",
-    "deleteComment",
-    "resolveComment",
-    "reopenComment",
-    "setCommentReaction",
-    "listNotifications",
-    "updateNotification",
-    "listTemplates",
-    "listEvents",
-    "listActivityTasks",
-  ],
-};
+const operationsWithoutCommand = [
+  "listProjects",
+  "getProject",
+  "getMe",
+  "getWorkspace",
+  "listActors",
+  "getActor",
+  "listStatuses",
+  "listLabels",
+  "createLabel",
+  "updateLabel",
+  "createOutcome",
+  "updateOutcome",
+  "listOutcomeUpdates",
+  "createOutcomeUpdate",
+  "editOutcomeUpdate",
+  "setOutcomeUpdateReaction",
+  "listTasks",
+  "createTask",
+  "getTask",
+  "updateTask",
+  "reorderTask",
+  "listComments",
+  "createComment",
+  "updateComment",
+  "deleteComment",
+  "resolveComment",
+  "reopenComment",
+  "setCommentReaction",
+  "listNotifications",
+  "updateNotification",
+  "listTemplates",
+  "listEvents",
+  "listActivityTasks",
+];
 
 async function refusingApi() {
   const sent: string[] = [];
@@ -969,6 +966,11 @@ async function refusingApi() {
   const url = `http://127.0.0.1:${port}`;
   return { sent, env: { RESOLAY_URL: url, RESOLAY_TOKEN: "rsp_synthetic" } };
 }
+
+test("every registered command has a step and every step names a registered command", () => {
+  const stepped = commandSteps.map(([, args]) => args.slice(0, 2).join(" "));
+  expect([...new Set(stepped)].sort()).toEqual(commandNames.toSorted());
+});
 
 test("each refused command sends one request, for the operation it names", async () => {
   const { sent, env } = await refusingApi();
@@ -1001,7 +1003,5 @@ test("every operation that MCP requests has a command or is named without one", 
     .map(({ operationId }) => operationId)
     .filter((id) => sent.includes(id) || !operationsNoStepRequests.includes(id))
     .filter((id) => !withCommand.has(id));
-  expect(withoutCommand.sort()).toEqual(
-    Object.values(operationsWithoutCommand).flat().sort(),
-  );
+  expect(withoutCommand.sort()).toEqual(operationsWithoutCommand.toSorted());
 }, 20_000);
