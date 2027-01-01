@@ -573,8 +573,13 @@ function ProjectNav() {
           type="button"
           aria-expanded={expanded}
           aria-controls={groupId}
+          aria-current={
+            !expanded && joined.some(({ key }) => key === projectsKey)
+              ? "page"
+              : undefined
+          }
           onClick={() => setExpanded(!expanded)}
-          className={`${sidebarHeading} gap-1 rounded-md hover:bg-hover hover:text-ink`}
+          className={`${sidebarHeading} ${currentBar} gap-1 rounded-md hover:bg-hover hover:text-ink`}
         >
           Teams
           <Chevron className={expanded ? "" : "-rotate-90"} />
@@ -621,8 +626,10 @@ function CreateTeamButton() {
   );
 }
 
-const rowAction =
-  "relative grid size-7 shrink-0 place-items-center rounded-md text-ink-muted hover:bg-hover hover:text-ink aria-[current=page]:bg-tint aria-[current=page]:text-ink aria-[current=page]:before:absolute aria-[current=page]:before:inset-x-1.5 aria-[current=page]:before:bottom-0 aria-[current=page]:before:h-0.5 aria-[current=page]:before:rounded-full aria-[current=page]:before:bg-primary";
+const currentBar =
+  "relative aria-[current=page]:bg-tint aria-[current=page]:text-ink aria-[current=page]:before:absolute aria-[current=page]:before:inset-x-1.5 aria-[current=page]:before:bottom-0 aria-[current=page]:before:h-0.5 aria-[current=page]:before:rounded-full aria-[current=page]:before:bg-primary";
+
+const rowAction = `${currentBar} grid size-7 shrink-0 place-items-center rounded-md text-ink-muted hover:bg-hover hover:text-ink`;
 
 function useOpenTeam(): string | undefined {
   const path = useLocation({ select: ({ pathname }) => pathname });
@@ -752,6 +759,9 @@ function TeamLinks({
                 aria-label={`${name} pages`}
                 aria-expanded={expanded}
                 aria-controls={pagesId}
+                aria-current={
+                  !expanded && key === projectsKey ? "page" : undefined
+                }
                 onClick={() =>
                   setExpandedIds(
                     expanded
@@ -767,8 +777,7 @@ function TeamLinks({
                 team={project}
                 sidebar={{
                   className: rowAction,
-                  current:
-                    !expanded && (key === viewsKey || key === projectsKey),
+                  current: !expanded && key === viewsKey,
                 }}
               />
             </div>

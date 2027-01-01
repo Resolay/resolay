@@ -42,7 +42,7 @@ function teamPagesOf(page: Page, name: string) {
     toggle: nav.getByRole("button", { name: `${name} pages`, exact: true }),
     projects: list.getByRole("link", { name: "Projects", exact: true }),
     views: list.getByRole("link", { name: "Views", exact: true }),
-    current: nav.locator('[aria-current="page"]'),
+    current: nav.locator('[aria-current="page"]').filter({ visible: true }),
   };
 }
 
@@ -205,7 +205,7 @@ test("ten teams keep the sidebar short and in order, open a team's saved views t
 });
 
 for (const width of [1280, 390]) {
-  test(`at ${width}px a team unfolds to its Projects and Views, each is the only current page, and folding moves the mark to the team's actions`, async ({
+  test(`at ${width}px a team unfolds to its Projects and Views, each is the only current page, and folding keeps one visible mark`, async ({
     page,
   }) => {
     const { api } = await workspace();
@@ -232,7 +232,6 @@ for (const width of [1280, 390]) {
     await reader.api.request(createViewRoute, {
       body: { teamId: team.id, name: "Low tide", shared: true },
     });
-    await page.emulateMedia({ colorScheme: "dark" });
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
     await openSignedIn(page, reader.api, "/inbox");
     const main = page.getByRole("main");
@@ -248,6 +247,7 @@ for (const width of [1280, 390]) {
     };
     const expectOnly = async (link: Locator) => {
       await expect(link).toHaveAttribute("aria-current", "page");
+      await expect(link).not.toHaveCSS("content", "none", { pseudo: "before" });
       await expect(current).toHaveCount(1);
     };
 
@@ -269,8 +269,24 @@ for (const width of [1280, 390]) {
     await openNavigation();
     await expectOnly(projects);
     await toggle.click();
-    await expectOnly(teamActionsOf(page, team.name));
+    await expectOnly(toggle);
+    await expect(toggle).toBeFocused();
+    const teams = nav.getByRole("button", { name: "Teams", exact: true });
+    await teams.click();
+    await expectOnly(teams);
+    await expect(teams).toBeFocused();
+    await teams.click();
+    await expectOnly(toggle);
     await toggle.click();
+    await expectOnly(projects);
+    await teams.click();
+    await expectOnly(teams);
+    await teams.click();
+    await expectOnly(projects);
+    await expect(projects).toHaveAttribute(
+      "href",
+      `/projects?team=${team.key}`,
+    );
     await views.click();
     await expect(page).toHaveURL(`/teams/${team.key}/views`);
     await expect(drawer).toHaveCount(0);
