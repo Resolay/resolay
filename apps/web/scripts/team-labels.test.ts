@@ -20,7 +20,9 @@ const allowedLabels: Record<string, readonly string[]> = {
     "added the task to project",
     "added the task to a project",
   ],
-  "/oauth-consent.ts": ["create and update tasks, projects, and task labels"],
+  "/oauth-consent.ts": [
+    "create and update tasks, projects, initiatives, and task labels",
+  ],
   "/screens/delete-team.tsx": [
     "Projects to delete with this team",
     "Shared projects",

@@ -32,7 +32,9 @@ Stop every replica older than 0.9.0 before 0.9.0 starts. The upgrade fills the t
 
 Stop every 0.9.0 process before 0.10.0 serves requests. On 0.9.0, saved views with **Holder** or **Pull request** filters fail to load, and display defaults omit **Holder** grouping. Old browser tabs and SDKs fail to read defaults with that grouping. Deleting a resolved comment fails, as do event reads and webhook deliveries that reach a [`comment.resolution_changed`](../webhooks.md#comment-thread-resolution) event. The old pull request worker counts merges into other branches even when **Only merges into the default branch** is on. The migration locks the `comment` table while it validates the new constraints.
 
-Stop every server older than 0.30.0 before anyone creates an [initiative](../guide/projects.md#plan-an-initiative). An older server moves tasks without recording where a required task was, so the counts of an initiative can then be wrong. Once initiatives exist, go back no further than 0.30.0.
+Stop every server older than 0.30.0 before anyone creates an [initiative](../guide/projects.md#plan-an-initiative). An older server moves tasks without recording where a required task was, so the counts of an initiative can then be wrong. Once initiatives exist, do not put the [image alone](#never-go-back-with-the-image-alone) back to a version older than 0.30.0.
+
+If you restored the database under 0.30.0, keep people and agents out during the next upgrade. Once the newer version runs, run `docker compose exec resolay resolay-server admin mark-restored`, and only then open access.
 
 From 0.8.0, if the server is connected to GitHub, pull requests that change after the upgrade [link themselves to the tasks they name](../integrations/github.md#links-that-pull-requests-add).
 
@@ -119,8 +121,6 @@ Downgrades are not supported. To go back, restore the backup from step 3. Everyt
 4. Build the agents' side from the tag of the earlier version.
 
 The restore rewinds more than the data. [What a restore rewinds](backup-and-restore.md#what-a-restore-rewinds) and [After a restore: clients](backup-and-restore.md#after-a-restore-clients) apply to a rollback as well.
-
-Version 0.30.0 keeps stored [initiatives](../guide/projects.md#plan-an-initiative) but does not make them available. After you restore a backup that holds initiatives, run `resolay-server admin mark-restored` with the newer version before people or agents get access.
 
 ### Never go back with the image alone
 

@@ -60,7 +60,8 @@ export function accessHint(
   const agent = subject.kind === "agent" ? subject.agent : null;
   const reads = `Read what ${agent === null ? "your account" : `@${agent.handle}`} can see`;
   if (access === "read") return `${reads}, and change nothing.`;
-  const tasks = "create and update tasks, projects, and task labels";
+  const tasks =
+    "create and update tasks, projects, initiatives, and task labels";
   const comments = "create, edit, and delete comments";
   return agent === null
     ? `${reads}; ${tasks}; ${comments}; and mark notifications.`
