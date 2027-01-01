@@ -1853,16 +1853,23 @@ test.describe("while a workspace filter is saving", () => {
   });
 
   test("another entry with the same address stays", async ({ page }) => {
+    const entry = () => page.evaluate(() => history.state.__TSR_key);
+    const first = await entry();
     await page.getByRole("button", { name: "Reset", exact: true }).click();
     await expect(page).toHaveURL(at.view);
     await at.choose("High");
+    expect(await entry()).not.toBe(first);
     await at.saveDuring(async () => {
       for (const address of [at.view, at.draft]) {
         await page.goBack();
         await expect(page).toHaveURL(address);
       }
     });
+    await page.getByRole("button", { name: "View options" }).click();
+    await expect(page.getByRole("menuitem", { name: "Rename…" })).toBeEnabled();
+    await page.keyboard.press("Escape");
     await expect(page).toHaveURL(at.draft);
+    expect(await entry()).toBe(first);
   });
 
   test("a newer filter stays", async ({ page }) => {
