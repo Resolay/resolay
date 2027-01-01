@@ -5,14 +5,19 @@ import {
   createTaskRoute,
   type Initiative,
   meRoute,
+  type ProblemSlug,
+  problemCatalog,
   problemType,
+  type RequiredWorkPage,
+  type RequiredWorkTask,
+  visibleWorkNotice,
 } from "@resolay/schema";
 import { answered } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { workspace } from "./people.ts";
 import { openSignedIn } from "./sign-in.ts";
-import { expect, type Page, test } from "./test.ts";
+import { expect, type Page, type Route, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block", locale: "en-US", timezoneId: "UTC" });
 
@@ -28,12 +33,61 @@ async function projectWithTasks() {
     api.request(createTaskRoute, {
       body: { title, projectId: team.id, outcomeId: project.id },
     });
-  const tasks = [await add("Sign up"), await add("Send mail")];
+  const tasks = [await add("Sign up"), await add("Send mail")] as const;
   const me = await api.request(meRoute);
   return { api, me, project, tasks, path: `/project/${project.id}` };
 }
 
 type Fixture = Awaited<ReturnType<typeof projectWithTasks>>;
+
+function workPage(
+  data: RequiredWorkTask[],
+  { remaining = 0, needsReview = 0 } = {},
+  nextCursor: string | null = null,
+): RequiredWorkPage {
+  const required = remaining + needsReview;
+  return {
+    data,
+    nextCursor,
+    notice: visibleWorkNotice,
+    counts: {
+      initial: required,
+      added: 0,
+      excluded: 0,
+      required,
+      eligible: remaining,
+      needsReview,
+      completed: 0,
+      remaining,
+      canceled: 0,
+    },
+    completion: remaining ? 0 : null,
+  };
+}
+
+const workRow = ({ task }: Fixture["tasks"][number]): RequiredWorkTask => ({
+  id: task.id,
+  identifier: task.identifier,
+  title: task.title,
+  statusId: task.statusId,
+  assigneeId: task.assigneeId,
+  delegateId: task.delegateId,
+  teamId: task.projectId,
+  outcomeId: task.outcomeId,
+  statusType: "unstarted",
+  origin: "initial",
+  included: true,
+  reviewReasons: [],
+});
+
+function refuse(route: Route, slug: ProblemSlug) {
+  const { status, title } = problemCatalog[slug];
+  return route.fulfill({
+    status,
+    contentType: "application/problem+json",
+    json: { type: problemType(slug), title, status },
+  });
+}
 
 async function openPlanning(page: Page, { project }: Fixture) {
   const saved: Initiative[] = [];
@@ -91,10 +145,21 @@ async function openPlanning(page: Page, { project }: Fixture) {
       json: saved.find(({ id }) => route.request().url().endsWith(id)),
     }),
   );
+  let work = (_: URLSearchParams): RequiredWorkPage | ProblemSlug =>
+    workPage([]);
+  await page.route("**/api/v1/initiatives/*/tasks*", (route) => {
+    const answer = work(new URL(route.request().url()).searchParams);
+    return typeof answer === "string"
+      ? refuse(route, answer)
+      : route.fulfill({ json: answer });
+  });
   return {
     saved,
     requests,
     add,
+    answerWork: (next: typeof work) => {
+      work = next;
+    },
     loseTheNextAnswer: () => {
       loseNextAnswer = true;
     },
@@ -253,4 +318,122 @@ test("keeps the draft when the list changed", async ({ page }) => {
     page.getByRole("heading", { name: "Open the pilot" }),
   ).toBeVisible();
   expect(planning.saved).toHaveLength(2);
+});
+
+async function openInitiative(page: Page, fixture: Fixture) {
+  const planning = await openPlanning(page, fixture);
+  const { id } = planning.add({
+    name: "Open the pilot",
+    goal: "Anyone can sign up.",
+    ownerId: fixture.me.id,
+    targetOn: "2031-03-31",
+    taskIds: [],
+  });
+  await page.route("**/api/v1/events*", () => {});
+  const open = () => openSignedIn(page, fixture.api, `/initiative/${id}`);
+  return { ...planning, open };
+}
+
+const taskLink = (page: Page, title: string) =>
+  page.getByRole("link", { name: title });
+
+test("opens the tasks behind each number", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const fixture = await projectWithTasks();
+  const [signUp, sendMail] = fixture.tasks;
+  const initiative = await openInitiative(page, fixture);
+  initiative.answerWork((query) => {
+    if (query.get("bucket") === "canceled") return "rate-limited";
+    const rows = {
+      remaining: [workRow(signUp)],
+      needsReview: [
+        { ...workRow(sendMail), reviewReasons: ["outsideScope" as const] },
+      ],
+    }[query.get("bucket") as "remaining" | "needsReview"];
+    return workPage(rows ?? [], { remaining: 1, needsReview: 1 });
+  });
+  await initiative.open();
+  await expect(taskLink(page, "Sign up")).toBeVisible();
+  await expect(taskLink(page, "Send mail")).toHaveCount(0);
+  await expectNoHorizontalScroll(page);
+  await page.getByRole("link", { name: "Needs review 1" }).click();
+  await expect(page).toHaveURL(/show=needsReview/);
+  await expect(taskLink(page, "Send mail")).toBeVisible();
+  await expect(taskLink(page, "Sign up")).toHaveCount(0);
+  await expect(
+    page.getByText("Outside the initiative’s projects"),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "Completed 0" }).click();
+  await expect(page.getByText("No tasks behind this number.")).toBeVisible();
+  await page.goBack();
+  await expect(taskLink(page, "Send mail")).toBeVisible();
+  await page.goBack();
+  await expect(taskLink(page, "Sign up")).toBeVisible();
+  await page.getByRole("link", { name: "Canceled 0" }).click();
+  const canceled = page.getByRole("region", { name: "Tasks: Canceled" });
+  await expect(canceled.getByRole("button")).toHaveText("Try again");
+  await expect(canceled.getByRole("link")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Remaining 1" })).toBeVisible();
+});
+
+test("shows no zero when the work cannot load", async ({ page }) => {
+  const initiative = await openInitiative(page, await projectWithTasks());
+  initiative.answerWork(() => "forbidden");
+  await initiative.open();
+  await expect(page.getByRole("alert")).toContainText("Something went wrong");
+  await expect(page.getByRole("link", { name: /^Remaining/ })).toHaveCount(0);
+  await expect(page.getByText("No eligible active work")).toHaveCount(0);
+  await expect(page.getByText("No tasks behind this number.")).toHaveCount(0);
+  initiative.answerWork(() => workPage([], {}, "older"));
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("link", { name: "Remaining 0" })).toBeVisible();
+  await expect(page.getByText("No eligible active work")).toBeVisible();
+  let reads = 0;
+  page.on("request", (request) => {
+    if (/\/initiatives\/[^/]+$/.test(request.url())) reads += 1;
+  });
+  initiative.answerWork(() => "forbidden");
+  await page.getByRole("button", { name: "Load more" }).click();
+  await expect(page.getByRole("link", { name: /^Remaining/ })).toHaveCount(0);
+  await expect(page.getByRole("alert")).toContainText("Something went wrong");
+  await page.route("**/api/v1/initiatives/*", (route) =>
+    refuse(route, "not-found"),
+  );
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
+  expect(reads).toBe(2);
+});
+
+test("starts the list again when the counts change", async ({ page }) => {
+  const fixture = await projectWithTasks();
+  const [signUp, sendMail] = fixture.tasks;
+  const initiative = await openInitiative(page, fixture);
+  let remaining = 2;
+  let refused = false;
+  initiative.answerWork((query) => {
+    if (query.get("cursor")) {
+      remaining = 3;
+      refused = true;
+      return workPage([workRow(sendMail)], { remaining });
+    }
+    if (refused) return "rate-limited";
+    return workPage([workRow(signUp)], { remaining }, "older");
+  });
+  await initiative.open();
+  await expect(page.getByRole("link", { name: "Remaining 2" })).toBeVisible();
+  await page.getByRole("button", { name: "Load more" }).click();
+  const again = page.getByRole("button", { name: "Try again" });
+  await expect(again).toBeVisible();
+  await expect(page.getByRole("link", { name: "Remaining 3" })).toBeVisible();
+  refused = false;
+  await again.click();
+  await expect(taskLink(page, "Sign up")).toBeVisible();
+  await expect(taskLink(page, "Send mail")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Load more" })).toBeVisible();
+  refused = true;
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("visibilitychange")),
+  );
+  await expect(again).toBeVisible();
+  await expect(page.getByRole("link", { name: "Remaining 3" })).toBeVisible();
 });
