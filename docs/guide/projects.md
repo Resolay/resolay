@@ -32,7 +32,7 @@ If the form says that it is unclear whether the initiative was saved, save again
 
 The page of an initiative shows how much is left. **Completion** is the share of completed tasks among the completed and remaining ones. It stays below 100% while any task remains or needs review. Choose a number to list its tasks; the address keeps your choice, so you can share it. **Needs review** holds required tasks that are outside the initiative's Projects or were archived before they were finished, so it can still hold open work. Only work visible to you is counted.
 
-For now, use the [CLI](../cli.md), the [API](../api.md#initiatives) or an [agent](../mcp.md#initiatives) to edit an initiative and to add or exclude tasks. An initiative cannot be removed yet.
+On its page, choose **Edit** to change the name, goal, owner or target date. Choose **Add task** to require another unarchived task of the Project, and **Exclude** or **Restore** on a task to change what the initiative requires; the **Excluded** number lists what you took out. If someone else edited the initiative since you opened the form, **Save** stores nothing: look at the current values, then save again. An initiative cannot be removed yet.
 
 ## Share a Project update
 
