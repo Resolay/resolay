@@ -19,6 +19,7 @@ import {
   LabelScopeInput,
   listActorsRoute,
   listCommentsRoute,
+  listInitiativesRoute,
   listNotificationsRoute,
   listOutcomesRoute,
   listOutcomeUpdatesRoute,
@@ -117,7 +118,10 @@ const toolFields = {
     "idempotencyKey",
     ...fieldsOf(CreateOutcomeUpdate),
   ],
-  list_initiatives: ["outcomeId"],
+  list_initiatives: [
+    "outcomeId",
+    ...fieldsOf(listInitiativesRoute.request.query),
+  ],
   get_initiative: fieldsOf(getInitiativeRoute.request.params),
   save_initiative: [
     "outcomeId",

@@ -19,7 +19,11 @@ const leaveTeam = (w: Awaited<ReturnType<typeof planningWorld>>) =>
 test("a person and an agent create initiatives, and every reader of the home gets the same objects", async () => {
   const w = await planningWorld();
   const empty = await w.list(w.mia);
-  expect(empty.body).toEqual({ data: [], etag: empty.headers.get("ETag") });
+  expect(empty.body).toEqual({
+    data: [],
+    nextCursor: null,
+    etag: empty.headers.get("ETag"),
+  });
 
   const byMia = initiativeOf(
     await w.create(w.mia, await w.setTag(w.mia), "first"),
@@ -48,6 +52,17 @@ test("a person and an agent create initiatives, and every reader of the home get
     for (const item of data)
       expect(initiativeOf(await w.get(as, item.id), 200)).toEqual(item);
   }
+  const all = InitiativeList.parse((await w.list(w.mia)).body);
+  const page = async (query: string) =>
+    (await send(w.workspace.app, "GET", `${w.path()}?${query}`, { as: w.mia }))
+      .body;
+  const first = InitiativeList.parse(await page("limit=1"));
+  expect(first).toMatchObject({ data: [byCoder], etag: all.etag });
+  expect(await page(`limit=1&cursor=${first.nextCursor}`)).toEqual({
+    data: [byMia],
+    nextCursor: null,
+    etag: all.etag,
+  });
   const { rows } = await w.workspace.pool.query(
     `select initiative_id, task_id, origin, included, last_team_id, last_outcome_id, action, actor_id
      from required_task join scope_decision on required_task_id = required_task.id order by initiative_id, task_id`,

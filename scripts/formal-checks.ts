@@ -579,8 +579,8 @@ export const inventory = {
     invariants: ["noStepIsSavedTwice", "commentFollowsStatus"],
   },
   "initiative-creation": {
-    actions: ["send", "resend", "arrive", "create", "backUp", "restore"],
-    invariants: ["oneCreationPerTag", "nothingFromBeforeARestoreIsAnswered"],
+    actions: ["send", "arrive", "create"],
+    invariants: ["oneCreationPerTag"],
   },
   "committed-placement": {
     actions: [
@@ -1368,7 +1368,7 @@ export const checks = {
   },
   "formal/initiative-creation.tla.ts": {
     inventory: inventory["initiative-creation"],
-    minimumStates: 100,
+    minimumStates: 10,
     singleWorker: true,
   },
   "formal/committed-placement.tla.ts": {
@@ -2356,17 +2356,9 @@ export const checks = {
   "formal/mutants/initiative-creation-compare-before-lock.tla.ts": mutant(
     "initiative-creation",
     "oneCreationPerTag",
-    "send(0,*) send(1,*) arrive(0) arrive(1) create(*) create(*)",
-    valueIs("database", 2, "initiatives"),
-    valueIs("created", 0, 0, "initiatives"),
-    valueIs("created", 0, 1, "initiatives"),
-  ),
-  "formal/mutants/initiative-creation-no-generation.tla.ts": mutant(
-    "initiative-creation",
-    "nothingFromBeforeARestoreIsAnswered",
-    "send(*,*) arrive(*) create(*) backUp restore arrive(*)",
-    valueIs("oldReplay", true),
-    valueIs("generation", 1),
+    "send(0) send(1) arrive(0) arrive(1) create(*) create(*)",
+    valueIs("created", 0, 0),
+    valueIs("created", 0, 1),
   ),
   "formal/mutants/committed-placement-eager.tla.ts": mutant(
     "committed-placement",

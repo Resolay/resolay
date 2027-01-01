@@ -3,6 +3,7 @@ import {
   getInitiativeRoute,
   listInitiativesRoute,
   planningNotice,
+  replayNotice,
 } from "@resolay/schema";
 import {
   argumentsOf,
@@ -10,6 +11,7 @@ import {
   checked,
   inputAs,
   onlyId,
+  paging,
   text,
 } from "./command-input.ts";
 
@@ -17,17 +19,20 @@ export const initiativeUsage = `
   ${planningNotice}
   Everyone who can open the home project, now or later, sees an initiative's
   name, goal, owner and target date.
-  resolay initiative list --project ID
+  resolay initiative list --project ID [--limit N] [--cursor CURSOR]
   resolay initiative get ID
   resolay initiative create --project ID --idempotency-key KEY --if-match ETAG
                             < initiative.json`;
 
 function listInitiatives(args: string[]): Call {
-  const { values } = argumentsOf({ args, options: { project: text } });
-  const params = checked(listInitiativesRoute.request.params, {
-    id: values.project,
+  const { values } = argumentsOf({
+    args,
+    options: { project: text, ...paging },
   });
-  return (client) => client.request(listInitiativesRoute, { params });
+  const { project: id, ...given } = values;
+  const params = checked(listInitiativesRoute.request.params, { id });
+  const query = checked(listInitiativesRoute.request.query, given);
+  return (client) => client.request(listInitiativesRoute, { params, query });
 }
 
 function getInitiative(args: string[]): Call {
@@ -48,8 +53,13 @@ async function createInitiative(args: string[]): Promise<Call> {
   const params = checked(request.params, { id: values.project });
   const headers = checked(request.headers, values);
   const body = await inputAs(request.body);
-  return (client) =>
-    client.request(createInitiativeRoute, { params, headers, body });
+  return async (client) => {
+    const replayed = {};
+    const onReplayed = () => Object.assign(replayed, { notice: replayNotice });
+    const options = { params, headers, body, onReplayed };
+    const saved = await client.request(createInitiativeRoute, options);
+    return { ...saved, ...replayed };
+  };
 }
 
 export const initiativeCommands = [

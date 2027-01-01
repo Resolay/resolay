@@ -14,12 +14,14 @@ import {
   inArray,
   isNotNull,
   isNull,
+  lt,
   or,
   type SQL,
   sql,
 } from "drizzle-orm";
 import type { Refusable } from "../events/log.ts";
 import type { Caller } from "../http/caller.ts";
+import { pageOf } from "../http/pagination.ts";
 import {
   type Database,
   one,
@@ -56,7 +58,12 @@ export const staleSet = {
   title: "The project's initiatives changed since the etag in If-Match",
 } as const;
 
-async function shown(tx: Transaction, caller: Caller, where: SQL) {
+async function shown(
+  tx: Transaction,
+  caller: Caller,
+  where: SQL | undefined,
+  limit = 1,
+) {
   const ownerTeams = tx
     .select({ id: outcomeTeam.teamId })
     .from(outcomeTeam)
@@ -87,7 +94,8 @@ async function shown(tx: Transaction, caller: Caller, where: SQL) {
     })
     .from(initiative)
     .where(and(where, canReadOutcome(caller, initiative.homeOutcomeId)))
-    .orderBy(desc(initiative.id));
+    .orderBy(desc(initiative.id))
+    .limit(limit);
   const tag = await planningTags(tx);
   return rows.map(({ row, ownerNeedsReassignment }) =>
     Initiative.parse({
@@ -125,13 +133,24 @@ export function listInitiatives(
   db: Database,
   authenticated: Caller,
   home: OutcomeId,
+  after: string | null,
+  limit: number,
 ): Promise<InitiativeList | null> {
   return db.transaction(async (tx) => {
     const caller = await callerInSnapshot(tx, authenticated);
     if (!caller || !(await participatingTeams(tx, caller, home)).size)
       return null;
-    const data = await shown(tx, caller, eq(initiative.homeOutcomeId, home));
-    return { data, etag: await setTag(tx, home) };
+    const rows = await shown(
+      tx,
+      caller,
+      and(
+        eq(initiative.homeOutcomeId, home),
+        after ? lt(initiative.id, after) : undefined,
+      ),
+      limit + 1,
+    );
+    const page = pageOf(rows, limit, (row) => row);
+    return { ...page, etag: await setTag(tx, home) };
   }, readSnapshot);
 }
 

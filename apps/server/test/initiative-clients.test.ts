@@ -12,6 +12,7 @@ import {
   InitiativeList,
   openApiDocument,
   planningNotice,
+  replayNotice,
 } from "@resolay/schema";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { listen, publicUrl, send, type TestApp } from "./client.ts";
@@ -82,15 +83,18 @@ test("REST, the CLI, the MCP tools and the MCP resources give the same initiativ
   ]);
   const inHome = ["--project", w.home];
   const empty = InitiativeList.parse(await cli(["list", ...inHome]));
-  const byCli = Initiative.parse(
-    await cli(
+  const create = () =>
+    cli(
       [
         ...["create", ...inHome],
         ...["--idempotency-key", "from-cli", "--if-match", empty.etag],
       ],
       w.body,
-    ),
-  );
+    );
+  const created = await create();
+  const byCli = Initiative.parse(created);
+  expect(created).toEqual(byCli);
+  expect(await create()).toEqual({ ...byCli, notice: replayNotice });
   const call = {
     outcomeId: w.home,
     ...w.body,
@@ -98,10 +102,13 @@ test("REST, the CLI, the MCP tools and the MCP resources give the same initiativ
     idempotencyKey: "from-tool",
     ifMatch: await w.setTag(w.mia),
   };
-  const byTool = Initiative.parse(
-    await toolAnswer(stdio, "save_initiative", call),
-  );
-  expect(await toolAnswer(http, "save_initiative", call)).toEqual(byTool);
+  const saved = await toolAnswer(stdio, "save_initiative", call);
+  const byTool = Initiative.parse(saved);
+  expect(saved).toEqual(byTool);
+  expect(await toolAnswer(http, "save_initiative", call)).toEqual({
+    ...byTool,
+    notice: replayNotice,
+  });
   expect(await w.count()).toBe(2);
 
   const list = (await w.list(as)).body;

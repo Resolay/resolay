@@ -30,6 +30,7 @@ import {
   inputAs,
   only,
   onlyId,
+  paging,
   text,
   UsageError,
 } from "./command-input.ts";
@@ -46,8 +47,6 @@ export const commandUsage = `  resolay view list [--workspace | --team KEY] [--l
   resolay team list [--limit N] [--cursor CURSOR]
   resolay team get KEY
 ${initiativeUsage}`;
-
-const paging = { limit: text, cursor: text };
 
 const createHeaders = createViewRoute.request.headers
   .required()

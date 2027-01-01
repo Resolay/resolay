@@ -1910,7 +1910,7 @@ function requestFixtures(
       body: { emoji: "👍", active: true },
     },
     listOutcomes: { query: {} },
-    listInitiatives: { params: { id: r.outcome.id } },
+    listInitiatives: { params: { id: r.outcome.id }, query: {} },
     createInitiative: {
       params: { id: r.outcome.id },
       ...r.newInitiative,

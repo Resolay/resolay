@@ -8,11 +8,15 @@ import {
 import { brandedId } from "./branded-id.ts";
 import { fromYearOne } from "./dates.ts";
 import { OutcomeId } from "./outcome-id.ts";
+import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
 import { IdempotencyKey, TaskId } from "./tasks.ts";
 
 export const planningNotice =
   "Planning is not available yet, so this answers 503 planning-suspended.";
+
+export const replayNotice =
+  "This was saved by an earlier request with the same key. It may have changed since.";
 
 export const InitiativeId = brandedId("InitiativeId");
 export type InitiativeId = z.infer<typeof InitiativeId>;
@@ -53,8 +57,8 @@ export const Initiative = z
   .openapi("Initiative");
 export type Initiative = z.infer<typeof Initiative>;
 
-export const InitiativeList = z
-  .object({ data: z.array(Initiative), etag })
+export const InitiativeList = page(Initiative)
+  .extend({ etag })
   .openapi("InitiativeList");
 export type InitiativeList = z.infer<typeof InitiativeList>;
 
@@ -90,7 +94,9 @@ const errors = {
   400: validationResponse,
   401: unauthenticatedResponse,
   403: missingScopeResponse,
-  404: problemResponse("No such project or initiative is visible."),
+  404: problemResponse(
+    "The project, initiative, owner or a task is unknown or hidden, or a task is not in the project.",
+  ),
   503: problemResponse("planning-suspended"),
 };
 const ofProject = {
@@ -104,10 +110,10 @@ export const listInitiativesRoute = createRoute({
   method: "get",
   operationId: "listInitiatives",
   description: `${planningNotice} Lists the initiatives of a home project, newest first, withdrawn ones included.`,
-  request: { params },
+  request: { params, query: PageQuery },
   responses: {
     200: answer(
-      "All initiatives of the project. The `etag` covers the set.",
+      "A page of initiatives. The `etag` covers all initiatives of the project.",
       InitiativeList,
     ),
     ...errors,
@@ -128,9 +134,7 @@ export const createInitiativeRoute = createRoute({
       }),
       "if-match": z
         .string()
-        .regex(/^"[^"]+"$/, {
-          error: "Use the etag of the project's list of initiatives unchanged.",
-        })
+        .regex(/^"[^"]+"$/)
         .openapi({
           description: "The `etag` of the project's list of initiatives.",
         }),
@@ -140,9 +144,6 @@ export const createInitiativeRoute = createRoute({
   responses: {
     201: answer("The initiative.", Initiative),
     ...errors,
-    404: problemResponse(
-      "The project, the owner or a task is unknown or hidden, or a task is not in the project.",
-    ),
     409: problemResponse("idempotency-key-in-use"),
     412: problemResponse(
       "precondition-failed, without a version. List the initiatives again before you decide.",

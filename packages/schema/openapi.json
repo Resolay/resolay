@@ -4554,6 +4554,12 @@
               "$ref": "#/components/schemas/Initiative"
             }
           },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "etag": {
             "type": "string",
             "description": "Send it unchanged, with its quotes, as `If-Match`. It changes after each restore of the database."
@@ -4561,6 +4567,7 @@
         },
         "required": [
           "data",
+          "nextCursor",
           "etag"
         ]
       },
@@ -28764,11 +28771,31 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
           }
         ],
         "responses": {
           "200": {
-            "description": "All initiatives of the project. The `etag` covers the set.",
+            "description": "A page of initiatives. The `etag` covers all initiatives of the project.",
             "headers": {
               "ETag": {
                 "description": "The `etag` of the body.",
@@ -28816,7 +28843,7 @@
             }
           },
           "404": {
-            "description": "No such project or initiative is visible.",
+            "description": "The project, initiative, owner or a task is unknown or hidden, or a task is not in the project.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -28948,7 +28975,7 @@
             }
           },
           "404": {
-            "description": "The project, the owner or a task is unknown or hidden, or a task is not in the project.",
+            "description": "The project, initiative, owner or a task is unknown or hidden, or a task is not in the project.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -29088,7 +29115,7 @@
             }
           },
           "404": {
-            "description": "No such project or initiative is visible.",
+            "description": "The project, initiative, owner or a task is unknown or hidden, or a task is not in the project.",
             "content": {
               "application/problem+json": {
                 "schema": {

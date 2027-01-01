@@ -20,6 +20,7 @@ import {
   transactIdempotently,
   unanswered,
 } from "../idempotency.ts";
+import { decodeCursor } from "../pagination.ts";
 import { admitPlanning } from "../planning.ts";
 import { problem } from "../problem.ts";
 
@@ -34,7 +35,11 @@ export function registerInitiativeRoutes(
 
   app.openapi({ ...listInitiativesRoute, middleware: reads }, async (c) => {
     const { id } = c.req.valid("param");
-    const list = await listInitiatives(db, c.get("planner"), id);
+    const { cursor, limit } = c.req.valid("query");
+    const start = decodeCursor(cursor);
+    if (!start.valid) return problem(c, "validation", { errors: start.errors });
+    const planner = c.get("planner");
+    const list = await listInitiatives(db, planner, id, start.after, limit);
     if (!list) return problem(c, "not-found");
     return c.json(list, 200, { ETag: list.etag });
   });

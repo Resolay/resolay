@@ -7,6 +7,7 @@ import {
   listInitiativesRoute,
   OutcomeId,
   planningNotice,
+  replayNotice,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
 import { z } from "zod";
@@ -40,11 +41,14 @@ export function registerInitiativeTools(
     "list_initiatives",
     {
       description: `${planningNotice} List the initiatives of a home project, newest first, withdrawn ones included. Pass the \`etag\` of the answer to save_initiative.`,
-      inputSchema: z.strictObject({ outcomeId }),
+      inputSchema: z.strictObject({
+        outcomeId,
+        ...listInitiativesRoute.request.query.shape,
+      }),
     },
-    ({ outcomeId: id }) =>
+    ({ outcomeId: id, ...query }) =>
       answer(() =>
-        client.request(listInitiativesRoute, { params: { id }, signal }),
+        client.request(listInitiativesRoute, { params: { id }, query, signal }),
       ),
   );
 
@@ -65,9 +69,7 @@ export function registerInitiativeTools(
     {
       description: `${planningNotice} Create an initiative in its home project. Everyone who can open the project, now or later, sees the name, goal, owner and target date, so leave out facts from private teams. Name only tasks that you were asked to include. After a lost answer or a 5xx, repeat the same call with the same idempotencyKey. A 404 on a repeat means that you can no longer open it, although it may be saved. After a 412, call list_initiatives again before you decide.`,
       inputSchema: z.strictObject({
-        outcomeId: outcomeId.describe(
-          "The home project, from list_outcomes. It never changes.",
-        ),
+        outcomeId,
         ...fields,
         ownerId: fields.ownerId.describe(
           "A person or agent ID from list_users.",
@@ -84,14 +86,17 @@ export function registerInitiativeTools(
       }),
     },
     ({ outcomeId: id, idempotencyKey, ifMatch, ...initiative }) =>
-      answer(() =>
-        client.request(createInitiativeRoute, {
+      answer(async () => {
+        const replayed = {};
+        const saved = await client.request(createInitiativeRoute, {
           params: { id },
           headers: { "idempotency-key": idempotencyKey, "if-match": ifMatch },
           body: initiative,
           signal,
-        }),
-      ),
+          onReplayed: () => Object.assign(replayed, { notice: replayNotice }),
+        });
+        return { ...saved, ...replayed };
+      }),
   );
 }
 
@@ -103,7 +108,11 @@ export const initiativeTemplates = (client: Client) => [
     description: planningNotice,
     id: OutcomeId,
     read: (id: string, signal: AbortSignal) =>
-      client.request(listInitiativesRoute, { params: { id }, signal }),
+      client.request(listInitiativesRoute, {
+        params: { id },
+        query: { limit: 200 },
+        signal,
+      }),
   },
   {
     kind: "initiatives",

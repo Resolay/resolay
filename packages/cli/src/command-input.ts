@@ -8,6 +8,7 @@ export class UsageError extends Error {}
 export type Call = (client: Client) => Promise<unknown>;
 
 export const text = { type: "string" } as const;
+export const paging = { limit: text, cursor: text };
 export const flag = { type: "boolean" } as const;
 
 export function argumentsOf<const Config extends ParseArgsConfig>(

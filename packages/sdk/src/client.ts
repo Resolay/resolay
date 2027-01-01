@@ -42,7 +42,7 @@ export type RequestOptions<R extends ContractRoute> = PartOption<R, "params"> &
   PartOption<R, "query"> &
   PartOption<R, "headers"> &
   BodyOption<R> &
-  Pick<Options, "signal" | "onUnreadable">;
+  Pick<Options, "signal" | "onUnreadable" | "onReplayed">;
 
 type OptionsArgument<R extends ContractRoute> =
   object extends RequestOptions<R>
@@ -112,6 +112,7 @@ type Route = {
 
 type Options = {
   onUnreadable?: (index: number, item: unknown) => void;
+  onReplayed?: () => void;
   params?: Record<string, unknown>;
   query?: Record<string, unknown>;
   headers?: Record<string, string | undefined>;
@@ -267,6 +268,7 @@ export function createClient(options: ClientOptions = {}): Client {
     if (view !== undefined) refuseOtherView(answer, String(view));
     for (const i of skipped) onUnreadable?.(pos.row + i, rows?.[i]);
     pos.row += rows?.length ?? 0;
+    if (response.headers.has("idempotency-replayed")) options.onReplayed?.();
     return answer;
   }
 
