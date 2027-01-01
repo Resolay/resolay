@@ -12,7 +12,10 @@ import {
   InitiativeList,
   openApiDocument,
   planningNotice,
+  RequiredWorkPage,
   replayNotice,
+  requiredWorkPagesNotice,
+  visibleWorkNotice,
 } from "@resolay/schema";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { listen, publicUrl, send, type TestApp } from "./client.ts";
@@ -132,6 +135,75 @@ test("REST, the CLI, the MCP tools and the MCP resources give the same initiativ
   }
 });
 
+test("REST, the CLI, the MCP tool and the MCP resource give the same tasks and counts", {
+  timeout: 60_000,
+}, async () => {
+  const w = await planningWorld();
+  const as = await personalToken(w.workspace, w.mia, ["read"]);
+  const { id } = initiativeOf(
+    await w.create(w.mia, await w.setTag(w.mia), "key"),
+    201,
+  );
+  await w.workspace.pool.query(
+    "update required_task set included = false where task_id = $1",
+    [w.tasks.mail],
+  );
+  const { cli, connect } = clientsOf(await listen(w.workspace.app), as.secret);
+  const clients = await Promise.all([
+    connect("stdio"),
+    connect("/mcp"),
+    connect("/mcp/readonly"),
+  ]);
+  const path = `/api/v1/initiatives/${id}/tasks`;
+  const rest = async (query = "") =>
+    RequiredWorkPage.parse(
+      (await send(w.workspace.app, "GET", path + query, { as })).body,
+    );
+  const filters = { bucket: "initial", teamId: w.eng.id, outcomeId: w.home };
+  const narrow = await rest(`?${new URLSearchParams(filters)}&limit=1`);
+  expect(narrow.data).toMatchObject([{ id: w.tasks.mail, included: false }]);
+  const cursor = narrow.nextCursor ?? "";
+  const last = await rest(`?${new URLSearchParams({ ...filters, cursor })}`);
+  expect(last).toMatchObject({
+    data: [{ id: w.tasks.sign }],
+    nextCursor: null,
+    counts: narrow.counts,
+  });
+  const narrowed = [
+    ...["tasks", id, "--bucket", "initial", "--team", w.eng.id],
+    ...["--project", w.home],
+  ];
+  expect(await cli([...narrowed, "--limit", "1"])).toEqual(narrow);
+  expect(await cli([...narrowed, "--cursor", cursor])).toEqual(last);
+  const all = await rest();
+  expect(all).toMatchObject({
+    notice: visibleWorkNotice,
+    data: [{ id: w.tasks.sign }],
+  });
+  expect(await cli(["tasks", id])).toEqual(all);
+  for (const mcp of clients) {
+    const tool = (input: object) =>
+      toolAnswer(mcp, "list_initiative_tasks", { initiativeId: id, ...input });
+    expect(await tool({ ...filters, limit: 1 })).toEqual(narrow);
+    expect(await tool({ ...filters, cursor })).toEqual(last);
+    const uri = `resolay://initiatives/${id}/tasks`;
+    expect(await resourceAnswer(mcp, uri)).toEqual(all);
+    const [tools, resources] = await Promise.all([
+      mcp.listTools(),
+      mcp.listResourceTemplates(),
+    ]);
+    for (const described of [
+      tools.tools.find(({ name }) => name === "list_initiative_tasks"),
+      resources.resourceTemplates.find(({ uriTemplate }) =>
+        uriTemplate.endsWith("{id}/tasks"),
+      ),
+    ]) {
+      expect(described?.description).toContain(visibleWorkNotice);
+      expect(described?.description).toContain(requiredWorkPagesNotice);
+    }
+  }
+});
+
 async function startServer(databaseUrl: string) {
   const probe = createServer().listen(0, "127.0.0.1");
   await once(probe, "listening");
@@ -218,7 +290,7 @@ test("the server that serve starts keeps every planning operation closed", {
   expect(failure).not.toHaveProperty("result");
   const { tools } = await (await connect("stdio")).listTools();
   const planning = tools.filter(({ name }) => name.includes("initiative"));
-  expect(planning).toHaveLength(3);
+  expect(planning).toHaveLength(4);
   for (const { description } of planning)
     expect(description?.startsWith(planningNotice)).toBe(true);
 });

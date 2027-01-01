@@ -20,6 +20,7 @@ import {
   listActorsRoute,
   listCommentsRoute,
   listInitiativesRoute,
+  listInitiativeTasksRoute,
   listNotificationsRoute,
   listOutcomesRoute,
   listOutcomeUpdatesRoute,
@@ -123,6 +124,10 @@ const toolFields = {
     ...fieldsOf(listInitiativesRoute.request.query),
   ],
   get_initiative: fieldsOf(getInitiativeRoute.request.params),
+  list_initiative_tasks: [
+    "initiativeId",
+    ...fieldsOf(listInitiativeTasksRoute.request.query),
+  ],
   save_initiative: [
     "outcomeId",
     "idempotencyKey",
@@ -256,6 +261,7 @@ describe("the MCP server", () => {
         "list_initiatives",
         "get_initiative",
         "save_initiative",
+        "list_initiative_tasks",
         "list_templates",
         "list_views",
         "save_view",

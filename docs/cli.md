@@ -38,11 +38,14 @@ These commands call the API with the same variables as [`resolay mcp`](mcp.md#ov
 | `resolay team get KEY`                      | Prints one team. A key it used before also works.                                        |
 | `resolay initiative list --project ID`      | Lists a project's initiatives.                                                           |
 | `resolay initiative get ID`                 | Prints one initiative.                                                                   |
+| `resolay initiative tasks ID`               | Prints the counts and a page of the tasks that an initiative requires.                   |
 | `resolay initiative create --project ID`    | Creates an initiative from JSON on standard input.                                       |
 
 Add `--workspace` to a `view` command for [workspace views](api.md#workspace-views), which take no `--team`. Repeat `--state` for several states. `--archived` lists only archived projects. `--time-zone ZONE` sets the zone in which both `project` commands count overdue tasks.
 
 Planning is not available yet, so the `initiative` commands print a `503 planning-suspended` problem. `initiative create` needs `--idempotency-key KEY` and `--if-match ETAG`, with the `etag` that `initiative list` prints, quotes included. Its JSON has the fields of an [initiative](api.md#initiatives), which everyone who can open the project sees. A `notice` in the answer means that an earlier request with the same key saved it, and it may have changed since.
+
+`initiative tasks` takes `--bucket` with the name of a count, and `--team` and `--project` with IDs. [Remaining work](api.md#remaining-work) explains the counts and when a list is complete.
 
 Here `project` is a [project that teams share](api.md#projects-outcomes), which API version 1 names `outcome`. That version names a Team `project`, but the CLI names it `team`.
 

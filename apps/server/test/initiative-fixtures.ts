@@ -79,6 +79,7 @@ export async function planningWorld() {
     coder: await agentToken(workspace, coder),
     coderId: coder.id,
     eng,
+    hid,
     projects,
     home,
     docs,

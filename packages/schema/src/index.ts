@@ -26,6 +26,7 @@ export * from "./problem.ts";
 export * from "./projects.ts";
 export * from "./push-subscriptions.ts";
 export * from "./reactions.ts";
+export * from "./required-work.ts";
 export * from "./search-excerpt.ts";
 export * from "./sso.ts";
 export * from "./status-id.ts";

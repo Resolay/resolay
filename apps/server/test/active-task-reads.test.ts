@@ -45,6 +45,7 @@ const decisions = {
   getAgentTaskCounts: "counts",
   listOutcomes: "list",
   getOutcome: "project",
+  listInitiativeTasks: "project",
   getTask: "task",
   getTaskGraph: "task",
   getTaskTimeline: "task",
@@ -171,6 +172,16 @@ test("task reads match missing tasks during deletion and return the original byt
     title: "Review",
     assigneeId: bot.id,
   });
+  const initiativeId = randomUUID();
+  await w.pool.query(
+    `with plan as (
+       insert into initiative(id, home_outcome_id, name, goal, owner_id, owner_kind, target_on)
+       values ($1, $2, 'Pilot', 'Open', $3, 'human', current_date) returning id
+     ), home as (
+       insert into initiative_outcome(initiative_id, outcome_id) select id, $2 from plan
+     ) insert into required_task(initiative_id, task_id, origin) select id, $4, 'initial' from plan`,
+    [initiativeId, project.id, member.id, task.id],
+  );
   await commentOn(w, lead.credentials, task.id, "Ready");
   await act(w, member.credentials, "POST", "/api/v1/favorites", {
     type: "task",
@@ -221,8 +232,14 @@ test("task reads match missing tasks during deletion and return the original byt
       if (kind === "team" || kind === "write" || kind === "events") continue;
       for (const query of queries[operationId] ?? [""]) {
         const url =
-          path.replace("{ref}", task.identifier).replace("{id}", project.id) +
-          query;
+          path
+            .replace("{ref}", task.identifier)
+            .replace(
+              "{id}",
+              path.startsWith("/api/v1/initiatives/")
+                ? initiativeId
+                : project.id,
+            ) + query;
         const label = `${role} ${url}`;
         const before = await read(as, url);
         const denied = role === "agent" && kind === "personal";

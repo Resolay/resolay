@@ -39,6 +39,7 @@ import {
   listActorsRoute,
   listCommentsRoute,
   listEventsRoute,
+  listInitiativeTasksRoute,
   listLabelsRoute,
   listNotificationsRoute,
   listOutcomesRoute,
@@ -89,6 +90,7 @@ import {
   initiativeToolScopes,
   registerInitiativeTools,
 } from "./initiatives.ts";
+import { registerRequiredWorkTool } from "./required-work.ts";
 import { registerResources } from "./resources.ts";
 import {
   scopesOfTaskUpdates,
@@ -137,6 +139,7 @@ const strictReadTools = new Set<ToolName>([
   "list_outcome_updates",
   "list_initiatives",
   "get_initiative",
+  "list_initiative_tasks",
   "list_templates",
   "list_views",
 ]);
@@ -400,6 +403,7 @@ const toolScopes = {
   list_outcome_updates: "read",
   save_outcome_update: "tasks:write",
   ...initiativeToolScopes,
+  list_initiative_tasks: "read",
   list_templates: "read",
   list_views: "read",
   save_view: "tasks:write",
@@ -1184,6 +1188,9 @@ export function createMcpServer(
   );
 
   registerInitiativeTools(register, answer, client, signal);
+  registerRequiredWorkTool(register, (options) =>
+    answer(() => list(listInitiativeTasksRoute, { ...options, signal })),
+  );
 
   register(
     "list_templates",

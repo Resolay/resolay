@@ -435,6 +435,7 @@ export const accessContract = defineAccessContract({
     writeTasks,
   ),
   getInitiative: operation("get /api/v1/initiatives/{id}", read),
+  listInitiativeTasks: operation("get /api/v1/initiatives/{id}/tasks", read),
   getOutcome: operation("get /api/v1/outcomes/{id}", read),
   createOutcome: operation("post /api/v1/outcomes", writeTasks),
   updateOutcome: operation("patch /api/v1/outcomes/{id}", writeTasks),
@@ -1916,6 +1917,7 @@ function requestFixtures(
       ...r.newInitiative,
     },
     getInitiative: { params: { id: r.initiative.id } },
+    listInitiativeTasks: { params: { id: r.initiative.id }, query: {} },
     getOutcome: { params: { id: r.outcome.id }, query: {} },
     createOutcome: {
       headers: {},

@@ -163,6 +163,7 @@ import {
   listPushSubscriptionsRoute,
   testPushSubscriptionsRoute,
 } from "./push-subscriptions.ts";
+import { listInitiativeTasksRoute } from "./required-work.ts";
 import {
   createIdentityProviderRoute,
   deleteIdentityProviderRoute,
@@ -454,6 +455,7 @@ export const contractRoutes = [
   listInitiativesRoute,
   createInitiativeRoute,
   getInitiativeRoute,
+  listInitiativeTasksRoute,
   getAgentTaskCountsRoute,
   listAgentTasksRoute,
   listTasksRoute,
