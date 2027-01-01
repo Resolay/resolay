@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { createServer } from "node:http";
+import { Agent, createServer, request } from "node:http";
 import type { AddressInfo } from "node:net";
+import { text } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
 import { sql } from "drizzle-orm";
 import type pg from "pg";
@@ -10,8 +11,14 @@ import { database } from "../src/db/client.ts";
 import { pollIntervalMs, startDispatcher } from "../src/events/dispatcher.ts";
 import { dispatcherFor, publicUrl, send, type TestApp } from "./client.ts";
 import { createDatabase, createTestPool } from "./database.ts";
-import { setUpWorkspace, type Workspace } from "./fixtures.ts";
-import { heldTransaction } from "./held-locks.ts";
+import {
+  addAgent,
+  createProject,
+  personalToken,
+  setUpWorkspace,
+  type Workspace,
+} from "./fixtures.ts";
+import { heldTransaction, untilWaitingOnALock } from "./held-locks.ts";
 import {
   deviceOf,
   instanceKey,
@@ -22,7 +29,7 @@ import {
   rowCount,
 } from "./push-fixtures.ts";
 import { startReceiver } from "./receiver.ts";
-import { refused } from "./task-fixtures.ts";
+import { newTask, refused } from "./task-fixtures.ts";
 
 const serverName = "server-under-test";
 
@@ -74,7 +81,65 @@ async function startServer({ url }: Workspace) {
     request: (path: string, init: RequestInit) =>
       fetch(`http://127.0.0.1:${port}${path}`, init),
   } as TestApp;
-  return { app, exitCode: () => child.exitCode, stderr: () => stderr };
+  return {
+    app,
+    port,
+    exitCode: () => child.exitCode,
+    stderr: () => stderr,
+    terminate: () => {
+      child.kill("SIGTERM");
+      return exited;
+    },
+  };
+}
+
+function onOneConnection(port: number) {
+  const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+  onTestFinished(() => agent.destroy());
+  return {
+    request: async (path: string, { method, headers, body }: RequestInit) => {
+      const asked = request({
+        agent,
+        host: "127.0.0.1",
+        port,
+        path,
+        method,
+        headers: Object.fromEntries(new Headers(headers)),
+      });
+      asked.end(body);
+      const [answer] = await once(asked, "response");
+      return new Response(await text(answer), {
+        status: answer.statusCode,
+        headers: { connection: String(answer.headers.connection) },
+      });
+    },
+  } as TestApp;
+}
+
+async function lockTable(workspace: Workspace, table: string) {
+  const lock = await heldTransaction(workspace);
+  await lock.query(`LOCK TABLE ${table} IN ACCESS EXCLUSIVE MODE`);
+  return {
+    release: () => lock.end("ROLLBACK"),
+    holds: (waiter: Promise<unknown>) =>
+      untilWaitingOnALock(workspace, {
+        waiters: [waiter],
+        blockedBy: lock.pid,
+      }),
+  };
+}
+
+async function beginStop(server: Awaited<ReturnType<typeof startServer>>) {
+  const exited = server.terminate();
+  await expect
+    .poll(() =>
+      fetch(`http://127.0.0.1:${server.port}/readyz`).then(
+        () => "answered",
+        () => "refused",
+      ),
+    )
+    .toBe("refused");
+  return { exited };
 }
 
 const isListening = `application_name = '${serverName}' AND query LIKE 'LISTEN %'`;
@@ -177,6 +242,59 @@ describe("a running server", { timeout: 40_000 }, () => {
 
     expect((await createLabel(server.app, workspace, "Bug")).status).toBe(201);
     expect(server.exitCode()).toBeNull();
+  });
+
+  test("a stop finishes the request in progress and ends its connection with the next answer", async () => {
+    const workspace = await setUpWorkspace();
+    const server = await startServer(workspace);
+    const client = onOneConnection(server.port);
+    const labels = await lockTable(workspace, "label");
+    const inProgress = createLabel(client, workspace, "Last");
+    await labels.holds(inProgress);
+
+    const { exited } = await beginStop(server);
+    await labels.release();
+
+    expect((await inProgress).status).toBe(201);
+    const next = await client.request("/readyz", {});
+    expect(next.headers.get("connection")).toBe("close");
+    expect(await exited).toEqual([0, null]);
+  });
+
+  test("a stop leaves a large answer to a slow reader whole when another request finishes", async () => {
+    const workspace = await setUpWorkspace();
+    const { admin, pool } = workspace;
+    const team = await createProject(workspace, admin, "ENG");
+    const task = await newTask(workspace, admin, {
+      teamId: team.id,
+      title: "Long discussion",
+    });
+    const agent = await addAgent(workspace, "scribe");
+    await pool.query(
+      `INSERT INTO comment (task_id, author_id, author_kind, type, body)
+       SELECT $1, $2, 'agent', 'agent_progress', repeat('"', 50000)
+       FROM generate_series(1, 200)`,
+      [task.id, agent.id],
+    );
+    const { secret } = await personalToken(workspace, admin, ["read"]);
+    const server = await startServer(workspace);
+    const comments = await lockTable(workspace, "comment");
+    const labels = await lockTable(workspace, "label");
+    const large = fetch(
+      `http://127.0.0.1:${server.port}/api/v1/tasks/${task.id}/comments?limit=200`,
+      { headers: { authorization: `Bearer ${secret}` } },
+    );
+    await comments.holds(large);
+    const small = createLabel(server.app, workspace, "Last");
+    await labels.holds(small);
+
+    await beginStop(server);
+    await comments.release();
+    const unread = await large;
+    await labels.release();
+
+    expect((await small).status).toBe(201);
+    expect(await unread.json()).toHaveProperty("data.length", 200);
   });
 });
 

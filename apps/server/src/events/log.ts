@@ -22,6 +22,7 @@ import {
   type Transaction,
 } from "../db/client.ts";
 import { withContexts } from "../db/context.ts";
+import { saveRequiredTaskPlaces } from "../db/required-tasks.ts";
 import {
   actor,
   connectionEvent,
@@ -323,6 +324,7 @@ export async function transactWithEvents<Result>(
 ): Promise<{ result: Result; seqs: number[] }> {
   return db.transaction(async (tx) => {
     const { result, events } = await work(tx);
+    await saveRequiredTaskPlaces(tx, events);
     const seqs = await appendEvents(tx, events);
     return { result, seqs };
   });
