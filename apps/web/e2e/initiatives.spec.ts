@@ -313,6 +313,7 @@ async function openInitiative(page: Page, fixture: Fixture) {
     targetOn: "2031-03-31",
     taskIds: [],
   });
+  await page.route("**/api/v1/events*", () => {});
   const open = () => openSignedIn(page, fixture.api, `/initiative/${id}`);
   return { ...planning, open };
 }
