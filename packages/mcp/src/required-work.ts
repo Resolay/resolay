@@ -11,7 +11,7 @@ import type { Client, RequestOptions } from "@resolay/sdk";
 import { z } from "zod";
 
 const definition = {
-  description: `${planningNotice} List the tasks that an initiative requires, with the counts of the whole initiative. Pass \`bucket\` to get the tasks behind one count, such as remaining. ${visibleWorkNotice} ${requiredWorkPagesNotice}`,
+  description: `${planningNotice} List the tasks that an initiative requires, with the counts of the whole initiative. Pass \`bucket\` to get the tasks behind one count. To see what is left, read both \`remaining\` and \`needsReview\`. ${visibleWorkNotice} ${requiredWorkPagesNotice}`,
   inputSchema: z.strictObject({
     initiativeId: InitiativeId.describe(
       "An initiative ID from list_initiatives.",

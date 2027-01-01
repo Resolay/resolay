@@ -135,7 +135,7 @@ Planning is not available yet, so the [initiative](api.md#initiatives) tools and
 
 To create an initiative, call `list_initiatives` and pass its `etag` as `ifMatch` to `save_initiative`, with a new `idempotencyKey`. An answer with a `notice` was saved by an earlier call and may have changed since. After a `412`, list again before you decide.
 
-To see what is left, call `list_initiative_tasks` with `bucket: "remaining"`. Each answer carries the [counts](api.md#remaining-work) of the whole initiative, and only work visible to the caller is counted. A list read in one page is complete for that moment. Over several pages a task can be missed, so never report such a list as all the remaining work. The resource gives the first 200 required tasks.
+To see what is left, call `list_initiative_tasks` with `bucket: "remaining"` and again with `bucket: "needsReview"`. [Remaining work](api.md#remaining-work) explains the counts and when a list is complete. The resource gives the first 200 required tasks.
 
 To add, exclude or restore one task, call `get_initiative_task` and pass its `etag` as `ifMatch` to `save_initiative_task`, with a new `idempotencyKey` and `included`. Repeat and re-read as for `save_initiative`. See [what can be changed](api.md#change-what-an-initiative-requires).
 

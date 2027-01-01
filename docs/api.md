@@ -362,7 +362,7 @@ The owner must be an active member of a participating team you can see, or an ac
 
 `bucket` names the count whose tasks are listed and is `required` by default. `teamId` and `outcomeId` list only tasks that are now in that team or that linked project. These filters never change the counts. An initiative, team or project that is unknown or hidden answers `404 not-found`, and so does a project that is not linked to the initiative.
 
-A list read in one page is complete for that moment. Over several pages a task can be missed even when no count changes, so never report such a list as all the remaining work.
+What is left is `remaining` together with `needsReview`, which can also hold unfinished tasks. A list is complete for its moment only when the first answer has `nextCursor: null`. Over several pages a task can be missed even when no count changes, so never report such a list as all the remaining work.
 
 #### Change what an initiative requires
 

@@ -48,7 +48,7 @@ Add `--workspace` to a `view` command for [workspace views](api.md#workspace-vie
 
 Planning is not available yet, so the `initiative` commands print a `503 planning-suspended` problem. `initiative create` needs `--idempotency-key KEY` and `--if-match ETAG`, with the `etag` that `initiative list` prints, quotes included. Its JSON has the fields of an [initiative](api.md#initiatives), which everyone who can open the project sees. A `notice` in the answer means that an earlier request with the same key saved it, and it may have changed since.
 
-`initiative tasks` takes `--bucket` with the name of one of the [counts](api.md#remaining-work), and `--team` and `--project` with IDs. Only work visible to you is counted. A list read in one page is complete for that moment. Over several pages a task can be missed, so never report such a list as all the remaining work.
+`initiative tasks` takes `--bucket` with the name of a count, and `--team` and `--project` with IDs. [Remaining work](api.md#remaining-work) explains the counts and when a list is complete.
 
 `initiative include` and `initiative exclude` need `--idempotency-key KEY` and `--if-match ETAG`, with the `etag` that `initiative task` prints. See [what can be changed](api.md#change-what-an-initiative-requires).
 

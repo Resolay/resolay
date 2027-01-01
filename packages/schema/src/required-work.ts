@@ -106,7 +106,7 @@ export type RequiredWorkTask = z.infer<typeof RequiredWorkTask>;
 export const visibleWorkNotice = "Only work visible to you is counted.";
 
 export const requiredWorkPagesNotice =
-  "A list read in one page is complete for that moment. Over several pages a task can be missed even when no count changes, so never report such a list as all the remaining work.";
+  "What is left is `remaining` together with `needsReview`, which can also hold unfinished tasks. A list is complete for its moment only when the first answer has `nextCursor: null`. Over several pages a task can be missed even when no count changes, so never report such a list as all the remaining work.";
 
 export const RequiredWorkPage = page(RequiredWorkTask)
   .extend({
