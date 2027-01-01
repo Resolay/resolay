@@ -10,7 +10,6 @@ import {
 import { isProblem } from "@resolay/sdk";
 import {
   infiniteQueryOptions,
-  keepPreviousData,
   useInfiniteQuery,
   useQueries,
   useQuery,
@@ -18,12 +17,13 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { Link, useParams, useSearch } from "@tanstack/react-router";
-import { useEffect, useEffectEvent } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import {
   api,
   meQuery,
   outcomeQuery,
   projectsQuery,
+  shouldRetry,
   statusesQuery,
 } from "../api.ts";
 import { shortDay } from "../due.ts";
@@ -135,18 +135,30 @@ function LoadedInitiative({ id }: { id: InitiativeId }) {
   );
 }
 
+const deniesWork = (error: unknown) =>
+  isProblem(error) &&
+  ([403, 404].includes(error.status) || error.slug === "planning-suspended");
+
 const workQuery = (person: ActorId, id: InitiativeId, bucket: Shown) =>
   infiniteQueryOptions({
     queryKey: ["initiatives", person, "work", id, bucket],
-    queryFn: ({ pageParam, signal }) =>
-      api.request(listInitiativeTasksRoute, {
-        params: { id },
-        query: { bucket, cursor: pageParam },
-        signal,
-      }),
+    queryFn: ({ client, pageParam, signal }) =>
+      api
+        .request(listInitiativeTasksRoute, {
+          params: { id },
+          query: { bucket, cursor: pageParam },
+          signal,
+        })
+        .catch((error: unknown) => {
+          if (deniesWork(error))
+            void client.invalidateQueries({
+              queryKey: initiativeQuery(person, id).queryKey,
+            });
+          throw error;
+        }),
+    retry: (count, error) => !deniesWork(error) && shouldRetry(count, error),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.nextCursor ?? undefined,
-    placeholderData: keepPreviousData,
     staleTime: 0,
     gcTime: 0,
     refetchOnWindowFocus: "always",
@@ -163,31 +175,38 @@ function RemainingWork({ id, name }: { id: InitiativeId; name: string }) {
   const latest = pages.at(-1);
   const counted = JSON.stringify(latest?.counts);
   const moved = pages.some((page) => JSON.stringify(page.counts) !== counted);
-  const restart = useEffectEvent(() =>
-    client.resetQueries({ queryKey: options.queryKey }),
-  );
   useEffect(() => {
-    if (moved) void restart();
-  }, [moved]);
+    if (moved) void client.resetQueries({ queryKey: options.queryKey });
+  });
+  const [added, setAdded] = useState<{ from: number }>();
+  useLayoutEffect(() => {
+    if (added && document.activeElement === document.body)
+      document
+        .querySelectorAll<HTMLElement>("[data-work-row]")
+        [added.from]?.focus();
+  }, [added]);
   const { error, isFetchNextPageError } = list;
-  if (error && !isFetchNextPageError && (isProblem(error) || !latest))
-    return <LoadError error={error} onRetry={() => void list.refetch()} />;
-  if (!latest || moved) return <LoadingRows />;
+  const denied = deniesWork(error);
+  const failure = error &&
+    (denied || (!isFetchNextPageError && (isProblem(error) || !latest))) && (
+      <LoadError error={error} onRetry={() => void list.refetch()} />
+    );
+  const [kept, keep] = useState(latest ?? null);
+  const answer = denied || (error && !kept) ? null : (latest ?? kept);
+  if (answer !== kept) keep(answer);
+  if (!answer) return failure || <LoadingRows />;
   const tasks = pages.flatMap((page) => page.data);
   return (
     <>
-      <section aria-labelledby="initiative-completion" className="grid gap-3">
-        <h2 id="initiative-completion" className="font-semibold">
-          Completion
-        </h2>
-        {latest.completion === null ? (
+      <Section title="Completion">
+        {answer.completion === null ? (
           <p>No eligible active work</p>
         ) : (
           <Progress
             name={name}
             value={Math.min(
-              latest.completion,
-              latest.counts.remaining ? 0.99 : 1,
+              answer.completion,
+              answer.counts.remaining + answer.counts.needsReview ? 0.99 : 1,
             )}
             explanation="initiative-notice"
           />
@@ -209,7 +228,7 @@ function RemainingWork({ id, name }: { id: InitiativeId; name: string }) {
                 >
                   {labels[bucket]}{" "}
                   <span className="font-semibold tabular-nums">
-                    {latest.counts[bucket]}
+                    {answer.counts[bucket]}
                   </span>
                 </Link>
               </li>
@@ -217,23 +236,29 @@ function RemainingWork({ id, name }: { id: InitiativeId; name: string }) {
           </ul>
         ))}
         <p id="initiative-notice" className="text-[13px] text-ink-muted">
-          {latest.notice}
+          {answer.notice}
         </p>
-      </section>
+      </Section>
       <Section title={`Tasks: ${labels[shown]}`}>
-        {list.isPlaceholderData ? (
-          <LoadingRows />
-        ) : tasks.length === 0 ? (
-          <p className="text-ink-muted">No tasks behind this number.</p>
-        ) : (
-          <WorkRows tasks={tasks} />
-        )}
+        {failure ||
+          (!latest || moved ? (
+            <LoadingRows />
+          ) : tasks.length === 0 ? (
+            <p className="text-ink-muted">No tasks behind this number.</p>
+          ) : (
+            <WorkRows tasks={tasks} />
+          ))}
         {isFetchNextPageError && <ErrorAlert error={error} />}
-        {list.hasNextPage && !list.isPlaceholderData && (
+        {list.hasNextPage && !failure && (
           <Button
             className="justify-self-start"
             aria-disabled={list.isFetching}
-            onClick={() => void list.fetchNextPage({ cancelRefetch: false })}
+            onClick={async (event) => {
+              const focused = document.activeElement === event.currentTarget;
+              const from = tasks.length;
+              const next = await list.fetchNextPage({ cancelRefetch: false });
+              if (focused && !next.hasNextPage) setAdded({ from });
+            }}
           >
             Load more
           </Button>
@@ -266,7 +291,11 @@ function WorkRows({ tasks }: { tasks: RequiredWorkTask[] }) {
             className={`${row} flex-wrap gap-y-1 @min-[44rem]:flex-nowrap`}
           >
             <div className="min-w-0 basis-full @min-[44rem]:basis-0 @min-[44rem]:grow">
-              <TaskRowLink identifier={task.identifier} className="flex gap-2">
+              <TaskRowLink
+                data-work-row
+                identifier={task.identifier}
+                className="flex gap-2"
+              >
                 <span className="shrink-0 font-mono text-xs text-ink-muted">
                   {task.identifier}
                 </span>

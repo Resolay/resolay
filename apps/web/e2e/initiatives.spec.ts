@@ -5,6 +5,8 @@ import {
   createTaskRoute,
   type Initiative,
   meRoute,
+  type ProblemSlug,
+  problemCatalog,
   problemType,
   type RequiredWorkPage,
   type RequiredWorkTask,
@@ -15,7 +17,7 @@ import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { workspace } from "./people.ts";
 import { openSignedIn } from "./sign-in.ts";
-import { expect, type Page, test } from "./test.ts";
+import { expect, type Page, type Route, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block", locale: "en-US", timezoneId: "UTC" });
 
@@ -78,6 +80,15 @@ const workRow = ({ task }: Fixture["tasks"][number]): RequiredWorkTask => ({
   reviewReasons: [],
 });
 
+function refuse(route: Route, slug: ProblemSlug) {
+  const { status, title } = problemCatalog[slug];
+  return route.fulfill({
+    status,
+    contentType: "application/problem+json",
+    json: { type: problemType(slug), title, status },
+  });
+}
+
 async function openPlanning(page: Page, { project }: Fixture) {
   const saved: Initiative[] = [];
   const byKey = new Map<string, Initiative>();
@@ -134,19 +145,13 @@ async function openPlanning(page: Page, { project }: Fixture) {
       json: saved.find(({ id }) => route.request().url().endsWith(id)),
     }),
   );
-  let work = (_: URLSearchParams): RequiredWorkPage | null => workPage([]);
+  let work = (_: URLSearchParams): RequiredWorkPage | ProblemSlug =>
+    workPage([]);
   await page.route("**/api/v1/initiatives/*/tasks*", (route) => {
     const answer = work(new URL(route.request().url()).searchParams);
-    if (answer) return route.fulfill({ json: answer });
-    return route.fulfill({
-      status: 403,
-      contentType: "application/problem+json",
-      json: {
-        type: problemType("forbidden"),
-        title: "Not allowed",
-        status: 403,
-      },
-    });
+    return typeof answer === "string"
+      ? refuse(route, answer)
+      : route.fulfill({ json: answer });
   });
   return {
     saved,
@@ -327,6 +332,7 @@ test("opens the tasks behind each number", async ({ page }) => {
   const [signUp, sendMail] = fixture.tasks;
   const initiative = await openInitiative(page, fixture);
   initiative.answerWork((query) => {
+    if (query.get("bucket") === "canceled") return "rate-limited";
     const rows = {
       remaining: [workRow(signUp)],
       needsReview: [
@@ -352,20 +358,39 @@ test("opens the tasks behind each number", async ({ page }) => {
   await expect(taskLink(page, "Send mail")).toBeVisible();
   await page.goBack();
   await expect(taskLink(page, "Sign up")).toBeVisible();
+  await page.getByRole("link", { name: "Canceled 0" }).click();
+  const canceled = page.getByRole("region", { name: "Tasks: Canceled" });
+  await expect(canceled.getByRole("button")).toHaveText("Try again");
+  await expect(canceled.getByRole("link")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Remaining 1" })).toBeVisible();
 });
 
 test("shows no zero when the work cannot load", async ({ page }) => {
   const initiative = await openInitiative(page, await projectWithTasks());
-  initiative.answerWork(() => null);
+  initiative.answerWork(() => "forbidden");
   await initiative.open();
   await expect(page.getByRole("alert")).toContainText("Something went wrong");
   await expect(page.getByRole("link", { name: /^Remaining/ })).toHaveCount(0);
   await expect(page.getByText("No eligible active work")).toHaveCount(0);
   await expect(page.getByText("No tasks behind this number.")).toHaveCount(0);
-  initiative.answerWork(() => workPage([]));
+  initiative.answerWork(() => workPage([], {}, "older"));
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByRole("link", { name: "Remaining 0" })).toBeVisible();
   await expect(page.getByText("No eligible active work")).toBeVisible();
+  let reads = 0;
+  page.on("request", (request) => {
+    if (/\/initiatives\/[^/]+$/.test(request.url())) reads += 1;
+  });
+  initiative.answerWork(() => "forbidden");
+  await page.getByRole("button", { name: "Load more" }).click();
+  await expect(page.getByRole("link", { name: /^Remaining/ })).toHaveCount(0);
+  await expect(page.getByRole("alert")).toContainText("Something went wrong");
+  await page.route("**/api/v1/initiatives/*", (route) =>
+    refuse(route, "not-found"),
+  );
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
+  expect(reads).toBe(2);
 });
 
 test("starts the list again when the counts change", async ({ page }) => {
@@ -373,17 +398,31 @@ test("starts the list again when the counts change", async ({ page }) => {
   const [signUp, sendMail] = fixture.tasks;
   const initiative = await openInitiative(page, fixture);
   let remaining = 2;
+  let refused = false;
   initiative.answerWork((query) => {
-    if (!query.get("cursor"))
-      return workPage([workRow(signUp)], { remaining }, "older");
-    remaining = 3;
-    return workPage([workRow(sendMail)], { remaining });
+    if (query.get("cursor")) {
+      remaining = 3;
+      refused = true;
+      return workPage([workRow(sendMail)], { remaining });
+    }
+    if (refused) return "rate-limited";
+    return workPage([workRow(signUp)], { remaining }, "older");
   });
   await initiative.open();
   await expect(page.getByRole("link", { name: "Remaining 2" })).toBeVisible();
   await page.getByRole("button", { name: "Load more" }).click();
+  const again = page.getByRole("button", { name: "Try again" });
+  await expect(again).toBeVisible();
   await expect(page.getByRole("link", { name: "Remaining 3" })).toBeVisible();
+  refused = false;
+  await again.click();
   await expect(taskLink(page, "Sign up")).toBeVisible();
   await expect(taskLink(page, "Send mail")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Load more" })).toBeVisible();
+  refused = true;
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("visibilitychange")),
+  );
+  await expect(again).toBeVisible();
+  await expect(page.getByRole("link", { name: "Remaining 3" })).toBeVisible();
 });
