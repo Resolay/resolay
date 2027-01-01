@@ -270,7 +270,7 @@ test("Projects keeps each word of a lead on one line in a narrower window", asyn
     params: { key: project.key, actorId: agent.id },
     body: { role: "member" },
   });
-  const person = await newReader(api, project, "Robin Evergreen");
+  const person = await newReader(api, project, "山田 太郎");
   const long = await newReader(api, project, "Evergreenfield".repeat(5));
   for (const [title, leadId] of [
     ["Pier", agent.id],
@@ -290,7 +290,7 @@ test("Projects keeps each word of a lead on one line in a narrower window", asyn
   await openSignedIn(page, api, "/projects");
   for (const [title, name] of [
     ["Pier", "Check agent"],
-    ["Reef", "Robin Evergreen"],
+    ["Reef", "山田 太郎"],
   ] as const) {
     await page.goto(`/projects?q=${title} ${tag}`);
     const lead = page.getByRole("table").getByText(name, { exact: true });
@@ -319,11 +319,14 @@ test("Projects keeps each word of a lead on one line in a narrower window", asyn
   await expect(
     page.getByRole("table").getByText(long.user.displayName),
   ).toBeVisible();
-  const [main, table] = await boxesOf(
-    page.getByRole("main"),
-    page.getByRole("table"),
-  );
-  expect(table.x + table.width).toBeLessThanOrEqual(main.x + main.width);
+  for (const width of [900, 1280]) {
+    await resizeApp(page, { width, height: 900 });
+    const table = page.getByRole("table");
+    const [room, shown] = await boxesOf(table.locator(".."), table);
+    expect(shown.width, `the table at ${width} pixels`).toBeLessThanOrEqual(
+      room.width,
+    );
+  }
 });
 
 test("create, filter, edit, remove a team with tasks, archive and restore", async ({

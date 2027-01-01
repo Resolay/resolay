@@ -388,7 +388,7 @@ function OutcomeRow({ outcome }: { outcome: Outcome }) {
       </td>
       <td className="p-2">
         {outcome.leadId ? (
-          <span className="inline-flex max-w-40 items-center gap-2 break-keep *:min-w-0 *:wrap-break-word">
+          <span className="inline-flex max-w-40 lg:max-w-52 xl:max-w-60 items-center gap-2 break-keep *:min-w-0 *:wrap-break-word">
             <span
               aria-hidden
               className="grid size-6 shrink-0 place-items-center rounded-full bg-tint text-xs"
