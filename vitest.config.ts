@@ -5,8 +5,10 @@ import { BaseSequencer, type TestSpecification } from "vitest/node";
 import { balanceShards } from "./scripts/balance-shards.ts";
 import "./scripts/clean-run-direct.ts";
 
-const serverSeconds = new Map([
+const fileSeconds = new Map([
+  ["api-check.test.ts", 21],
   ["audit-log.test.ts", 11],
+  ["clean-run.test.ts", 26],
   ["database-connection-loss.test.ts", 24],
   ["email.test.ts", 79],
   ["github-reader.test.ts", 65],
@@ -15,9 +17,12 @@ const serverSeconds = new Map([
   ["mcp-resources.test.ts", 30],
   ["mcp.test.ts", 24],
   ["oauth-authorization.test.ts", 70],
+  ["preflight.test.ts", 34],
   ["resolay-cli.test.ts", 164],
   ["role-recheck-writes.test.ts", 132],
+  ["sharding.test.ts", 28],
   ["sso.test.ts", 50],
+  ["sw.test.ts", 21],
   ["task-departures.test.ts", 45],
   ["task-graph-concurrency.test.ts", 53],
   ["task-model.test.ts", 41],
@@ -26,7 +31,7 @@ const serverSeconds = new Map([
   ["team-purge.test.ts", 43],
   ["web-push.test.ts", 44],
 ]);
-const checkTwoExtraWorkerSeconds = 150;
+const checkTwoExtraWorkerSeconds = 240;
 
 class DurationSequencer extends BaseSequencer {
   override async shard(files: TestSpecification[]) {
@@ -40,10 +45,10 @@ class DurationSequencer extends BaseSequencer {
     const lanes = balanceShards(
       ordered,
       (file) =>
-        file.project.name === "@resolay/server"
-          ? (serverSeconds.get(basename(file.moduleId)) ??
-            Math.max(1, statSync(file.moduleId).size * 0.00055))
-          : 1,
+        fileSeconds.get(basename(file.moduleId)) ??
+        (file.project.name === "@resolay/server"
+          ? Math.max(1, statSync(file.moduleId).size * 0.00055)
+          : 1),
       initialLoad,
     );
     return lanes[index - 1] ?? [];
