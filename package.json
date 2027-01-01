@@ -17,7 +17,7 @@
   },
   "scripts": {
     "check": "vp run --no-cache --no-bail checks",
-    "lint": "biome ci . && node scripts/check-comments.ts && node scripts/check-test-waits.ts",
+    "lint": "biome ci --error-on-warnings . && node scripts/check-comments.ts && node scripts/check-test-waits.ts",
     "format": "biome check --write .",
     "typecheck": "node scripts/clean-run.ts tsc -b",
     "test": "node scripts/clean-run.ts vitest run",
