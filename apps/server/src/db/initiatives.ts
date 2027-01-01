@@ -47,7 +47,6 @@ import {
   scopeDecision,
   task,
 } from "./schema.ts";
-import { lockTaskRows } from "./tasks.ts";
 
 type Refusal =
   | { problem: "not-found" | "outcome-archived" | "task-archived" }
@@ -172,7 +171,6 @@ export async function createInitiative(
   if (!access?.row || !owner || owner.kind === "system")
     return { refusal: { problem: "not-found" } };
   const selected = [...new Set(taskIds)];
-  await lockTaskRows(tx, selected, "share");
   const tasks = await tx
     .select({
       taskId: task.id,
@@ -186,7 +184,9 @@ export async function createInitiative(
         eq(task.outcomeId, home),
         inArray(task.projectId, [...access.current]),
       ),
-    );
+    )
+    .orderBy(asc(task.id))
+    .for("share");
   if (tasks.length !== selected.length)
     return { refusal: { problem: "not-found" } };
   if (expectedTag !== (await setTag(tx, home))) return { refusal: staleSet };

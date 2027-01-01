@@ -37,7 +37,7 @@ const fields = {
 };
 const etag = z.string().openapi({
   description:
-    "Send it unchanged, with its quotes, as `If-Match`. It changes after each restore of the database.",
+    "Send it unchanged, with its quotes, as `If-Match`. Running `admin mark-restored` after a database restore changes it.",
 });
 
 export const Initiative = z

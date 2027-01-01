@@ -67,7 +67,7 @@ export function registerInitiativeTools(
   register(
     "save_initiative",
     {
-      description: `${planningNotice} Create an initiative in its home project. Everyone who can open the project, now or later, sees the name, goal, owner and target date, so leave out facts from private teams. Name only tasks that you were asked to include. After a lost answer or a 5xx, repeat the same call with the same idempotencyKey. A 404 on a repeat means that you can no longer open it, although it may be saved. After a 412, call list_initiatives again before you decide.`,
+      description: `${planningNotice} Create an initiative in its home project. Everyone who can open the project, now or later, sees the name, goal, owner and target date, so leave out facts from private teams. Name only tasks that you were asked to include. After a lost answer or a 5xx other than planning-suspended, repeat the same call with the same idempotencyKey. A 404 on a repeat means that you can no longer open it, although it may be saved. After a 412, call list_initiatives again before you decide.`,
       inputSchema: z.strictObject({
         outcomeId,
         ...fields,

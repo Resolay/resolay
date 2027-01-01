@@ -337,7 +337,7 @@ An initiative is a goal with an owner, a target date and the tasks it requires. 
 
 Reads need `read`. Creation needs `read` and `tasks:write`, and these two headers:
 
-- `If-Match` is the `etag` of the list, unchanged, with its quotes. When another initiative was added since, the answer is `412 precondition-failed`. List again before you decide. A database restore also makes every earlier `etag` stale.
+- `If-Match` is the `etag` of the list, unchanged, with its quotes. When another initiative was added since, the answer is `412 precondition-failed`. List again before you decide. Running `admin mark-restored` after a [database restore](operating/backup-and-restore.md#restore) also makes every earlier `etag` stale.
 - `Idempotency-Key` is a new key for each decision. Within 24 hours, the same request with the same key answers the initiative as it is now, with `Idempotency-Replayed: true`, or `404 not-found` when you can no longer open it.
 
 The owner must be an active member of a participating team you can see, or an active person when such a team is public. `ownerNeedsReassignment` is `true` when that no longer holds.
