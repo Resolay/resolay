@@ -30,7 +30,6 @@ import {
   plan,
   planForMerged,
   planForUnknownChange,
-  readFormalPaths,
   vitestOptions,
 } from "./preflight-rules.ts";
 
@@ -1313,7 +1312,7 @@ async function main(): Promise<void> {
       ? planForUnknownChange(changeSet.reason)
       : changeSet.source === "merged"
         ? planForMerged
-        : plan(changeSet.changes, readFormalPaths(root));
+        : plan(changeSet.changes);
   const echo = (text: string) => {
     (parsed.json ? process.stderr : process.stdout).write(text);
   };

@@ -2,7 +2,7 @@ name: Release tag
 
 on:
   workflow_run:
-    workflows: [CI]
+    workflows: [Main]
     types: [completed]
     branches: [main]
 
@@ -20,7 +20,7 @@ jobs:
       actions: write
       contents: write
     steps:
-      - name: Check out the commit that CI tested, with its parent
+      - name: Check out the commit that Main tested, with its parent
         uses: actions/checkout@v7
         with:
           ref: ${{ github.event.workflow_run.head_sha }}

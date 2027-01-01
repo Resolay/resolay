@@ -249,6 +249,7 @@ if [ "$#" -gt 0 ]; then
 else
   listed=$(node scripts/upgrade-start-points.ts)
   mapfile -t start_points < <(printf '%s' "$listed")
+  if [ "${UPGRADE_NEWEST_ONLY:-}" = true ]; then start_points=("${start_points[@]: -1}"); fi
 fi
 
 if [ "${#start_points[@]}" -eq 0 ]; then

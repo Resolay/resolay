@@ -22,7 +22,7 @@ function browserCatalog() {
     {
       cwd: web,
       encoding: "utf8",
-      env: { ...process.env, E2E_PART: "1/8" },
+      env: { ...process.env, E2E_PART: "1/5" },
       timeout: 90_000,
     },
   );
@@ -57,7 +57,7 @@ test("browser lanes cover each workspace case once and keep setup and case order
   const firstRun = catalog.filter((entry) => entry.project === "first run");
   expect(setup.length).toBeGreaterThan(0);
   expect(firstRun.length).toBeGreaterThan(0);
-  expect(lanes).toHaveLength(16);
+  expect(lanes).toHaveLength(10);
   for (const [index, lane] of lanes.entries()) {
     expect(lane.filter((entry) => entry.project === "workspace setup")).toEqual(
       setup,
@@ -92,5 +92,5 @@ function vitestCatalog(shard?: string) {
 }
 
 test("Vitest lanes cover each file in the configured projects once", () => {
-  expectPartition(vitestCatalog(), ["1/3", "2/3", "3/3"].map(vitestCatalog));
+  expectPartition(vitestCatalog(), ["1/2", "2/2"].map(vitestCatalog));
 }, 30_000);
