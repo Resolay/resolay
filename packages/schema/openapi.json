@@ -4545,6 +4545,439 @@
         "additionalProperties": false,
         "description": "teamIds replaces the participating teams visible to the caller and preserves hidden teams. The lead team must remain a participant."
       },
+      "InitiativeList": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Initiative"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "etag": {
+            "type": "string",
+            "description": "Send it unchanged, with its quotes, as `If-Match`. Running `admin mark-restored` after a database restore changes it."
+          }
+        },
+        "required": [
+          "data",
+          "nextCursor",
+          "etag"
+        ]
+      },
+      "Initiative": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/InitiativeId"
+          },
+          "homeOutcomeId": {
+            "$ref": "#/components/schemas/OutcomeId"
+          },
+          "name": {
+            "type": "string"
+          },
+          "goal": {
+            "type": "string",
+            "description": "Markdown."
+          },
+          "ownerId": {
+            "$ref": "#/components/schemas/ActorId"
+          },
+          "targetOn": {
+            "type": "string",
+            "format": "date"
+          },
+          "ownerNeedsReassignment": {
+            "type": "boolean",
+            "description": "True when the owner can no longer own it as far as the teams visible to the caller show."
+          },
+          "withdrawn": {
+            "type": "boolean"
+          },
+          "etag": {
+            "type": "string",
+            "description": "Send it unchanged, with its quotes, as `If-Match`. Running `admin mark-restored` after a database restore changes it."
+          }
+        },
+        "required": [
+          "id",
+          "homeOutcomeId",
+          "name",
+          "goal",
+          "ownerId",
+          "targetOn",
+          "ownerNeedsReassignment",
+          "withdrawn",
+          "etag"
+        ]
+      },
+      "InitiativeId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "CreateInitiative": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "pattern": "[^\\s\\u0085]"
+          },
+          "goal": {
+            "type": "string",
+            "pattern": "[^\\s\\u0085]",
+            "description": "Markdown."
+          },
+          "ownerId": {
+            "$ref": "#/components/schemas/ActorId"
+          },
+          "targetOn": {
+            "type": "string",
+            "format": "date"
+          },
+          "taskIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaskId"
+            },
+            "minItems": 1,
+            "maxItems": 1000,
+            "description": "The tasks that the initiative requires. All are unarchived tasks of the home project."
+          }
+        },
+        "required": [
+          "name",
+          "goal",
+          "ownerId",
+          "targetOn",
+          "taskIds"
+        ],
+        "additionalProperties": false
+      },
+      "UpdateInitiative": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "pattern": "[^\\s\\u0085]"
+          },
+          "goal": {
+            "type": "string",
+            "pattern": "[^\\s\\u0085]",
+            "description": "Markdown."
+          },
+          "ownerId": {
+            "$ref": "#/components/schemas/ActorId"
+          },
+          "targetOn": {
+            "type": "string",
+            "format": "date"
+          }
+        },
+        "additionalProperties": false,
+        "minProperties": 1
+      },
+      "RequiredWorkPage": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RequiredWorkTask"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "notice": {
+            "type": "string",
+            "description": "Says that the counts and tasks leave out hidden work."
+          },
+          "counts": {
+            "$ref": "#/components/schemas/RequiredWorkCounts"
+          },
+          "completion": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        "required": [
+          "data",
+          "nextCursor",
+          "notice",
+          "counts",
+          "completion"
+        ]
+      },
+      "RequiredWorkTask": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/TaskId"
+          },
+          "identifier": {
+            "$ref": "#/components/schemas/TaskIdentifier"
+          },
+          "title": {
+            "type": "string"
+          },
+          "statusId": {
+            "$ref": "#/components/schemas/StatusId"
+          },
+          "assigneeId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The accountable actor, human or agent."
+          },
+          "delegateId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The actor who holds the ball now. Null means the assignee holds it. Never equal to `assigneeId`."
+          },
+          "teamId": {
+            "$ref": "#/components/schemas/ProjectId"
+          },
+          "outcomeId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/OutcomeId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "statusType": {
+            "$ref": "#/components/schemas/StatusType"
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "initial",
+              "added"
+            ]
+          },
+          "included": {
+            "type": "boolean"
+          },
+          "reviewReasons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RequiredWorkReviewReason"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "identifier",
+          "title",
+          "statusId",
+          "assigneeId",
+          "delegateId",
+          "teamId",
+          "outcomeId",
+          "statusType",
+          "origin",
+          "included",
+          "reviewReasons"
+        ]
+      },
+      "TaskIdentifier": {
+        "type": "string",
+        "pattern": "^([A-Z][A-Z0-9]{1,9})-([1-9][0-9]{0,8})$",
+        "example": "ENG-42"
+      },
+      "RequiredWorkReviewReason": {
+        "type": "string",
+        "enum": [
+          "outsideScope",
+          "archivedUnfinished"
+        ]
+      },
+      "RequiredWorkCounts": {
+        "type": "object",
+        "properties": {
+          "initial": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "added": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "excluded": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "required": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "eligible": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "needsReview": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "completed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "remaining": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "canceled": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "initial",
+          "added",
+          "excluded",
+          "required",
+          "eligible",
+          "needsReview",
+          "completed",
+          "remaining",
+          "canceled"
+        ]
+      },
+      "RequiredWorkBucket": {
+        "type": "string",
+        "enum": [
+          "initial",
+          "added",
+          "excluded",
+          "required",
+          "eligible",
+          "needsReview",
+          "completed",
+          "remaining",
+          "canceled"
+        ],
+        "default": "required",
+        "description": "Lists the tasks behind this count."
+      },
+      "InitiativeTask": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/TaskId"
+          },
+          "identifier": {
+            "$ref": "#/components/schemas/TaskIdentifier"
+          },
+          "title": {
+            "type": "string"
+          },
+          "statusId": {
+            "$ref": "#/components/schemas/StatusId"
+          },
+          "teamId": {
+            "$ref": "#/components/schemas/ProjectId"
+          },
+          "outcomeId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/OutcomeId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "statusType": {
+            "$ref": "#/components/schemas/StatusType"
+          },
+          "archived": {
+            "type": "boolean"
+          },
+          "inScope": {
+            "type": "boolean",
+            "description": "Whether the task is in a project linked to the initiative."
+          },
+          "origin": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "initial",
+              "added",
+              null
+            ],
+            "description": "`null` when the initiative never required the task."
+          },
+          "included": {
+            "type": "boolean",
+            "description": "Whether the initiative requires the task now."
+          },
+          "etag": {
+            "type": "string",
+            "description": "Send it unchanged, with its quotes, as `If-Match`. It changes with every field except the title and identifier, with each of your own changes, and when `admin mark-restored` runs after a database restore."
+          }
+        },
+        "required": [
+          "id",
+          "identifier",
+          "title",
+          "statusId",
+          "teamId",
+          "outcomeId",
+          "statusType",
+          "archived",
+          "inScope",
+          "origin",
+          "included",
+          "etag"
+        ]
+      },
+      "SaveInitiativeTask": {
+        "type": "object",
+        "properties": {
+          "included": {
+            "type": "boolean",
+            "description": "`true` adds the task or restores an excluded one. `false` excludes it."
+          }
+        },
+        "required": [
+          "included"
+        ],
+        "additionalProperties": false
+      },
       "AgentTasksPage": {
         "type": "object",
         "properties": {
@@ -4705,11 +5138,6 @@
       "ViewId": {
         "type": "string",
         "format": "uuid"
-      },
-      "TaskIdentifier": {
-        "type": "string",
-        "pattern": "^([A-Z][A-Z0-9]{1,9})-([1-9][0-9]{0,8})$",
-        "example": "ENG-42"
       },
       "Priority": {
         "type": "integer",
@@ -28627,6 +29055,1011 @@
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/outcomes/{id}/initiatives": {
+      "get": {
+        "tags": [
+          "Planning"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "operationId": "listInitiatives",
+        "description": "Planning is not available yet, so this answers 503 planning-suspended. Lists the initiatives of a home project, newest first, withdrawn ones included.",
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/OutcomeId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of initiatives. The `etag` covers all initiatives of the project.",
+            "headers": {
+              "ETag": {
+                "description": "The `etag` of the body.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InitiativeList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The project, initiative, owner or a task is unknown or hidden, or a task is not in the project.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "description": "planning-suspended",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Planning"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "operationId": "createInitiative",
+        "description": "Planning is not available yet, so this answers 503 planning-suspended. Creates an initiative in its home project. Everyone who can open the project, now or later, sees the name, goal, owner and target date. Needs the `read` and `tasks:write` scopes.",
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/OutcomeId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "pattern": "^[\\x20-\\x7e]+$",
+              "description": "Repeat the same request within 24 hours to get the initiative as it is now with `Idempotency-Replayed: true`, or 404 when you can no longer open it."
+            },
+            "required": true,
+            "description": "Repeat the same request within 24 hours to get the initiative as it is now with `Idempotency-Replayed: true`, or 404 when you can no longer open it.",
+            "name": "idempotency-key",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\"[^\"]+\"$",
+              "description": "The `etag` of the project's list of initiatives."
+            },
+            "required": true,
+            "description": "The `etag` of the project's list of initiatives.",
+            "name": "if-match",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateInitiative"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The initiative.",
+            "headers": {
+              "ETag": {
+                "description": "The `etag` of the body.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Initiative"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The project, initiative, owner or a task is unknown or hidden, or a task is not in the project.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency-key-in-use",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "precondition-failed, without a version. List the initiatives again before you decide.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "outcome-archived, task-archived, actor-not-member or idempotency-key-reused",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "description": "planning-suspended",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/initiatives/{id}": {
+      "get": {
+        "tags": [
+          "Planning"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "operationId": "getInitiative",
+        "description": "Planning is not available yet, so this answers 503 planning-suspended. Gets one initiative.",
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/InitiativeId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The initiative.",
+            "headers": {
+              "ETag": {
+                "description": "The `etag` of the body.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Initiative"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The project, initiative, owner or a task is unknown or hidden, or a task is not in the project.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "description": "planning-suspended",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Planning"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "operationId": "updateInitiative",
+        "description": "Planning is not available yet, so this answers 503 planning-suspended. Changes the name, goal, owner or target date of an initiative. Everyone who can open its home project sees them. An edit that changes nothing keeps the `etag`. Needs the `read` and `tasks:write` scopes.",
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/InitiativeId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "pattern": "^[\\x20-\\x7e]+$",
+              "description": "Repeat the same request within 24 hours to get the initiative as it is now with `Idempotency-Replayed: true`, or 404 when you can no longer open it."
+            },
+            "required": true,
+            "description": "Repeat the same request within 24 hours to get the initiative as it is now with `Idempotency-Replayed: true`, or 404 when you can no longer open it.",
+            "name": "idempotency-key",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\"[^\"]+\"$",
+              "description": "The `etag` of the initiative."
+            },
+            "required": true,
+            "description": "The `etag` of the initiative.",
+            "name": "if-match",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateInitiative"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The initiative.",
+            "headers": {
+              "ETag": {
+                "description": "The `etag` of the body.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Initiative"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The project, initiative, owner or a task is unknown or hidden, or a task is not in the project.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency-key-in-use",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "precondition-failed, without a version. Get the initiative again before you decide.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "outcome-archived, initiative-withdrawn, actor-not-member or idempotency-key-reused",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "description": "planning-suspended",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/initiatives/{id}/tasks": {
+      "get": {
+        "tags": [
+          "Planning"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "operationId": "listInitiativeTasks",
+        "description": "Planning is not available yet, so this answers 503 planning-suspended. Lists the tasks that an initiative requires, newest first, beside the counts of the whole initiative. Filters narrow the tasks and never the counts. Only work visible to you is counted. What is left is `remaining` together with `needsReview`, which can also hold unfinished tasks. A list is complete for its moment only when the first answer has `nextCursor: null`. Over several pages a task can be missed even when no count changes, so never report such a list as all the remaining work.",
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/InitiativeId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/RequiredWorkBucket"
+            },
+            "required": false,
+            "description": "Lists the tasks behind this count.",
+            "name": "bucket",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ProjectId"
+                },
+                {
+                  "description": "Lists only tasks that are in this team now."
+                }
+              ]
+            },
+            "required": false,
+            "description": "Lists only tasks that are in this team now.",
+            "name": "teamId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/OutcomeId"
+                },
+                {
+                  "description": "Lists only tasks that are now in this project, which must be linked to the initiative."
+                }
+              ]
+            },
+            "required": false,
+            "description": "Lists only tasks that are now in this project, which must be linked to the initiative.",
+            "name": "outcomeId",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The counts and a page of tasks.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequiredWorkPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The initiative, team or project is unknown or hidden, or the project is not linked to the initiative.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "description": "planning-suspended",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/initiatives/{id}/tasks/{taskId}": {
+      "get": {
+        "tags": [
+          "Planning"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "operationId": "getInitiativeTask",
+        "description": "Planning is not available yet, so this answers 503 planning-suspended. Gets one task and its place in the initiative, also before the initiative requires it.",
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/InitiativeId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/TaskId"
+            },
+            "required": true,
+            "name": "taskId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The task and its place in the initiative.",
+            "headers": {
+              "ETag": {
+                "description": "The `etag` of the body.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InitiativeTask"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The initiative or task is unknown or hidden, or the task is outside the linked projects. You can still read and exclude a required task outside them when you can open the team and project where it last was in one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "description": "planning-suspended",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Planning"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "operationId": "saveInitiativeTask",
+        "description": "Planning is not available yet, so this answers 503 planning-suspended. Adds one task to what the initiative requires, excludes it or restores it. An archived task can only be excluded. A request that changes nothing is not recorded. Needs the `read` and `tasks:write` scopes.",
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/InitiativeId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/TaskId"
+            },
+            "required": true,
+            "name": "taskId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "pattern": "^[\\x20-\\x7e]+$",
+              "description": "Repeat the same request within 24 hours to get the task as it is now with `Idempotency-Replayed: true`, or 404 when you can no longer open it."
+            },
+            "required": true,
+            "description": "Repeat the same request within 24 hours to get the task as it is now with `Idempotency-Replayed: true`, or 404 when you can no longer open it.",
+            "name": "idempotency-key",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\"[^\"]+\"$",
+              "description": "The `etag` of this task in this initiative."
+            },
+            "required": true,
+            "description": "The `etag` of this task in this initiative.",
+            "name": "if-match",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveInitiativeTask"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The task and its place in the initiative.",
+            "headers": {
+              "ETag": {
+                "description": "The `etag` of the body.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InitiativeTask"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The initiative or task is unknown or hidden, or the task is outside the linked projects. You can still read and exclude a required task outside them when you can open the team and project where it last was in one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency-key-in-use",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "precondition-failed, without a version. Get the task again before you decide.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "initiative-withdrawn, outcome-archived, task-archived or idempotency-key-reused",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "description": "planning-suspended",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }

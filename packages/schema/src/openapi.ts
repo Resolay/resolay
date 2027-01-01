@@ -70,6 +70,16 @@ import {
 import { healthzRoute, readyzRoute } from "./health.ts";
 import { JitProvisioningInput, OidcScopesInput } from "./identity-providers.ts";
 import {
+  getInitiativeTaskRoute,
+  saveInitiativeTaskRoute,
+} from "./initiative-tasks.ts";
+import {
+  createInitiativeRoute,
+  getInitiativeRoute,
+  listInitiativesRoute,
+  updateInitiativeRoute,
+} from "./initiatives.ts";
+import {
   createLabelGroupRoute,
   createLabelRoute,
   deleteLabelRoute,
@@ -158,6 +168,7 @@ import {
   listPushSubscriptionsRoute,
   testPushSubscriptionsRoute,
 } from "./push-subscriptions.ts";
+import { listInitiativeTasksRoute } from "./required-work.ts";
 import {
   createIdentityProviderRoute,
   deleteIdentityProviderRoute,
@@ -403,6 +414,13 @@ export const contractRoutes = [
   updateOutcomeRoute,
   archiveOutcomeRoute,
   restoreOutcomeRoute,
+  listInitiativesRoute,
+  createInitiativeRoute,
+  getInitiativeRoute,
+  updateInitiativeRoute,
+  listInitiativeTasksRoute,
+  getInitiativeTaskRoute,
+  saveInitiativeTaskRoute,
   getAgentTaskCountsRoute,
   listAgentTasksRoute,
   listTasksRoute,

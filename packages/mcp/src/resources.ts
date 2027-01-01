@@ -20,6 +20,9 @@ import {
   ViewId,
 } from "@resolay/schema";
 import { type Client, isProblem, ProblemError } from "@resolay/sdk";
+import type { z } from "zod";
+import { initiativeTemplates } from "./initiatives.ts";
+import { requiredWorkTemplate } from "./required-work.ts";
 
 const mimeType = "application/json";
 const resourceNotFound = -32002;
@@ -30,16 +33,21 @@ type ListOptions = {
   onUnreadable: () => void;
 };
 
-type Source = {
+type Template = {
   kind: string;
+  suffix?: string;
   label: string;
+  description?: string;
   variable?: "key";
-  id: typeof ViewId | typeof OutcomeId | typeof TeamKey;
+  id: z.ZodType<string>;
+  read: (id: string, signal: AbortSignal) => Promise<object>;
+};
+
+type Source = Template & {
   list: (options: ListOptions) => Promise<{
     data: { id: string; name: string }[];
     nextCursor: string | null;
   }>;
-  read: (id: string, signal: AbortSignal) => Promise<object>;
 };
 
 function sourcesOf(client: Client): Source[] {
@@ -100,16 +108,24 @@ export function registerResources(
   signal: AbortSignal,
 ): void {
   const sources = sourcesOf(client);
+  const templates: Template[] = [
+    ...sources,
+    ...initiativeTemplates(client),
+    requiredWorkTemplate(client),
+  ];
   server.registerCapabilities({ resources: {} });
 
   server.setRequestHandler(ListResourceTemplatesRequestSchema, (request) => {
     if (request.params?.cursor !== undefined) throw unknownCursor();
     return {
-      resourceTemplates: sources.map(({ kind, label, variable = "id" }) => ({
-        name: label,
-        uriTemplate: `resolay://${kind}/{${variable}}`,
-        mimeType,
-      })),
+      resourceTemplates: templates.map(
+        ({ kind, suffix = "", label, description, variable = "id" }) => ({
+          name: label,
+          ...(description && { description }),
+          uriTemplate: `resolay://${kind}/{${variable}}${suffix}`,
+          mimeType,
+        }),
+      ),
     };
   });
 
@@ -153,11 +169,14 @@ export function registerResources(
   server.setRequestHandler(
     ReadResourceRequestSchema,
     async ({ params: { uri } }, call) => {
-      const [, kind, name] = /^resolay:\/\/([a-z-]+)\/([^/]+)$/.exec(uri) ?? [];
-      const source = sources.find((candidate) => candidate.kind === kind);
-      const id = source?.id.safeParse(name).data;
-      if (!source || !id) throw notFound();
-      const body = await source
+      const [, kind, name, path = ""] =
+        /^resolay:\/\/([a-z-]+)\/([^/]+)(\/[a-z-]+)?$/.exec(uri) ?? [];
+      const template = templates.find(
+        ({ kind: known, suffix = "" }) => known === kind && suffix === path,
+      );
+      const id = template?.id.safeParse(name).data;
+      if (!template || !id) throw notFound();
+      const body = await template
         .read(id, AbortSignal.any([signal, call.signal]))
         .catch((error) => {
           throw isProblem(error, "not-found") ? notFound() : refusalOf(error);

@@ -110,6 +110,10 @@ export const problemCatalog = {
   },
   "outcome-archived": { status: 422, title: "The project is archived" },
   "task-archived": { status: 422, title: "The task is archived" },
+  "initiative-withdrawn": {
+    status: 422,
+    title: "The initiative is withdrawn",
+  },
   "lead-team-required": {
     status: 422,
     title: "The lead team must take part in the project",
@@ -257,6 +261,7 @@ export const problemCatalog = {
   "github-unavailable": { status: 502, title: "GitHub could not be reached" },
   "database-unavailable": { status: 503, title: "Database unavailable" },
   "migrations-pending": { status: 503, title: "Database migrations pending" },
+  "planning-suspended": { status: 503, title: "Planning is not available" },
 } as const;
 
 export type ProblemSlug = keyof typeof problemCatalog;

@@ -99,6 +99,7 @@ export async function serve(config: Config): Promise<void> {
             emailConfigured: config.email !== null,
             oauthSignIn: config.oauthSignIn,
             oauthClientRegistration: config.oauthClientRegistration,
+            planning: "closed",
             now,
           }).fetch,
           port: config.port,

@@ -9,7 +9,7 @@
 
 ## Admin commands
 
-The `admin` commands read the same [configuration](../install/configuration.md) as the server and connect to the database directly. Each one except `rotate-vapid-key` writes an [audit entry](audit-log.md).
+The `admin` commands read the same [configuration](../install/configuration.md) as the server and connect to the database directly. Each one except `rotate-vapid-key` and `mark-restored` writes an [audit entry](audit-log.md).
 
 | Command                                            | Effect                                                                                                                                                                                          |
 | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -20,6 +20,7 @@ The `admin` commands read the same [configuration](../install/configuration.md) 
 | `resolay-server admin transfer-break-glass --to E` | Makes another user with a password the break-glass admin and a workspace owner, in place of the current one.                                                                                    |
 | `resolay-server admin deactivate --email E`        | Deactivates a user, the break-glass admin included, and ends their access and the app connections they approved, those that act as an agent included.                                           |
 | `resolay-server admin rotate-vapid-key`            | Replaces the Web Push key pair and deletes every push subscription.                                                                                                                             |
+| `resolay-server admin mark-restored`               | Makes the server refuse planning changes that were prepared before a [database restore](backup-and-restore.md#restore).                                                                         |
 
 `create` and `reset-password` print a generated password, or read one from stdin with `--password-stdin`. `create` also takes `--display-name`, which defaults to the handle. Before setup it takes `--workspace-name`, which defaults to `Resolay`.
 

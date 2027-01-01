@@ -101,7 +101,7 @@ An error answer carries a problem document with the media type `application/prob
 - `type` is `urn:resolay:problem:` followed by the name of the problem. Branch on `type`, not on `title`.
 - `status` repeats the HTTP status.
 - `detail` is an optional sentence about this occurrence.
-- Some problems add fields. `validation` adds `errors`, a list of objects with `in`, `pointer`, and `detail`. `in` is `body`, `query`, `path`, `header`, or `cookie`, and `pointer` is a JSON Pointer to the refused value. `migrations-pending` adds `pendingMigrations`, `events-pruned` adds `oldestSeq`, `sso-denied` adds `reason`, `scope-exceeds-caller` adds `missing`, `precondition-failed` adds `version`, or `comment` for an edit of a comment, and `dependency-cycle` adds `cycle`. The OpenAPI document gives a schema for some of these fields and not for all of them, so read an added field that it does not describe as it comes.
+- Some problems add fields. `validation` adds `errors`, a list of objects with `in`, `pointer`, and `detail`. `in` is `body`, `query`, `path`, `header`, or `cookie`, and `pointer` is a JSON Pointer to the refused value. `migrations-pending` adds `pendingMigrations`, `events-pruned` adds `oldestSeq`, `sso-denied` adds `reason`, `scope-exceeds-caller` adds `missing`, `precondition-failed` adds `version`, or `comment` for an edit of a comment, and nothing for an [initiative](#initiatives), and `dependency-cycle` adds `cycle`. The OpenAPI document gives a schema for some of these fields and not for all of them, so read an added field that it does not describe as it comes.
 
 An unknown path under `/api/` answers `404 not-found`. `POST /oauth/token`, `POST /oauth/revoke`, and `POST /oauth/register` answer OAuth 2.0 errors instead, a JSON object with `error`, such as `invalid_client`. `GET /oauth/authorize` and `POST /oauth/authorize` answer a page for the person in the browser, or redirect to the MCP client with `error`.
 
@@ -158,6 +158,7 @@ The server defines these problems in [`packages/schema/src/problem.ts`](https://
 | `team-not-in-outcome`        | 422    | The team does not take part in the project                                   |
 | `outcome-archived`           | 422    | The project is archived                                                      |
 | `task-archived`              | 422    | The task is archived                                                         |
+| `initiative-withdrawn`       | 422    | The initiative is withdrawn                                                  |
 | `lead-team-required`         | 422    | The lead team must take part in the project                                  |
 | `handoff-without-change`     | 422    | A handoff note needs a write that changes the assignee or delegate           |
 | `status-not-in-project`      | 422    | A task's status belongs to the task's project                                |
@@ -177,6 +178,7 @@ The server defines these problems in [`packages/schema/src/problem.ts`](https://
 | `github-unavailable`         | 502    | GitHub could not be reached                                                  |
 | `database-unavailable`       | 503    | Database unavailable                                                         |
 | `migrations-pending`         | 503    | Database migrations pending                                                  |
+| `planning-suspended`         | 503    | Planning is not available                                                    |
 
 ## Pagination
 
@@ -317,6 +319,65 @@ All writes require permission to edit the project. Archived projects return `422
 For edits and deletions, send the update's `ETag` as `If-Match`, or quote its `version` from the list, for example `"2"`. A stale version returns `412 precondition-failed` with the current version.
 
 The project list and detail include `latestUpdate` with the newest update's `id`, `health`, and `createdAt`, or `null` if none remain. Editing an update keeps its place in the list. Updates leave the project's version unchanged.
+
+### Initiatives
+
+Planning is not available yet. Until it is, each of these requests answers `503 planning-suspended` to a caller with the scopes it needs.
+
+An initiative is a goal with an owner, a target date and the tasks it requires. Everyone who can open its home project, now or later, sees its name, goal, owner and target date.
+
+| Request under `/api/v1`                | Result                                                                                                                                                                        |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /outcomes/{id}/initiatives`       | A page of the project's initiatives, newest first, and an `etag` that covers all of them.                                                                                     |
+| `POST /outcomes/{id}/initiatives`      | Creates an initiative from `name`, `goal` (Markdown), `ownerId`, `targetOn` and `taskIds`, with status `201`. Name 1 to 1,000 unarchived tasks of the project by their UUIDs. |
+| `GET /initiatives/{id}`                | One initiative.                                                                                                                                                               |
+| `PATCH /initiatives/{id}`              | Changes any of `name`, `goal`, `ownerId` and `targetOn`. An edit equal to the stored values changes nothing and keeps the `etag`.                                             |
+| `GET /initiatives/{id}/tasks`          | The counts of the tasks that the initiative requires, and a page of these tasks. See [Remaining work](#remaining-work).                                                       |
+| `GET /initiatives/{id}/tasks/{taskId}` | One task and its place in the initiative, also before the initiative requires it.                                                                                             |
+| `PUT /initiatives/{id}/tasks/{taskId}` | Adds, restores or excludes one task. See [Change what an initiative requires](#change-what-an-initiative-requires).                                                           |
+
+Reads need `read`. Creation and edits need `read` and `tasks:write`, and these two headers:
+
+- `If-Match` is the `etag` of the list for a creation and of the initiative for an edit, unchanged, with its quotes. When another initiative was added since, or the initiative changed, the answer is `412 precondition-failed`. Read again before you decide. Running `admin mark-restored` after a [database restore](operating/backup-and-restore.md#restore) also makes every earlier `etag` stale.
+- `Idempotency-Key` is a new key for each decision. Within 24 hours, the same request with the same key answers the initiative as it is now, with `Idempotency-Replayed: true`, or `404 not-found` when you can no longer open it.
+
+The owner must be an active member of a participating team you can see, or an active person when such a team is public. `ownerNeedsReassignment` is `true` when that no longer holds. An edit that keeps the owner is still accepted then.
+
+An edit of a withdrawn initiative returns `422 initiative-withdrawn`, and a creation or edit in an archived project returns `422 outcome-archived`.
+
+#### Remaining work
+
+`GET /initiatives/{id}/tasks` answers the nine `counts` of the whole initiative, `completion`, and a page of tasks, newest first. Only work visible to you is counted, as the `notice` in each answer says.
+
+| Count         | Tasks                                                                                                                                                             |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `initial`     | Named when the initiative was created, excluded ones included.                                                                                                    |
+| `added`       | Added later, excluded ones included.                                                                                                                              |
+| `excluded`    | Taken out of the initiative.                                                                                                                                      |
+| `required`    | `initial` + `added` - `excluded`, which is also `eligible` + `needsReview`.                                                                                       |
+| `eligible`    | `completed` + `remaining` + `canceled`.                                                                                                                           |
+| `needsReview` | Required tasks outside the initiative's linked projects, and archived ones that are neither completed nor canceled. `reviewReasons` of the task says which it is. |
+| `completed`   | Eligible and completed.                                                                                                                                           |
+| `remaining`   | Eligible and neither completed nor canceled.                                                                                                                      |
+| `canceled`    | Eligible and canceled.                                                                                                                                            |
+
+`completion` is `completed` / (`completed` + `remaining`), or `null` when both are zero.
+
+`bucket` names the count whose tasks are listed and is `required` by default. `teamId` and `outcomeId` list only tasks that are now in that team or that linked project. These filters never change the counts. An initiative, team or project that is unknown or hidden answers `404 not-found`, and so does a project that is not linked to the initiative.
+
+What is left is `remaining` together with `needsReview`, which can also hold unfinished tasks. A list is complete for its moment only when the first answer has `nextCursor: null`. Over several pages a task can be missed even when no count changes, so never report such a list as all the remaining work.
+
+#### Change what an initiative requires
+
+Get the task with `GET /initiatives/{id}/tasks/{taskId}`, using UUIDs. `inScope` says whether it is in a project linked to the initiative, `origin` is `initial`, `added` or `null` when the initiative never required it, and `included` says whether it is required now.
+
+Then send `{ "included": true }` to the same path with `PUT` to add the task or restore an excluded one, or `{ "included": false }` to exclude it. This needs `read` and `tasks:write`, a new `Idempotency-Key`, and the task's `etag` as `If-Match`. The counts follow at once, and the origin stays. Resolay keeps who made each change and when. A request that changes nothing is not recorded.
+
+- `412 precondition-failed` means that the task's team, project, status, archive state or place in the initiative changed, or that you changed it yourself since. Get the task again before you decide. A new title does not matter.
+- `404 not-found` means that the initiative or task is unknown or hidden, or that you add or restore a task outside the linked projects. You can still exclude a required task outside them when you can also open the team and project where it last was in one.
+- `422` means that the initiative is withdrawn, that its home project or the task's project is archived (for a task outside the linked projects, the linked project it was last in), or that you add or restore an archived task. An archived task can still be excluded.
+
+A repeat with the same key within 24 hours answers the task as it is now, with `Idempotency-Replayed: true`, and changes nothing.
 
 ### Tasks in a project
 

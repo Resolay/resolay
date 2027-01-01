@@ -91,6 +91,7 @@ export type AppEnv = {
   Bindings: Partial<HttpBindings> & { mcpEndpoint?: McpEndpoint };
   Variables: {
     caller: Caller | null;
+    planner: Caller;
     credentialsRefused: boolean;
     client: ClientInfo;
   };

@@ -8,6 +8,9 @@ import {
   CreatedPersonalAccessToken,
   contractRoutes,
   Favorite,
+  Initiative,
+  InitiativeList,
+  InitiativeTask,
   Label,
   LabelGroup,
   type mcpReadOnlyResourceMetadataRoute,
@@ -427,6 +430,22 @@ export const accessContract = defineAccessContract({
     writeTasks,
   ),
   listOutcomes: operation("get /api/v1/outcomes", read),
+  listInitiatives: operation("get /api/v1/outcomes/{id}/initiatives", read),
+  createInitiative: operation(
+    "post /api/v1/outcomes/{id}/initiatives",
+    writeTasks,
+  ),
+  getInitiative: operation("get /api/v1/initiatives/{id}", read),
+  updateInitiative: operation("patch /api/v1/initiatives/{id}", writeTasks),
+  listInitiativeTasks: operation("get /api/v1/initiatives/{id}/tasks", read),
+  getInitiativeTask: operation(
+    "get /api/v1/initiatives/{id}/tasks/{taskId}",
+    read,
+  ),
+  saveInitiativeTask: operation(
+    "put /api/v1/initiatives/{id}/tasks/{taskId}",
+    writeTasks,
+  ),
   getOutcome: operation("get /api/v1/outcomes/{id}", read),
   createOutcome: operation("post /api/v1/outcomes", writeTasks),
   updateOutcome: operation("patch /api/v1/outcomes/{id}", writeTasks),
@@ -1057,6 +1076,43 @@ async function seedAccessResources(
     title: "Archived task",
   });
   await act(workspace, admin, "POST", `/api/v1/tasks/${archived.id}/archive`);
+  const planned = await newTask(workspace, admin, {
+    projectId: project.id,
+    outcomeId: outcome.id,
+    title: "Planned task",
+  });
+  const initiatives = `/api/v1/outcomes/${outcome.id}/initiatives`;
+  const plan = {
+    name: "Access",
+    goal: "Access",
+    ownerId: operatorId,
+    targetOn: "2027-03-31",
+    taskIds: [planned.id],
+  };
+  const initiativesTag = async () =>
+    InitiativeList.parse(
+      (await send(app, "GET", initiatives, { as: admin })).body,
+    ).etag;
+  const initiative = Initiative.parse(
+    (
+      await send(app, "POST", initiatives, {
+        as: admin,
+        body: plan,
+        headers: {
+          "Idempotency-Key": "seed",
+          "If-Match": await initiativesTag(),
+        },
+      })
+    ).body,
+  );
+  const newInitiative = {
+    headers: { "idempotency-key": "probe", "if-match": await initiativesTag() },
+    body: plan,
+  };
+  const plannedTask = { id: initiative.id, taskId: planned.id };
+  const plannedPath = `/api/v1/initiatives/${initiative.id}/tasks/${planned.id}`;
+  const plannedRead = await send(app, "GET", plannedPath, { as: admin });
+  const { etag: plannedTag } = InitiativeTask.parse(plannedRead.body);
   const existingBlocker = await newTask(workspace, admin, {
     projectId: project.id,
     title: "Existing blocker",
@@ -1376,6 +1432,10 @@ async function seedAccessResources(
     archived,
     blocker,
     existingBlocker,
+    initiative,
+    newInitiative,
+    plannedTask,
+    plannedTag,
     comment,
     commentToDelete,
     inbox,
@@ -1596,6 +1656,10 @@ export async function accessWorkspace(
     regenerateRecoveryCodes: recoverySession,
     disableTotp: disableSession,
   };
+  const planner = await personalToken(workspace, workspace.admin, [
+    "read",
+    "tasks:write",
+  ]);
   return {
     app: workspace.app,
     admin: workspace.admin,
@@ -1616,6 +1680,9 @@ export async function accessWorkspace(
       replaceGitHubWebhookSecret: connected,
     } as Partial<Record<OperationId, () => unknown>>,
     probeTokens: {
+      createInitiative: planner,
+      updateInitiative: planner,
+      saveInitiativeTask: planner,
       readAllNotifications: resources.readAllNotification.credentials,
       archiveReadNotifications: resources.archiveReadNotification.credentials,
     } as Partial<Record<OperationId, Credentials>>,
@@ -1863,6 +1930,27 @@ function requestFixtures(
       body: { emoji: "👍", active: true },
     },
     listOutcomes: { query: {} },
+    listInitiatives: { params: { id: r.outcome.id }, query: {} },
+    createInitiative: {
+      params: { id: r.outcome.id },
+      ...r.newInitiative,
+    },
+    getInitiative: { params: { id: r.initiative.id } },
+    updateInitiative: {
+      params: { id: r.initiative.id },
+      headers: {
+        "idempotency-key": "probe edit",
+        "if-match": r.initiative.etag,
+      },
+      body: { name: "Updated" },
+    },
+    listInitiativeTasks: { params: { id: r.initiative.id }, query: {} },
+    getInitiativeTask: { params: r.plannedTask },
+    saveInitiativeTask: {
+      params: r.plannedTask,
+      headers: { "idempotency-key": "probe-task", "if-match": r.plannedTag },
+      body: { included: false },
+    },
     getOutcome: { params: { id: r.outcome.id }, query: {} },
     createOutcome: {
       headers: {},

@@ -42,7 +42,7 @@ export type RequestOptions<R extends ContractRoute> = PartOption<R, "params"> &
   PartOption<R, "query"> &
   PartOption<R, "headers"> &
   BodyOption<R> &
-  Pick<Options, "signal" | "onUnreadable">;
+  Pick<Options, "signal" | "onUnreadable" | "onReplayed">;
 
 type OptionsArgument<R extends ContractRoute> =
   object extends RequestOptions<R>
@@ -96,7 +96,7 @@ type Route = {
   request?: {
     params?: unknown;
     query?: unknown;
-    headers?: { shape: object };
+    headers?: { shape: Partial<Record<string, z.ZodType>> };
     body?: unknown;
   };
   responses: Partial<
@@ -112,6 +112,7 @@ type Route = {
 
 type Options = {
   onUnreadable?: (index: number, item: unknown) => void;
+  onReplayed?: () => void;
   params?: Record<string, unknown>;
   query?: Record<string, unknown>;
   headers?: Record<string, string | undefined>;
@@ -123,11 +124,9 @@ type Page = { data: unknown[]; nextCursor: string | null };
 
 const idempotencyKeyHeader = "idempotency-key";
 
-function takesIdempotencyKey(route: Route): boolean {
-  return (
-    route.method === "post" ||
-    idempotencyKeyHeader in (route.request?.headers?.shape ?? {})
-  );
+function getsIdempotencyKey(route: Route): boolean {
+  const header = route.request?.headers?.shape[idempotencyKeyHeader];
+  return header ? header.safeParse(undefined).success : route.method === "post";
 }
 
 export function idempotencyKey(): string {
@@ -213,7 +212,7 @@ export function createClient(options: ClientOptions = {}): Client {
     const { params, query, body, signal } = options;
     const headers = new Headers();
     if (body !== undefined) headers.set("content-type", "application/json");
-    if (takesIdempotencyKey(route)) {
+    if (getsIdempotencyKey(route)) {
       headers.set(idempotencyKeyHeader, idempotencyKey());
     }
     for (const [name, value] of Object.entries(options.headers ?? {})) {
@@ -269,6 +268,7 @@ export function createClient(options: ClientOptions = {}): Client {
     if (view !== undefined) refuseOtherView(answer, String(view));
     for (const i of skipped) onUnreadable?.(pos.row + i, rows?.[i]);
     pos.row += rows?.length ?? 0;
+    if (response.headers.has("idempotency-replayed")) options.onReplayed?.();
     return answer;
   }
 

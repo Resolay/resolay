@@ -65,6 +65,7 @@ export function appFor(
     emailConfigured: false,
     oauthSignIn: offersOAuthSignIn(overrides.publicUrl ?? publicUrl),
     oauthClientRegistration: false,
+    planning: "open",
     now,
     ...dependencies,
   });

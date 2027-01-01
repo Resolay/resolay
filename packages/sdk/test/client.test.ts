@@ -1,6 +1,7 @@
 import {
   archiveNotificationRoute,
   archiveReadNotificationsRoute,
+  createInitiativeRoute,
   createTaskRoute,
   createViewPreferencesRoute,
   deleteDependencyRoute,
@@ -259,6 +260,30 @@ describe("request", () => {
     expect(removal?.method).toBe("DELETE");
     expect(removal?.url).toBe("/api/v1/tasks/ENG-7/dependencies/ENG-3");
     expect(removal?.headers.get("idempotency-key")).toMatch(uuid);
+  });
+
+  test("never makes up an Idempotency-Key that the route requires", async () => {
+    const server = fakeServer(json({}));
+    const withoutKey = { "if-match": '"a.b"' } as {
+      "if-match": string;
+      "idempotency-key": string;
+    };
+    const { id } = task(7);
+    await createClient({ fetch: server.fetch })
+      .request(createInitiativeRoute, {
+        params: { id },
+        headers: withoutKey,
+        body: {
+          name: "Pilot",
+          goal: "Open",
+          ownerId: id,
+          targetOn: "2027-03-31",
+          taskIds: [id],
+        },
+      })
+      .catch(() => {});
+    expect(server.sent[0]?.method).toBe("POST");
+    expect(server.sent[0]?.headers.has("idempotency-key")).toBe(false);
   });
 
   test("moves a task without a retry key or version", async () => {
