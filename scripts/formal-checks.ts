@@ -192,6 +192,10 @@ export const inventory = {
     actions: ["receiveAnswer", "loadMarkdown", "focusTitle"],
     invariants: ["focusFollowsTheLatestAction"],
   },
+  "inbox-pager-focus": {
+    actions: ["moveFocus", "archiveNeighbor", "receiveList", "activate"],
+    invariants: ["pagerRespectsFocusAndDestination"],
+  },
   "undo-after-archive-focus": {
     actions: ["startUndo", "finishArchive", "finishUndo"],
     invariants: ["undoRestoresFocus"],
@@ -1110,6 +1114,11 @@ export const checks = {
     minimumStates: 8,
     singleWorker: true,
   },
+  "formal/inbox-pager-focus.tla.ts": {
+    inventory: inventory["inbox-pager-focus"],
+    minimumStates: 51,
+    singleWorker: true,
+  },
   "formal/undo-after-archive-focus.tla.ts": {
     inventory: inventory["undo-after-archive-focus"],
     minimumStates: 5,
@@ -1955,6 +1964,18 @@ export const checks = {
     "focusFollowsTheLatestAction",
     "focusTitle",
     valueIs("focus", "target"),
+  ),
+  "formal/mutants/inbox-pager-focus-native-disabled.tla.ts": mutant(
+    "inbox-pager-focus",
+    "pagerRespectsFocusAndDestination",
+    'archiveNeighbor("next") receiveList',
+    describes("Next had focus before the refresh", (_, before) => {
+      return field(before, "focus") === "next" && !field(before, "received");
+    }),
+    valueIs("visible", ["first", "middle"]),
+    valueIs("route", "middle"),
+    valueIs("attempt", "none"),
+    valueIs("focus", "body"),
   ),
   "formal/mutants/undo-after-archive-focus-late-archive.tla.ts": mutant(
     "undo-after-archive-focus",
