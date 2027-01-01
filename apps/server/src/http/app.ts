@@ -41,6 +41,7 @@ import { registerFavoriteRoutes } from "./routes/favorites.ts";
 import { registerGitHubRoutes } from "./routes/github.ts";
 import { registerGitHubWebhook } from "./routes/github-webhook.ts";
 import { registerIdentityProviderRoutes } from "./routes/identity-providers.ts";
+import { registerInitiativeRoutes } from "./routes/initiatives.ts";
 import { registerLabelRoutes } from "./routes/labels.ts";
 import { registerMcpRoutes } from "./routes/mcp.ts";
 import { registerNotificationRoutes } from "./routes/notifications.ts";
@@ -82,6 +83,7 @@ export type AppDependencies = {
   emailConfigured: boolean;
   oauthSignIn: boolean;
   oauthClientRegistration: boolean;
+  planning: "open" | "closed";
   now: Clock;
 };
 
@@ -178,6 +180,7 @@ export function createApp(dependencies: AppDependencies) {
   registerAgentRoutes(app, dependencies);
   registerProjectRoutes(app, dependencies);
   registerOutcomeRoutes(app, dependencies);
+  registerInitiativeRoutes(app, dependencies);
   registerStatusRoutes(app, dependencies);
   registerLabelRoutes(app, dependencies);
   registerTaskRoutes(app, dependencies);

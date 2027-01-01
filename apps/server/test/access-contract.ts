@@ -8,6 +8,8 @@ import {
   CreatedPersonalAccessToken,
   contractRoutes,
   Favorite,
+  Initiative,
+  InitiativeList,
   Label,
   LabelGroup,
   type mcpReadOnlyResourceMetadataRoute,
@@ -427,6 +429,12 @@ export const accessContract = defineAccessContract({
     writeTasks,
   ),
   listOutcomes: operation("get /api/v1/outcomes", read),
+  listInitiatives: operation("get /api/v1/outcomes/{id}/initiatives", read),
+  createInitiative: operation(
+    "post /api/v1/outcomes/{id}/initiatives",
+    writeTasks,
+  ),
+  getInitiative: operation("get /api/v1/initiatives/{id}", read),
   getOutcome: operation("get /api/v1/outcomes/{id}", read),
   createOutcome: operation("post /api/v1/outcomes", writeTasks),
   updateOutcome: operation("patch /api/v1/outcomes/{id}", writeTasks),
@@ -1057,6 +1065,39 @@ async function seedAccessResources(
     title: "Archived task",
   });
   await act(workspace, admin, "POST", `/api/v1/tasks/${archived.id}/archive`);
+  const planned = await newTask(workspace, admin, {
+    projectId: project.id,
+    outcomeId: outcome.id,
+    title: "Planned task",
+  });
+  const initiatives = `/api/v1/outcomes/${outcome.id}/initiatives`;
+  const plan = {
+    name: "Access",
+    goal: "Access",
+    ownerId: operatorId,
+    targetOn: "2027-03-31",
+    taskIds: [planned.id],
+  };
+  const initiativesTag = async () =>
+    InitiativeList.parse(
+      (await send(app, "GET", initiatives, { as: admin })).body,
+    ).etag;
+  const initiative = Initiative.parse(
+    (
+      await send(app, "POST", initiatives, {
+        as: admin,
+        body: plan,
+        headers: {
+          "Idempotency-Key": "seed",
+          "If-Match": await initiativesTag(),
+        },
+      })
+    ).body,
+  );
+  const newInitiative = {
+    headers: { "idempotency-key": "probe", "if-match": await initiativesTag() },
+    body: plan,
+  };
   const existingBlocker = await newTask(workspace, admin, {
     projectId: project.id,
     title: "Existing blocker",
@@ -1376,6 +1417,8 @@ async function seedAccessResources(
     archived,
     blocker,
     existingBlocker,
+    initiative,
+    newInitiative,
     comment,
     commentToDelete,
     inbox,
@@ -1616,6 +1659,10 @@ export async function accessWorkspace(
       replaceGitHubWebhookSecret: connected,
     } as Partial<Record<OperationId, () => unknown>>,
     probeTokens: {
+      createInitiative: await personalToken(workspace, workspace.admin, [
+        "read",
+        "tasks:write",
+      ]),
       readAllNotifications: resources.readAllNotification.credentials,
       archiveReadNotifications: resources.archiveReadNotification.credentials,
     } as Partial<Record<OperationId, Credentials>>,
@@ -1863,6 +1910,12 @@ function requestFixtures(
       body: { emoji: "👍", active: true },
     },
     listOutcomes: { query: {} },
+    listInitiatives: { params: { id: r.outcome.id } },
+    createInitiative: {
+      params: { id: r.outcome.id },
+      ...r.newInitiative,
+    },
+    getInitiative: { params: { id: r.initiative.id } },
     getOutcome: { params: { id: r.outcome.id }, query: {} },
     createOutcome: {
       headers: {},

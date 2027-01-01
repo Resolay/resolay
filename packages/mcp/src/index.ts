@@ -85,6 +85,10 @@ import {
 import type { ContractRoute, RequestOptions } from "@resolay/sdk";
 import { type Client, ProblemError } from "@resolay/sdk";
 import { z } from "zod";
+import {
+  initiativeToolScopes,
+  registerInitiativeTools,
+} from "./initiatives.ts";
 import { registerResources } from "./resources.ts";
 import {
   scopesOfTaskUpdates,
@@ -131,6 +135,8 @@ const strictReadTools = new Set<ToolName>([
   "list_outcomes",
   "get_outcome",
   "list_outcome_updates",
+  "list_initiatives",
+  "get_initiative",
   "list_templates",
   "list_views",
 ]);
@@ -393,6 +399,7 @@ const toolScopes = {
   save_outcome: "tasks:write",
   list_outcome_updates: "read",
   save_outcome_update: "tasks:write",
+  ...initiativeToolScopes,
   list_templates: "read",
   list_views: "read",
   save_view: "tasks:write",
@@ -1175,6 +1182,8 @@ export function createMcpServer(
       );
     },
   );
+
+  registerInitiativeTools(register, answer, client, signal);
 
   register(
     "list_templates",

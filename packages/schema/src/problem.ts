@@ -257,6 +257,7 @@ export const problemCatalog = {
   "github-unavailable": { status: 502, title: "GitHub could not be reached" },
   "database-unavailable": { status: 503, title: "Database unavailable" },
   "migrations-pending": { status: 503, title: "Database migrations pending" },
+  "planning-suspended": { status: 503, title: "Planning is not available" },
 } as const;
 
 export type ProblemSlug = keyof typeof problemCatalog;

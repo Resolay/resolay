@@ -125,6 +125,7 @@ export const workspace = pgTable(
     name: text().notNull(),
     agentGuidance: text(),
     settings: jsonb().notNull().default({}),
+    restoreGeneration: uuid().notNull().defaultRandom(),
   },
   (table) => [check("workspace_singleton", sql`${table.id} = 1`)],
 );

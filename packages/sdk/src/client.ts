@@ -96,7 +96,7 @@ type Route = {
   request?: {
     params?: unknown;
     query?: unknown;
-    headers?: { shape: object };
+    headers?: { shape: Partial<Record<string, z.ZodType>> };
     body?: unknown;
   };
   responses: Partial<
@@ -123,11 +123,9 @@ type Page = { data: unknown[]; nextCursor: string | null };
 
 const idempotencyKeyHeader = "idempotency-key";
 
-function takesIdempotencyKey(route: Route): boolean {
-  return (
-    route.method === "post" ||
-    idempotencyKeyHeader in (route.request?.headers?.shape ?? {})
-  );
+function getsIdempotencyKey(route: Route): boolean {
+  const header = route.request?.headers?.shape[idempotencyKeyHeader];
+  return header ? header.safeParse(undefined).success : route.method === "post";
 }
 
 export function idempotencyKey(): string {
@@ -213,7 +211,7 @@ export function createClient(options: ClientOptions = {}): Client {
     const { params, query, body, signal } = options;
     const headers = new Headers();
     if (body !== undefined) headers.set("content-type", "application/json");
-    if (takesIdempotencyKey(route)) {
+    if (getsIdempotencyKey(route)) {
       headers.set(idempotencyKeyHeader, idempotencyKey());
     }
     for (const [name, value] of Object.entries(options.headers ?? {})) {

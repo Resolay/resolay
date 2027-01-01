@@ -1,5 +1,3 @@
-import { buffer } from "node:stream/consumers";
-import { type ParseArgsConfig, parseArgs } from "node:util";
 import {
   createViewRoute,
   createWorkspaceViewRoute,
@@ -24,7 +22,18 @@ import {
   ProblemError,
   type RequestOptions,
 } from "@resolay/sdk";
-import { z } from "zod";
+import {
+  argumentsOf,
+  type Call,
+  checked,
+  flag,
+  inputAs,
+  only,
+  onlyId,
+  text,
+  UsageError,
+} from "./command-input.ts";
+import { initiativeCommands, initiativeUsage } from "./initiative-commands.ts";
 import { mcpClientOptionsFromEnv } from "./mcp-client.ts";
 
 export const commandUsage = `  resolay view list [--workspace | --team KEY] [--limit N] [--cursor CURSOR]
@@ -35,53 +44,10 @@ export const commandUsage = `  resolay view list [--workspace | --team KEY] [--l
                        [--time-zone ZONE] [--limit N] [--cursor CURSOR]
   resolay project get ID [--time-zone ZONE]
   resolay team list [--limit N] [--cursor CURSOR]
-  resolay team get KEY`;
+  resolay team get KEY
+${initiativeUsage}`;
 
-export class UsageError extends Error {}
-
-type Call = (client: Client) => Promise<unknown>;
-
-const text = { type: "string" } as const;
-const flag = { type: "boolean" } as const;
 const paging = { limit: text, cursor: text };
-
-function argumentsOf<const Config extends ParseArgsConfig>(config: Config) {
-  try {
-    return parseArgs(config);
-  } catch (error) {
-    if (!(error instanceof TypeError)) throw error;
-    throw new UsageError(error.message);
-  }
-}
-
-function checked<Schema extends z.ZodType>(
-  schema: Schema,
-  value: unknown,
-): z.output<Schema> {
-  const parsed = schema.safeParse(value);
-  if (!parsed.success) throw new UsageError(z.prettifyError(parsed.error));
-  return parsed.data;
-}
-
-function only(name: string, positionals: string[]) {
-  if (positionals.length !== 1) throw new UsageError(`Pass one ${name}.`);
-  return positionals[0];
-}
-
-const onlyId = (positionals: string[]) => ({ id: only("ID", positionals) });
-
-async function inputAs<Schema extends z.ZodType>(schema: {
-  content: { "application/json": { schema: Schema } };
-}) {
-  let input: unknown;
-  try {
-    const utf8 = new TextDecoder("utf-8", { fatal: true });
-    input = JSON.parse(utf8.decode(await buffer(process.stdin)));
-  } catch {
-    throw new UsageError("Pass one JSON value on standard input.");
-  }
-  return checked(schema.content["application/json"].schema, input);
-}
 
 const createHeaders = createViewRoute.request.headers
   .required()
@@ -219,6 +185,7 @@ const commands = new Map<string, (args: string[]) => Call | Promise<Call>>([
   ["project get", getProject],
   ["team list", listTeams],
   ["team get", getTeam],
+  ...initiativeCommands,
 ]);
 
 function jsonLine(value: unknown): string {
@@ -245,7 +212,7 @@ function mayHaveSaved(action: string | undefined, error: unknown): boolean {
   if (action !== "create" && action !== "update") return false;
   if (error instanceof ProblemError)
     return (
-      error.status >= 500 ||
+      (error.status >= 500 && !isProblem(error, "planning-suspended")) ||
       error.status === 408 ||
       isProblem(error, "idempotency-key-in-use")
     );

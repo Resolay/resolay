@@ -12,6 +12,7 @@ export * from "./favorites.ts";
 export * from "./github.ts";
 export * from "./health.ts";
 export * from "./identity-providers.ts";
+export * from "./initiatives.ts";
 export * from "./labels.ts";
 export * from "./markdown-links.ts";
 export * from "./mcp.ts";

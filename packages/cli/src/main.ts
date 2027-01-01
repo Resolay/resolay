@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { createMcpServer } from "@resolay/mcp";
 import { createClient, EnvironmentError } from "@resolay/sdk";
-import { commandUsage, runCommand, UsageError } from "./commands.ts";
+import { UsageError } from "./command-input.ts";
+import { commandUsage, runCommand } from "./commands.ts";
 import { mcpClientOptionsFromEnv } from "./mcp-client.ts";
 
 const usage = `Usage:
@@ -12,10 +13,10 @@ ${commandUsage}
   resolay --help     Show this help.
   resolay --version  Show the version.
 
-The view, project and team commands print one page or item as JSON.
+The view, project, team and initiative commands print JSON.
 "unreadableCount" in a page counts items that this version cannot read.
-view create and view update read the fields to save as JSON from standard input.
-An error with "result":"unknown" means the view may have been saved. Repeat a
+The create and update commands read the fields to save as JSON from standard input.
+An error with "result":"unknown" means the change may have been saved. Repeat a
 create with the same key and input within 24 hours. Before you repeat an update,
 get the view again.
 
@@ -57,7 +58,7 @@ async function main(argv: readonly string[]): Promise<void> {
     process.stdout.write(usage);
     return;
   }
-  if (first === "view" || first === "project" || first === "team") {
+  if (["view", "project", "team", "initiative"].includes(first)) {
     if (!argv.some(isHelp)) return runCommand(argv, process.env);
     process.stdout.write(usage);
     return;
