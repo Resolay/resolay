@@ -9,7 +9,6 @@ import type { Refusable } from "../events/log.ts";
 import type { Caller } from "../http/caller.ts";
 import { pageOf } from "../http/pagination.ts";
 import { type Database, readSnapshot, type Transaction } from "./client.ts";
-import { lockTaskGraph } from "./locks.ts";
 import { canReadOutcome } from "./outcome-visibility.ts";
 import { callerInSnapshot, lockOutcomeWrite } from "./outcomes.ts";
 import { planningTags } from "./planning-tag.ts";
@@ -28,41 +27,14 @@ export async function changeContributor(
     outcomeId,
     linked,
   }: { initiativeId: string; outcomeId: OutcomeId; linked: boolean },
-): Promise<"changed" | "unchanged" | "missing" | "home"> {
-  await lockTaskGraph(tx);
-  const [contributor] = await tx
-    .select({ id: outcome.id })
-    .from(outcome)
-    .where(eq(outcome.id, outcomeId))
-    .for("key share");
-  const [plan] = await tx
-    .select({ home: initiative.homeOutcomeId })
-    .from(initiative)
-    .where(
-      and(eq(initiative.id, initiativeId), eq(initiative.withdrawn, false)),
-    )
-    .for("share");
-  if (!contributor || !plan) return "missing";
-  if (plan.home === outcomeId) return "home";
-  const link = and(
-    eq(initiativeOutcome.initiativeId, initiativeId),
-    eq(initiativeOutcome.outcomeId, outcomeId),
-  );
-  const [stored] = await tx
-    .select({ linked: initiativeOutcome.linked })
-    .from(initiativeOutcome)
-    .where(link)
-    .for("update");
-  if ((stored?.linked ?? false) === linked) return "unchanged";
-  if (stored)
-    await tx
-      .update(initiativeOutcome)
-      .set({ linked, version: sql`${initiativeOutcome.version} + 1` })
-      .where(link);
-  else
-    await tx
-      .insert(initiativeOutcome)
-      .values({ initiativeId, outcomeId, linked });
+): Promise<void> {
+  await tx
+    .insert(initiativeOutcome)
+    .values({ initiativeId, outcomeId, linked })
+    .onConflictDoUpdate({
+      target: [initiativeOutcome.initiativeId, initiativeOutcome.outcomeId],
+      set: { linked, version: sql`${initiativeOutcome.version} + 1` },
+    });
   await tx.execute(sql`
     with placed as (
       select required_task.id, task.project_id, task.outcome_id
@@ -78,7 +50,6 @@ export async function changeContributor(
     set last_team_id = placed.project_id, last_outcome_id = placed.outcome_id
     from placed where required_task.id = placed.id
   `);
-  return "changed";
 }
 
 export const staleLink = {
@@ -196,11 +167,10 @@ export async function saveInitiativeOutcome(
     return { refusal: { problem: "outcome-archived" } };
   if (current.withdrawn)
     return { refusal: { problem: "initiative-withdrawn" } };
-  const change = { initiativeId: id, outcomeId, linked };
-  if (
-    linked !== current.linked &&
-    (await changeContributor(tx, change)) === "home"
-  )
-    return { refusal: { problem: "home-outcome-linked" } };
+  if (linked !== current.linked) {
+    if (outcomeId === current.home)
+      return { refusal: { problem: "home-outcome-linked" } };
+    await changeContributor(tx, { initiativeId: id, outcomeId, linked });
+  }
   return { result: { id: outcomeId }, events: [] };
 }

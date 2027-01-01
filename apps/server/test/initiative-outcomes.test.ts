@@ -6,6 +6,7 @@ import {
   InitiativeTask,
   RequiredWorkPage,
   replayNotice,
+  TeamDeletionPreview,
 } from "@resolay/schema";
 import { expect, test, vi } from "vitest";
 import { type Credentials, listen, type Sent, send } from "./client.ts";
@@ -14,7 +15,7 @@ import { heldTransaction, runInLockOrder } from "./held-locks.ts";
 import { initiativeOf, planningWorld } from "./initiative-fixtures.ts";
 import { result } from "./outcome-fixtures.ts";
 import { clientsOf, resourceAnswer, toolAnswer } from "./planning-clients.ts";
-import { newTask, patchTask, refused } from "./task-fixtures.ts";
+import { newTask, patchTask, refused, written } from "./task-fixtures.ts";
 
 vi.setConfig({ testTimeout: 20_000 });
 
@@ -63,10 +64,10 @@ async function linkedWorld() {
   ) => put(as, `/outcomes/${outcomeId}`, { linked }, tag, key);
   const set = async (as: Credentials, outcomeId: string, linked: boolean) =>
     putLink(as, outcomeId, linked, (await look(as, outcomeId)).etag);
-  const include = async (as: Credentials, taskId: string) => {
+  const include = async (as: Credentials, taskId: string, included = true) => {
     const { body } = await read(as, `/tasks/${taskId}`);
     const { etag } = InitiativeTask.parse(body);
-    const sent = await put(as, `/tasks/${taskId}`, { included: true }, etag);
+    const sent = await put(as, `/tasks/${taskId}`, { included }, etag);
     expect(sent.status, sent.text).toBe(200);
   };
   const linked = async (as: Credentials, of = id) =>
@@ -147,6 +148,34 @@ test.each(["move", "unlink"] as const)(
     expect(await w.counts(w.mia)).toEqual([1, 1, 0]);
   },
 );
+
+test("a task that changes its team in an unlinked project needs review after its former team is deleted", async () => {
+  const w = await linkedWorld();
+  const { app } = w.workspace;
+  const shared = { name: "Site", leadTeamId: w.eng.id, teamIds: [w.hid.id] };
+  const site = result(await w.projects.create(shared), 201).id;
+  const { id } = await newTask(w.workspace, w.lou, {
+    ...{ title: "Publish", teamId: w.hid.id, outcomeId: site },
+  });
+  linkOf(await w.set(w.lou, site, true));
+  await w.include(w.lou, id);
+  linkOf(await w.set(w.lou, site, false));
+  written(await patchTask(w.workspace, w.lou, id, { projectId: w.eng.id }));
+  expect(await w.counts(w.lou)).toEqual([2, 1, 1]);
+  const team = `/api/v1/teams/${w.hid.key}`;
+  const as = w.lou;
+  const preview = await send(app, "GET", `${team}/deletion-preview`, { as });
+  const { token } = TeamDeletionPreview.parse(preview.body);
+  const deleted = await send(app, "POST", `${team}/delete`, {
+    ...{ as, body: { key: w.hid.key, token } },
+    headers: { "Idempotency-Key": "delete" },
+  });
+  expect(deleted.status, deleted.text).toBe(200);
+  for (const reader of [w.lou, w.mia])
+    expect(await w.counts(reader)).toEqual([2, 1, 1]);
+  await w.include(w.mia, id, false);
+  expect(await w.counts(w.lou)).toEqual([1, 1, 0]);
+});
 
 test("of two changes of one link with one token one wins and the other gets 412", async () => {
   const w = await linkedWorld();
