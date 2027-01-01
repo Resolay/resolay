@@ -98,43 +98,53 @@ function highestReleaseTag(tag: string, remoteTags: string[]) {
   ).status;
 }
 
-test("the highest release tag passes", () => {
-  expect(highestReleaseTag("v0.10.0", ["v0.2.0", "v0.10.0", "v0.9.3"])).toBe(0);
-});
-
-test("a release tag below the highest is refused", () => {
-  expect(highestReleaseTag("v0.9.3", ["v0.2.0", "v0.10.0", "v0.9.3"])).toBe(1);
-});
-
-test("a tag that is not on the remote is refused", () => {
-  expect(highestReleaseTag("v0.11.0", ["v0.2.0", "v0.10.0"])).toBe(1);
-});
-
-test("a tag that is not a plain v0.Y.Z version does not outrank a release", () => {
-  expect(
-    highestReleaseTag("v0.3.0", ["v0.3.0", "v0.99.0-rc1", "v0.x.y", "v0.4"]),
-  ).toBe(0);
-});
-
-test("a tag with an embedded refs/tags prefix does not outrank a release", () => {
-  expect(
-    highestReleaseTag("v0.3.0", ["v0.3.0", "archive/refs/tags/v0.99.0"]),
-  ).toBe(0);
-});
-
-test("tags with leading zeros do not outrank a valid release", () => {
-  expect(
-    highestReleaseTag("v0.3.0", ["v0.3.0", "v0.099.0", "v0.3.09", "v0.3.00"]),
-  ).toBe(0);
-});
-
-test("zero is a valid minor and patch number", () => {
-  expect(highestReleaseTag("v0.0.0", ["v0.0.0", "v0.0.00", "v0.00.0"])).toBe(0);
-});
-
-test("a release tag with a leading zero is refused", () => {
-  expect(highestReleaseTag("v0.03.0", ["v0.03.0"])).toBe(1);
-  expect(highestReleaseTag("v0.3.01", ["v0.3.01"])).toBe(1);
+test.each<[string, string, string[], number]>([
+  [
+    "the highest release tag passes",
+    "v0.10.0",
+    ["v0.2.0", "v0.10.0", "v0.9.3"],
+    0,
+  ],
+  [
+    "a release tag below the highest is refused",
+    "v0.9.3",
+    ["v0.2.0", "v0.10.0", "v0.9.3"],
+    1,
+  ],
+  [
+    "a tag that is not on the remote is refused",
+    "v0.11.0",
+    ["v0.2.0", "v0.10.0"],
+    1,
+  ],
+  [
+    "a tag that is not a plain v0.Y.Z version does not outrank a release",
+    "v0.3.0",
+    ["v0.3.0", "v0.99.0-rc1", "v0.x.y", "v0.4"],
+    0,
+  ],
+  [
+    "a tag with an embedded refs/tags prefix does not outrank a release",
+    "v0.3.0",
+    ["v0.3.0", "archive/refs/tags/v0.99.0"],
+    0,
+  ],
+  [
+    "tags with leading zeros do not outrank a valid release",
+    "v0.3.0",
+    ["v0.3.0", "v0.099.0", "v0.3.09", "v0.3.00"],
+    0,
+  ],
+  [
+    "zero is a valid minor and patch number",
+    "v0.0.0",
+    ["v0.0.0", "v0.0.00", "v0.00.0"],
+    0,
+  ],
+  ["a minor with a leading zero is refused", "v0.03.0", ["v0.03.0"], 1],
+  ["a patch with a leading zero is refused", "v0.3.01", ["v0.3.01"], 1],
+])("%s", (_title, tag, remoteTags, status) => {
+  expect(highestReleaseTag(tag, remoteTags)).toBe(status);
 });
 
 test("a failed remote tag lookup stops the pipeline even if it prints a matching tag", () => {
@@ -166,161 +176,51 @@ function releaseTagDigest(docker: string, env: Record<string, string>) {
   );
 }
 
-test("release registry reads retry network errors and reject wrong answers", () => {
-  const retryCalls = callsPath("resolay-release-tag-calls");
-  const retryCosignCalls = callsPath("resolay-release-tag-cosign");
-  expect(
-    releaseTagDigest(
-      `echo inspect >> "$CALLS"
-      if [ ! -e "$CALLS.failed" ]; then
-        touch "$CALLS.failed"
-        echo 'ERROR: unexpected status 503' >&2
-        exit 1
-      fi
-      echo "$DIGEST"`,
-      { CALLS: retryCalls, COSIGN_CALLS: retryCosignCalls },
-    ).status,
-  ).toBe(0);
-  expect(readFileSync(retryCalls, "utf8").trim().split("\n")).toEqual([
-    "inspect",
-    "inspect",
-  ]);
-  expect(readFileSync(retryCosignCalls, "utf8")).toContain(`verify ${image}`);
-
-  const permanentCalls = callsPath("resolay-release-tag-calls");
-  const permanentCosignCalls = callsPath("resolay-release-tag-cosign");
-  expect(
-    releaseTagDigest(
-      `echo inspect >> "$CALLS"
-      echo 'ERROR: unexpected status 503' >&2
-      exit 1`,
-      { CALLS: permanentCalls, COSIGN_CALLS: permanentCosignCalls },
-    ).status,
-  ).toBe(1);
-  expect(readFileSync(permanentCalls, "utf8").trim().split("\n")).toHaveLength(
-    4,
-  );
-  expect(() => readFileSync(permanentCosignCalls, "utf8")).toThrow();
-
-  const emptyCalls = callsPath("resolay-release-tag-calls");
-  const emptyCosignCalls = callsPath("resolay-release-tag-cosign");
-  expect(
-    releaseTagDigest(`echo inspect >> "$CALLS"`, {
-      CALLS: emptyCalls,
-      COSIGN_CALLS: emptyCosignCalls,
-    }).status,
-  ).toBe(1);
-  expect(readFileSync(emptyCalls, "utf8").trim()).toBe("inspect");
-  expect(() => readFileSync(emptyCosignCalls, "utf8")).toThrow();
-
-  const differentCalls = callsPath("resolay-release-tag-calls");
-  const differentCosignCalls = callsPath("resolay-release-tag-cosign");
-  expect(
-    releaseTagDigest(
-      `echo inspect >> "$CALLS"\necho sha256:${"b".repeat(64)}`,
-      { CALLS: differentCalls, COSIGN_CALLS: differentCosignCalls },
-    ).status,
-  ).toBe(1);
-  expect(readFileSync(differentCalls, "utf8").trim()).toBe("inspect");
-  expect(() => readFileSync(differentCosignCalls, "utf8")).toThrow();
-
-  const missingCalls = callsPath("resolay-release-tag-calls");
-  expect(
-    releaseTagDigest(
-      `echo inspect >> "$CALLS"
-      echo 'ERROR: ${image}: not found' >&2
-      exit 1`,
-      {
-        CALLS: missingCalls,
-        COSIGN_CALLS: callsPath("resolay-release-tag-cosign"),
-      },
-    ).status,
-  ).toBe(1);
-  expect(readFileSync(missingCalls, "utf8").trim()).toBe("inspect");
-});
-
-test("a version that is not published yet has no digest to reuse", () => {
-  expect(
-    publishedReleaseDigest(
-      `printf '\\nERROR: %s: not found\\n \\n' "${image}" >&2; exit 1`,
-      "exit 1",
-    ),
-  ).toEqual({ status: 0, stdout: "" });
-});
-
-test("a published version signed by this workflow for this tag keeps its digest", () => {
-  const cosign = `[ "$1 $2 $3 $4" = "verify ghcr.io/resolay/resolay@${digest} --certificate-identity ${identity}" ]`;
-  expect(publishedReleaseDigest(`echo ${digest}`, cosign)).toEqual({
-    status: 0,
-    stdout: digest,
-  });
-});
-
-test("a published version this workflow did not sign for this tag is refused", () => {
-  expect(publishedReleaseDigest(`echo ${digest}`, "exit 1")).toEqual({
-    status: 1,
-    stdout: "",
-  });
-});
-
-test("a published tag whose manifest is missing is not taken for an unpublished version", () => {
-  expect(
-    publishedReleaseDigest(
-      `echo "ERROR: ghcr.io/resolay/resolay@${digest}: not found" >&2; exit 1`,
-      "exit 0",
-    ),
-  ).toEqual({ status: 1, stdout: "" });
-});
-
-test("a rejected manifest stops the release even when the error ends with the tag and not found", () => {
-  expect(
-    publishedReleaseDigest(
-      `echo "ERROR: rejecting 5000000 byte manifest for ${image}: not found" >&2; exit 1`,
-      "exit 0",
-    ),
-  ).toEqual({ status: 1, stdout: "" });
-});
-
-test("a malformed published digest stops the release", () => {
-  expect(publishedReleaseDigest('echo "sha256:invalid"', "exit 0")).toEqual({
-    status: 1,
-    stdout: "",
-  });
-});
-
-function expectRegistryRetries(error: string) {
-  const directory = mkdtempSync(join(tmpdir(), "resolay-registry-calls-"));
-  onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
-  const calls = join(directory, "calls");
-  const result = run(
-    "published-release-digest.sh",
-    [image, identity],
-    {
-      docker: `echo inspect >> "$CALLS"\n${error}\nexit 1`,
-      cosign: 'echo cosign >> "$CALLS"',
-      sleep: 'echo "sleep $*" >> "$CALLS"',
-    },
-    { CALLS: calls },
-  );
-  expect(result).toEqual({ status: 1, stdout: "" });
-  expect(readFileSync(calls, "utf8").trim().split("\n")).toEqual([
-    "inspect",
-    "sleep 1",
-    "inspect",
-    "sleep 2",
-    "inspect",
-    "sleep 3",
-    "inspect",
-  ]);
-}
-
-test("a registry error is not taken for an unpublished version", () => {
-  expectRegistryRetries('echo "ERROR: unexpected status 503" >&2');
-});
-
-test("a registry error before the exact missing-tag message stops the release", () => {
-  expectRegistryRetries(`echo "ERROR: unexpected status 503" >&2
-echo "ERROR: ${image}: not found" >&2`);
+test.each<[string, string, string, number, string]>([
+  [
+    "a version that is not published yet has no digest to reuse",
+    `printf '\\nERROR: %s: not found\\n \\n' "${image}" >&2; exit 1`,
+    "exit 1",
+    0,
+    "",
+  ],
+  [
+    "a published version signed by this workflow for this tag keeps its digest",
+    `echo ${digest}`,
+    `[ "$1 $2 $3 $4" = "verify ghcr.io/resolay/resolay@${digest} --certificate-identity ${identity}" ]`,
+    0,
+    digest,
+  ],
+  [
+    "a published version this workflow did not sign for this tag is refused",
+    `echo ${digest}`,
+    "exit 1",
+    1,
+    "",
+  ],
+  [
+    "a published tag whose manifest is missing is not taken for an unpublished version",
+    `echo "ERROR: ghcr.io/resolay/resolay@${digest}: not found" >&2; exit 1`,
+    "exit 0",
+    1,
+    "",
+  ],
+  [
+    "a rejected manifest stops the release even when the error ends with the tag and not found",
+    `echo "ERROR: rejecting 5000000 byte manifest for ${image}: not found" >&2; exit 1`,
+    "exit 0",
+    1,
+    "",
+  ],
+  [
+    "a malformed published digest stops the release",
+    'echo "sha256:invalid"',
+    "exit 0",
+    1,
+    "",
+  ],
+])("%s", (_title, docker, cosign, status, stdout) => {
+  expect(publishedReleaseDigest(docker, cosign)).toEqual({ status, stdout });
 });
 
 const verifySection = "## Verify\n\nVerify the image with cosign.";
@@ -425,88 +325,42 @@ function signReleaseCandidate(
   );
 }
 
-test("a candidate already signed by this workflow is reused without signing again", () => {
-  expect(
-    signReleaseCandidate(
-      `[[ $4 == ${candidate} ]] && echo ${digest}`,
-      `[[ $* == 'verify ${candidate} --certificate-identity ${identity} --certificate-oidc-issuer https://token.actions.githubusercontent.com' ]]`,
-    ),
-  ).toEqual({
-    status: 0,
-    stdout: `${candidate} is already signed by this workflow`,
-  });
-});
-
-test("a candidate is signed at the recorded digest when verification fails with multi-line output", () => {
-  expect(
-    signReleaseCandidate(
-      `echo ${digest}`,
-      `if [[ $1 == verify ]]; then
-        echo 'Error: no signatures found' >&2
-        echo 'error during command execution: no signatures found' >&2
-        exit 10
-      fi
-      [[ $* == 'sign --yes ${candidate}' ]] && echo 'signed candidate'`,
-    ),
-  ).toEqual({ status: 0, stdout: "signed candidate" });
-});
-
-test("a recorded candidate that is missing from the registry stops the release", () => {
-  expect(signReleaseCandidate("exit 1", 'echo "called cosign"')).toEqual({
-    status: 1,
-    stdout: "",
-  });
-});
-
-test("candidate registry reads retry network errors and reject wrong answers", () => {
-  const retryCalls = callsPath("resolay-sign-candidate-calls");
-  const result = signReleaseCandidate(
-    `echo inspect >> "$CALLS"
-    if [ ! -e "$CALLS.failed" ]; then
-      touch "$CALLS.failed"
-      echo 'ERROR: unexpected status 503' >&2
-      exit 1
+test.each<[string, string, string, number, string]>([
+  [
+    "a candidate already signed by this workflow is reused without signing again",
+    `[[ $4 == ${candidate} ]] && echo ${digest}`,
+    `[[ $* == 'verify ${candidate} --certificate-identity ${identity} --certificate-oidc-issuer https://token.actions.githubusercontent.com' ]]`,
+    0,
+    `${candidate} is already signed by this workflow`,
+  ],
+  [
+    "a candidate is signed at the recorded digest when verification fails with multi-line output",
+    `echo ${digest}`,
+    `if [[ $1 == verify ]]; then
+      echo 'Error: no signatures found' >&2
+      echo 'error during command execution: no signatures found' >&2
+      exit 10
     fi
-    echo ${digest}`,
-    `[[ $1 == verify ]]`,
-    { CALLS: retryCalls },
-  );
-  expect(result).toEqual({
-    status: 0,
-    stdout: `${candidate} is already signed by this workflow`,
-  });
-  expect(readFileSync(retryCalls, "utf8").trim().split("\n")).toEqual([
-    "inspect",
-    "inspect",
-  ]);
-
-  const permanentCalls = callsPath("resolay-sign-candidate-calls");
-  expect(
-    signReleaseCandidate(
-      `echo inspect >> "$CALLS"
-    echo 'ERROR: unexpected status 503' >&2
-    exit 1`,
-      'echo "called cosign"',
-      { CALLS: permanentCalls },
-    ),
-  ).toEqual({ status: 1, stdout: "" });
-  expect(readFileSync(permanentCalls, "utf8").trim().split("\n")).toHaveLength(
-    4,
-  );
-
-  expect(signReleaseCandidate(":", 'echo "called cosign"')).toEqual({
-    status: 1,
-    stdout: "",
-  });
-});
-
-test("a registry response with a different digest stops the release before signing", () => {
-  expect(
-    signReleaseCandidate(
-      `echo sha256:${"b".repeat(64)}`,
-      'echo "called cosign"',
-    ),
-  ).toEqual({ status: 1, stdout: "" });
+    [[ $* == 'sign --yes ${candidate}' ]] && echo 'signed candidate'`,
+    0,
+    "signed candidate",
+  ],
+  [
+    "a recorded candidate that is missing from the registry stops the release",
+    "exit 1",
+    'echo "called cosign"',
+    1,
+    "",
+  ],
+  [
+    "a registry response with a different digest stops the release before signing",
+    `echo sha256:${"b".repeat(64)}`,
+    'echo "called cosign"',
+    1,
+    "",
+  ],
+])("%s", (_title, docker, cosign, status, stdout) => {
+  expect(signReleaseCandidate(docker, cosign)).toEqual({ status, stdout });
 });
 
 const sourceCommit = "e0ba4250123456789012345678901234567890123";
@@ -573,55 +427,156 @@ test("both platforms pass when their max-mode provenance names the release commi
   });
 });
 
-test("image attestation reads retry network errors and reject wrong answers", () => {
-  const retryCalls = callsPath("resolay-image-attestation-calls");
-  const result = imageAttestations(
-    provenanceV1,
-    `echo inspect >> "$CALLS"
-    if [ ! -e "$CALLS.failed" ]; then
-      touch "$CALLS.failed"
-      echo 'ERROR: unexpected status 503' >&2
-      exit 1
-    fi
-    ${attestationsDocker}`,
-    { CALLS: retryCalls },
-  );
-  expect(result.status).toBe(0);
-  expect(readFileSync(retryCalls, "utf8").trim().split("\n")).toHaveLength(5);
+type RegistryRead = (
+  docker: string,
+  calls: string,
+) => { status: number | null; stdout: string };
 
-  const permanentCalls = callsPath("resolay-image-attestation-calls");
-  const permanent = imageAttestations(
-    provenanceV1,
-    `echo inspect >> "$CALLS"
-    echo 'ERROR: unexpected status 503' >&2
-    exit 1`,
-    { CALLS: permanentCalls },
+const releaseStep: RegistryRead = (docker, calls) =>
+  releaseTagDigest(docker, { CALLS: calls, COSIGN_CALLS: calls });
+const publishedRead: RegistryRead = (docker, calls) =>
+  run(
+    "published-release-digest.sh",
+    [image, identity],
+    {
+      docker,
+      cosign: 'echo cosign >> "$CALLS"',
+      sleep: 'echo "sleep $*" >> "$CALLS"',
+    },
+    { CALLS: calls },
   );
-  expect(permanent.status).toBe(1);
-  expect(readFileSync(permanentCalls, "utf8").trim().split("\n")).toHaveLength(
-    4,
-  );
-
-  const missingCalls = callsPath("resolay-image-attestation-calls");
-  const missing = imageAttestations(
-    provenanceV1,
-    `echo inspect >> "$CALLS"
-    echo 'ERROR: ${candidate}: not found' >&2
-    exit 1`,
-    { CALLS: missingCalls },
-  );
-  expect(missing.status).toBe(1);
-  expect(readFileSync(missingCalls, "utf8").trim()).toBe("inspect");
-
-  const emptyCalls = callsPath("resolay-image-attestation-calls");
-  const empty = imageAttestations(provenanceV1, `echo inspect >> "$CALLS"`, {
-    CALLS: emptyCalls,
+const candidateRead: RegistryRead = (docker, calls) =>
+  signReleaseCandidate(docker, 'echo "cosign $1" >> "$CALLS"', {
+    CALLS: calls,
   });
-  expect(empty.status).toBe(1);
-  expect(readFileSync(emptyCalls, "utf8").trim().split("\n")).toEqual([
-    "inspect",
-    "inspect",
-  ]);
+const attestationRead: RegistryRead = (docker, calls) =>
+  imageAttestations(provenanceV1, docker, { CALLS: calls });
+
+const inspected = 'echo inspect >> "$CALLS"';
+const failing = (...errors: string[]) =>
+  [
+    inspected,
+    ...errors.map((error) => `echo 'ERROR: ${error}' >&2`),
+    "exit 1",
+  ].join("\n");
+const failingOnce = (answer: string) => `${inspected}
+if [ ! -e "$CALLS.failed" ]; then
+  touch "$CALLS.failed"
+  echo 'ERROR: unexpected status 503' >&2
+  exit 1
+fi
+${answer}`;
+const outage = failing("unexpected status 503");
+const inspections = (count: number) => Array<string>(count).fill("inspect");
+const retriedWithBackoff = [
+  "inspect",
+  "sleep 1",
+  "inspect",
+  "sleep 2",
+  "inspect",
+  "sleep 3",
+  "inspect",
+];
+
+test.each<[string, RegistryRead, string, object]>([
+  [
+    "the release's digest check retries a network error and then verifies",
+    releaseStep,
+    failingOnce('echo "$DIGEST"'),
+    {
+      status: 0,
+      calls: [...inspections(2), expect.stringContaining(`verify ${image}`)],
+    },
+  ],
+  [
+    "the release's digest check gives up on a lasting network error",
+    releaseStep,
+    outage,
+    { status: 1, calls: inspections(4) },
+  ],
+  [
+    "the release's digest check refuses an empty answer",
+    releaseStep,
+    inspected,
+    { status: 1, calls: inspections(1) },
+  ],
+  [
+    "the release's digest check refuses another digest",
+    releaseStep,
+    `${inspected}\necho sha256:${"b".repeat(64)}`,
+    { status: 1, calls: inspections(1) },
+  ],
+  [
+    "the release's digest check does not retry a missing manifest",
+    releaseStep,
+    failing(`${image}: not found`),
+    { status: 1, calls: inspections(1) },
+  ],
+  [
+    "a registry error is not taken for an unpublished version",
+    publishedRead,
+    outage,
+    { status: 1, stdout: "", calls: retriedWithBackoff },
+  ],
+  [
+    "a registry error before the exact missing-tag message stops the release",
+    publishedRead,
+    failing("unexpected status 503", `${image}: not found`),
+    { status: 1, stdout: "", calls: retriedWithBackoff },
+  ],
+  [
+    "a candidate read retries a network error",
+    candidateRead,
+    failingOnce(`echo ${digest}`),
+    {
+      status: 0,
+      stdout: `${candidate} is already signed by this workflow`,
+      calls: [...inspections(2), "cosign verify"],
+    },
+  ],
+  [
+    "a candidate read gives up on a lasting network error",
+    candidateRead,
+    outage,
+    { status: 1, stdout: "", calls: inspections(4) },
+  ],
+  [
+    "a candidate read refuses an empty answer",
+    candidateRead,
+    inspected,
+    { status: 1, stdout: "", calls: inspections(1) },
+  ],
+  [
+    "an attestation read retries a network error",
+    attestationRead,
+    failingOnce(attestationsDocker),
+    { status: 0, calls: inspections(5) },
+  ],
+  [
+    "an attestation read gives up on a lasting network error",
+    attestationRead,
+    outage,
+    { status: 1, calls: inspections(4) },
+  ],
+  [
+    "an attestation read does not retry a missing manifest",
+    attestationRead,
+    failing(`${candidate}: not found`),
+    { status: 1, calls: inspections(1) },
+  ],
+  [
+    "an attestation read refuses an empty answer",
+    attestationRead,
+    inspected,
+    { status: 1, calls: inspections(2) },
+  ],
+])("%s", (_title, read, docker, expected) => {
+  const log = callsPath("resolay-registry-calls");
+  const result = read(docker, log);
+  expect({
+    ...result,
+    calls: readFileSync(log, "utf8").trim().split("\n"),
+  }).toMatchObject(expected);
 });
 
 test("a different source commit for one platform stops the release", () => {
