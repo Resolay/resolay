@@ -137,10 +137,16 @@ Commit a file `apps/server/drizzle/<tag>.impact.json` with each new migration, w
 }
 ```
 
-- `data`: what happens to existing rows. `none`, `backfill` (fills an added column), `rewrite` (changes existing values) or `delete`.
-- `rewrites`: the existing tables that PostgreSQL rewrites in full.
-- `rollback.oldest`: the oldest release that runs on the migrated database by changing only the image.
-- `rollback.breaksWhen`: sentences that state when that rollback stops being possible.
+- `data`: the most destructive effect that applies to existing data.
+  - `delete`: removes rows, or drops a column or a table, even when no row is deleted.
+  - `rewrite`: changes existing values.
+  - `backfill`: fills an added column with a statement such as `UPDATE`.
+  - `none`: none of these. A column that gets its value only from `ADD COLUMN ... DEFAULT` belongs here.
+- `rewrites`: the existing tables that PostgreSQL rewrites in full, also when `data` is `none`.
+- `rollback.oldest`: the oldest release that runs on the migrated database by changing only the image. It runs when its features work and no data is lost, not only when it starts. When no earlier release does, name the release that will contain the migration, which is the next minor release.
+- `rollback.breaksWhen`: sentences that state when that rollback stops being possible. Include what depends on use after the update, such as a new kind of value that an older release cannot read.
+
+The file does not change the advice to operators: [going back](docs/operating/upgrade.md#go-back-to-the-earlier-version) means restoring the backup.
 
 Nothing compares the file with the SQL, so derive each value from the SQL and from the code of the releases you name.
 
