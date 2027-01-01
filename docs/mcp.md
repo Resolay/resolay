@@ -346,7 +346,7 @@ Each tool call that reaches the API is made with the token. On `/mcp`, a tool th
 
 `POST /mcp/readonly` serves the [resources](#resources) and only the tools that read:
 
-`get_task`, `get_task_report`, `list_tasks`, `list_comments`, `list_events`, `list_teams`, `get_team`, `list_projects`, `get_project`, `list_outcomes`, `get_outcome`, `list_outcome_updates`, `list_initiatives`, `get_initiative`, `get_initiative_task`, `list_milestones`, `get_milestone`, `get_milestone_task`, `list_templates`, `list_views`, `list_task_statuses`, `get_task_status`, `list_task_labels`, `list_users`, `get_user`, `whoami`, `get_workspace`, and, for people, `get_notifications`.
+`get_task`, `get_task_report`, `list_tasks`, `list_comments`, `list_events`, `list_teams`, `get_team`, `list_projects`, `get_project`, `list_outcomes`, `get_outcome`, `list_outcome_updates`, `list_initiatives`, `get_initiative`, `list_initiative_tasks`, `get_initiative_task`, `list_milestones`, `get_milestone`, `list_milestone_tasks`, `get_milestone_task`, `list_templates`, `list_views`, `list_task_statuses`, `get_task_status`, `list_task_labels`, `list_users`, `get_user`, `whoami`, `get_workspace`, and, for people, `get_notifications`.
 
 A client connected there cannot change workspace content, whatever its token's scopes. Authentication still updates the token's `lastUsedAt` at most once a minute.
 

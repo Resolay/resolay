@@ -401,7 +401,7 @@ The counts, `bucket`, `teamId` and the rules for a complete list are those of [r
 
 #### Change what a milestone requires
 
-Add, exclude or restore one task as for [an initiative](#change-what-an-initiative-requires), with the task's `etag` in this milestone as `If-Match`. Only unarchived tasks of the milestone's project can be added, restored or moved. To add or restore a task that another milestone of the project includes returns `422 task-in-milestone`, which does not name that milestone.
+Add, exclude or restore one task as for [an initiative](#change-what-an-initiative-requires), with the task's `etag` in this milestone as `If-Match`. Only unarchived tasks of the milestone's project can be added, restored or moved. To add or restore a task that another milestone of the project includes returns `422 task-in-milestone`, which does not name that milestone. To find it, list the project's milestones and get the task in each until `included` is `true`.
 
 To move a task, get it in both milestones. Then send the `PUT` to the new milestone, with the task's `etag` there as `If-Match` and the old milestone in `from`:
 

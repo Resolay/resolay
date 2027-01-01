@@ -21,9 +21,7 @@ export const milestoneTaskToolScopes = {
 const { body } = saveMilestoneTaskRoute.request;
 const target = {
   milestoneId: MilestoneId.describe("A milestone ID from list_milestones."),
-  taskId: TaskId.describe(
-    "A task UUID from list_milestone_tasks or a full list_tasks row (compact: false).",
-  ),
+  taskId: TaskId,
 };
 
 export function registerMilestoneTaskTools(
@@ -47,7 +45,7 @@ export function registerMilestoneTaskTools(
   register(
     "save_milestone_task",
     {
-      description: `Add one task of the project to what a milestone requires, exclude it or restore it. Change only a task that you were asked to change. An archived task, or one that left the project, can only be excluded. A 422 task-in-milestone means that another milestone of the project includes the task. To move it from there, call get_milestone_task for both milestones, then call this tool for the new one with \`included: true\` and the old one in \`from\`. A move changes both milestones or neither. After a lost answer or a 5xx other than planning-suspended, repeat the same call with the same idempotencyKey. A 404 on a repeat means that you can no longer open the task or milestone, although the change may be saved. After a 412, call get_milestone_task again before you decide, for both milestones of a move.`,
+      description: `Add one task of the project to what a milestone requires, exclude it or restore it. Change only a task that you were asked to change. An archived task, or one that left the project, can only be excluded. A 422 task-in-milestone means that another milestone of the project includes the task. To find it, call list_milestones and then get_milestone_task for each until \`included\` is true. To move the task from there, call get_milestone_task for both milestones, then call this tool for the new one with \`included: true\` and the old one in \`from\`. A move changes both milestones or neither. After a lost answer or a 5xx other than planning-suspended, repeat the same call with the same idempotencyKey. A 404 on a repeat means that you can no longer open the task or milestone, although the change may be saved. After a 412, call get_milestone_task again before you decide, for both milestones of a move.`,
       inputSchema: z.strictObject({
         ...target,
         ...body.content["application/json"].schema.shape,

@@ -24,7 +24,7 @@ import {
 export const milestoneUsage = `
   Everyone who can open the project, now or later, sees a milestone's name and
   target date. The notes on the tasks of an initiative apply to those of a
-  milestone too. Repeat a create or update with the same key and input.
+  milestone too.
   resolay milestone list --project ID [--limit N] [--cursor CURSOR]
   resolay milestone get ID
   resolay milestone create --project ID --idempotency-key KEY --if-match ETAG
