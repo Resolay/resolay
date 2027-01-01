@@ -11,6 +11,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
   ActorSummary,
   Comment,
+  contractRoutes,
   Me,
   type ProblemSlug,
   page,
@@ -20,6 +21,7 @@ import {
   Workspace,
 } from "@resolay/schema";
 import { describe, expect, onTestFinished, test } from "vitest";
+import { operationsNoStepRequests } from "../../../packages/mcp/test/operations-no-step-requests.ts";
 import { lockUserAccount } from "../src/db/locks.ts";
 import { type Credentials, listen, send } from "./client.ts";
 import { requestDuringChange } from "./during-lock.ts";
@@ -893,3 +895,113 @@ test.each([
   expect(ran.stderr).toContain(variable);
   expect(ran.stderr).not.toContain("hush");
 });
+
+const commandSteps: [operationId: string, args: string[], input?: string][] = [
+  ["listViews", ["view", "list"]],
+  ["getView", ["view", "get", someId]],
+  ["createView", create, `{"name":"Open","teamId":"${someId}"}`],
+  ["updateView", update, named],
+  ["listWorkspaceViews", ["view", "list", "--workspace"]],
+  ["getWorkspaceView", ["view", "get", someId, "--workspace"]],
+  ["createWorkspaceView", [...create, "--workspace"], named],
+  ["updateWorkspaceView", [...update, "--workspace"], named],
+  ["listOutcomes", ["project", "list"]],
+  ["getOutcome", ["project", "get", someId]],
+  ["listTeams", ["team", "list"]],
+  ["getTeam", ["team", "get", "ENG"]],
+];
+
+const operationsWithoutCommand = {
+  "team list and team get request the Team path": [
+    "listProjects",
+    "getProject",
+  ],
+  "no command yet": [
+    "getMe",
+    "getWorkspace",
+    "listActors",
+    "getActor",
+    "listStatuses",
+    "listLabels",
+    "createLabel",
+    "updateLabel",
+    "createOutcome",
+    "updateOutcome",
+    "listOutcomeUpdates",
+    "createOutcomeUpdate",
+    "editOutcomeUpdate",
+    "setOutcomeUpdateReaction",
+    "listTasks",
+    "createTask",
+    "getTask",
+    "updateTask",
+    "reorderTask",
+    "listComments",
+    "createComment",
+    "updateComment",
+    "deleteComment",
+    "resolveComment",
+    "reopenComment",
+    "setCommentReaction",
+    "listNotifications",
+    "updateNotification",
+    "listTemplates",
+    "listEvents",
+    "listActivityTasks",
+  ],
+};
+
+async function refusingApi() {
+  const sent: string[] = [];
+  const server = createServer((request, response) => {
+    const asked = `${request.method} ${request.url?.split("?")[0]}`;
+    const route = contractRoutes.find(({ method, path }) => {
+      const pattern = path.replace(/\{\w+\}/g, "[^/]+");
+      return new RegExp(`^${method} ${pattern}$`, "i").test(asked);
+    });
+    sent.push(route?.operationId ?? asked);
+    response.writeHead(403).end();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  onTestFinished(() => void server.close());
+  const { port } = server.address() as AddressInfo;
+  const url = `http://127.0.0.1:${port}`;
+  return { sent, env: { RESOLAY_URL: url, RESOLAY_TOKEN: "rsp_synthetic" } };
+}
+
+test("each refused command sends one request, for the operation it names", async () => {
+  const { sent, env } = await refusingApi();
+  const requests: unknown[] = [];
+  for (const [operationId, args, input] of commandSteps) {
+    const { status } = await runAsync(args, env, input);
+    requests.push([operationId, status, sent.splice(0)]);
+  }
+  expect(requests).toEqual(commandSteps.map(([id]) => [id, 1, [id]]));
+}, 60_000);
+
+test("every operation that MCP requests has a command or is named without one", async () => {
+  const { sent, env } = await refusingApi();
+  const args = [...resolay, "mcp"];
+  const client = new Client({ name: "recorder", version: "1" });
+  onTestFinished(() => client.close());
+  await client.connect(
+    new StdioClientTransport({ command: process.execPath, args, env }),
+  );
+  const { resourceTemplates } = await client.listResourceTemplates();
+  for (const { uriTemplate } of resourceTemplates) {
+    const uri = uriTemplate.replace("{id}", someId).replace("{key}", "ENG");
+    const cursor = `${new URL(uri).host}.`;
+    await expect(client.readResource({ uri })).rejects.toThrow();
+    await expect(client.listResources({ cursor })).rejects.toThrow();
+  }
+  expect(sent).toHaveLength(resourceTemplates.length * 2);
+  const withCommand = new Set(commandSteps.map(([id]) => id));
+  const withoutCommand = contractRoutes
+    .map(({ operationId }) => operationId)
+    .filter((id) => sent.includes(id) || !operationsNoStepRequests.includes(id))
+    .filter((id) => !withCommand.has(id));
+  expect(withoutCommand.sort()).toEqual(
+    Object.values(operationsWithoutCommand).flat().sort(),
+  );
+}, 20_000);
