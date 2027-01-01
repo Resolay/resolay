@@ -6,18 +6,22 @@ import {
   CreateTask,
   createCommentRoute,
   createTaskRoute,
+  getTeamRoute,
   IfMatch,
   listStatusesRoute,
   type TaskWriteResult,
+  TeamKey,
   UpdateTask,
   updateTaskRoute,
   withTeamId,
 } from "@resolay/schema";
+import type { Client } from "@resolay/sdk";
 import { z } from "zod";
 import {
   argumentsOf,
   type Call,
   checked,
+  flag,
   only,
   pageOf,
   printableKey,
@@ -27,9 +31,10 @@ import {
 import { optionOf } from "./task-commands.ts";
 
 export const writeUsage = `  resolay status list --team KEY
-  resolay task create --team ID --title TEXT [FIELD]... [--idempotency-key KEY]
-  resolay task update TASK [--if-match VERSION] [--team ID] [--title TEXT]
-                      [FIELD]... [--duplicate-of TASK|none]
+  resolay task create --team KEY --title TEXT [FIELD]... [--idempotency-key KEY]
+  resolay task update TASK [--if-match VERSION] [--team KEY] [--title TEXT]
+                      [FIELD]... [--clear-description]
+                      [--duplicate-of TASK|none]
                       [--remove-blocks|--remove-blocked-by TASK]...
                       [--related|--remove-related TASK]...
                       [--remove-pull-request URL]... [--idempotency-key KEY]
@@ -39,6 +44,8 @@ export const writeUsage = `  resolay status list --team KEY
            [--parent TASK|none] [--project ID|none] [--label ID]...
            [--label none] [--blocks|--blocked-by TASK]...
            [--pull-request "URL [TITLE]"]...
+    --label replaces all labels of the task.
+    --team in task update moves the task to that team.
   resolay comment create TASK (--body TEXT | --body-file FILE|-) [--type TYPE]
                          [--parent COMMENT] [--idempotency-key KEY]`;
 
@@ -104,18 +111,25 @@ async function inputOf<Body>(
     z.object({ "idempotency-key": key, "if-match": IfMatch.optional() }),
     { ...values, "if-match": version && `"${version}"` },
   );
+  const { team } = checked(z.object({ team: TeamKey.optional() }), values);
   const body: Record<string, unknown> = {};
   for (const [field, accepted] of Object.entries(schema.shape)) {
+    if (field === "projectId") continue;
     const name = nameOf(field);
     const path = values[`${name}-file`];
-    if (path !== undefined && values[name] !== undefined)
-      throw new UsageError(`Pass either --${name} or --${name}-file.`);
+    const ways = [name, `${name}-file`, `clear-${name}`];
+    const given = ways.filter((way) => values[way] !== undefined);
+    if (given.length > 1)
+      throw new UsageError(`Pass either --${given.join(" or --")}.`);
+    if (field === "description" && values[name] === "")
+      throw new UsageError("There is no text in --description.");
     let value = parsed(field, accepted, values[name]);
     if (typeof path === "string") value = await textIn(path);
+    if (values[`clear-${name}`]) value = "";
     checked(z.object({ [name]: accepted }), { [name]: value });
     body[field] = value;
   }
-  return { headers, positionals, body: checked(schema, body) };
+  return { headers, positionals, team, body: checked(schema, body) };
 }
 
 async function onTask<Body>(...input: Parameters<typeof inputOf<Body>>) {
@@ -129,21 +143,35 @@ const written = ({ task, change }: TaskWriteResult) => ({
   change,
 });
 
+async function inTeam(client: Client, key: TeamKey) {
+  const { id } = await client.request(getTeamRoute, { params: { key } });
+  return { projectId: id };
+}
+
 async function createTask(args: string[]): Promise<Call> {
-  const { positionals, ...write } = await inputOf(CreateTask, args);
+  const schema = CreateTask.partial({ projectId: true });
+  const { positionals, team, headers, body } = await inputOf(schema, args);
   if (positionals.length) throw new UsageError("Pass the title as --title.");
-  return async (client) =>
-    written(await client.request(createTaskRoute, write));
+  if (!team) throw new UsageError("Pass --team KEY.");
+  return async (client) => {
+    const placed = { ...body, ...(await inTeam(client, team)) };
+    const write = { headers, body: placed };
+    return written(await client.request(createTaskRoute, write));
+  };
 }
 
 async function updateTask(args: string[]): Promise<Call> {
-  const write = await onTask(UpdateTask, args, { "if-match": text });
-  return async (client) =>
-    written(await client.request(updateTaskRoute, write));
+  const more = { "if-match": text, "clear-description": flag };
+  const { team, body, ...write } = await onTask(UpdateTask, args, more);
+  return async (client) => {
+    const moved = team && (await inTeam(client, team));
+    const change = { ...write, body: { ...body, ...moved } };
+    return written(await client.request(updateTaskRoute, change));
+  };
 }
 
 async function createComment(args: string[]): Promise<Call> {
-  const write = await onTask(CreateComment, args);
+  const { team, ...write } = await onTask(CreateComment, args);
   return (client) => client.request(createCommentRoute, write);
 }
 

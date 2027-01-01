@@ -3,12 +3,7 @@ import { readFileSync } from "node:fs";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { createMcpServer } from "@resolay/mcp";
 import { createClient, EnvironmentError } from "@resolay/sdk";
-import {
-  commandNames,
-  commandUsage,
-  runCommand,
-  UsageError,
-} from "./commands.ts";
+import { commandUsage, runCommand, UsageError } from "./commands.ts";
 import { mcpClientOptionsFromEnv } from "./mcp-client.ts";
 
 const usage = `Usage:
@@ -51,7 +46,15 @@ async function serveMcp(env: NodeJS.ProcessEnv): Promise<void> {
   await createMcpServer(client, { agent }).connect(new StdioServerTransport());
 }
 
-const resources = commandNames.map((name) => name.split(" ")[0]);
+const resources = [
+  "view",
+  "project",
+  "team",
+  "task",
+  "comment",
+  "status",
+  "whoami",
+];
 
 const isHelp = (arg: string | undefined) => arg === "--help" || arg === "-h";
 

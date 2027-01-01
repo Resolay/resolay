@@ -31,7 +31,7 @@ import { taskCommands, taskUsage } from "./task-commands.ts";
 import { writeCommands, writeUsage } from "./write-commands.ts";
 
 export type { Call };
-export { argumentsOf, checked, only, pageOf, paging, printableKey, text };
+export { argumentsOf, checked, flag, only, pageOf, paging, printableKey, text };
 
 export const commandUsage = `  resolay view list [--workspace | --team KEY] [--limit N] [--cursor CURSOR]
   resolay view get ID [--workspace]
@@ -261,8 +261,7 @@ function failureOf(error: unknown): object {
   return { title: "The server gave no readable answer." };
 }
 
-function mayHaveSaved(action: string | undefined, error: unknown): boolean {
-  if (action !== "create" && action !== "update") return false;
+function mayHaveSaved(error: unknown): boolean {
   if (error instanceof ProblemError)
     return (
       error.status >= 500 ||
@@ -298,11 +297,16 @@ export async function runCommand(
   const options = mcpClientOptionsFromEnv(env);
   refuseMalformed(options);
   const client = createClient(options);
+  let writing = false;
+  const request: Client["request"] = (route, ...rest) => {
+    writing = route.method !== "get";
+    return client.request(route, ...rest);
+  };
   try {
-    process.stdout.write(jsonLine(await call(client)));
+    process.stdout.write(jsonLine(await call({ ...client, request })));
   } catch (error) {
     const failure = failureOf(error);
-    const unknown = mayHaveSaved(action, error);
+    const unknown = writing && mayHaveSaved(error);
     process.stderr.write(
       jsonLine(unknown ? { ...failure, result: "unknown" } : failure),
     );

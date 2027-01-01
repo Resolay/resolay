@@ -31,7 +31,7 @@ These commands call the API with the same variables as [`resolay mcp`](mcp.md#ov
 | `resolay whoami`                            | Prints the calling person or agent.                                                      |
 | `resolay task list`                         | Lists tasks. The options below narrow the list.                                          |
 | `resolay task get TASK`                     | Prints one task. `--include relay,graph,comments,pullRequests` adds the parts you name.  |
-| `resolay task create`                       | Creates a task. Needs `--team ID` and `--title TEXT`.                                    |
+| `resolay task create`                       | Creates a task. Needs `--team KEY` and `--title TEXT`.                                   |
 | `resolay task update TASK`                  | Changes the fields you name. `--if-match VERSION` refuses a task that changed since.     |
 | `resolay comment list TASK`                 | Lists a task's comments, oldest first. `--type TYPE` keeps one type.                     |
 | `resolay comment create TASK`               | Posts a comment. Needs `--body TEXT` or `--body-file FILE`.                              |
@@ -51,16 +51,16 @@ These commands call the API with the same variables as [`resolay mcp`](mcp.md#ov
 resolay task list --holder me --open
 ```
 
-`task create` and `task update` take the fields of the API, and `--help` lists their options. They name teams, statuses, labels and members by ID, so `--team` takes the `id` from `resolay team get KEY` here. This hands a task to the next holder:
+`task create` and `task update` take the fields of the API, and `--help` lists their options. They name statuses, labels and members by ID. `--team KEY` picks the team of a new task. In `task update` it moves the task to that team, which gives it a new identifier, drops the labels of its old team and can change its status, assignee and delegate. An unknown or hidden key stops the command before it writes. This hands a task to the next holder:
 
 ```sh
 resolay task update ENG-42 --if-match 7 --status "$STATUS_ID" --delegate "$REVIEWER_ID" \
   --handoff-note-file note.md --idempotency-key eng-42-review
 ```
 
-An omitted option changes nothing. `none` clears `--assignee`, `--delegate`, `--parent`, `--project`, `--due-on`, `--duplicate-of` and `--label`, and `--description ''` clears the description. `--label` replaces all labels, so repeat it for each label to keep. `--pull-request 'URL TITLE'` links a pull request with an optional title.
+An omitted option changes nothing. `none` clears `--assignee`, `--delegate`, `--parent`, `--project`, `--due-on`, `--duplicate-of` and `--label`, and `--clear-description` clears the description. `--label` replaces all labels, so repeat it for each label to keep. `--pull-request 'URL TITLE'` links a pull request with an optional title.
 
-`--description-file`, `--handoff-note-file` and `--body-file` read UTF-8 text from a file, or from standard input with `-`. The shell then expands nothing in it. An empty text is refused.
+`--description-file`, `--handoff-note-file` and `--body-file` read UTF-8 text from a file, or from standard input with `-`. The shell then expands nothing in it. An empty text is refused, also in `--description`.
 
 Add `--workspace` to a `view` command for [workspace views](api.md#workspace-views), which take no `--team`. Repeat `--state` for several states. `--archived` lists only archived projects. `--time-zone ZONE` sets the zone in which both `project` commands count overdue tasks.
 

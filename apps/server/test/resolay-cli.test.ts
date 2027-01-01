@@ -561,10 +561,10 @@ async function relay(url: string, change: (reply: Reply) => Reply | null) {
   return { url: `http://127.0.0.1:${port}`, keys };
 }
 
-async function dropFirstAnswer(url: string) {
+async function dropFirstAnswer(url: string, status?: number) {
   let dropped = false;
   const relayed = await relay(url, (reply) => {
-    if (dropped) return reply;
+    if (dropped || (status && reply.status !== status)) return reply;
     dropped = true;
     return null;
   });
@@ -888,7 +888,7 @@ describe("writing tasks and comments", { timeout: 60_000 }, () => {
         return answer;
       };
       const { task } = await same(
-        `task create --team ${fields.projectId} --title First --description-file - --priority 0 --assignee ${fields.assigneeId} --parent ENG-1 --project ${fields.outcomeId} --label ${fields.labelIds} --due-on 2027-02-01 --blocks ENG-2 --pull-request ${pull}`,
+        `task create --team ENG --title First --description-file - --priority 0 --assignee ${fields.assigneeId} --parent ENG-1 --project ${fields.outcomeId} --label ${fields.labelIds} --due-on 2027-02-01 --blocks ENG-2 --pull-request ${pull}`,
         ["POST", "tasks"],
         { ...fields, blocks: ["ENG-2"], pullRequests: [{ url: pull }] },
       );
@@ -934,7 +934,7 @@ describe("writing tasks and comments", { timeout: 60_000 }, () => {
       ["--parent=none", { parentId: null }],
       ["--assignee=none", { assigneeId: null, holderId: null }],
       ["--label=none", { labelIds: [] }],
-      ["--description=", { description: "" }],
+      ["--clear-description", { description: "" }],
       [`--title=${hard}`, { title: hard.trim() }],
       [
         `--pull-request=${pull} Fix the export`,
@@ -948,9 +948,9 @@ describe("writing tasks and comments", { timeout: 60_000 }, () => {
     }
   });
 
-  test("an old version, a hidden task and a read-only key are refused after one request and change nothing", async () => {
+  test("an old version, a hidden task and a read-only key are refused without a repeat and change nothing", async () => {
     const at = await taskWriters();
-    const { workspace, writer, mia, zoe, hidden, team, api } = at;
+    const { workspace, writer, mia, zoe, hidden, api } = at;
     await newTask(workspace, zoe, { projectId: hidden.id, title: "Hidden" });
     await patchTask(workspace, at.admin, "ENG-2", { priority: 1 });
     const { url, keys } = await relay(writer.env.RESOLAY_URL, (reply) => reply);
@@ -961,7 +961,7 @@ describe("writing tasks and comments", { timeout: 60_000 }, () => {
     ];
     const before = await state();
     const unseen: string[] = [];
-    for (const [args, { env }, slug] of [
+    for (const [args, { env }, slug, sent = ["k"]] of [
       [
         "task update ENG-2 --title=A --if-match=1",
         writer,
@@ -971,16 +971,17 @@ describe("writing tasks and comments", { timeout: 60_000 }, () => {
       ["task update HID-99 --title=A", writer, "not-found"],
       ["comment create HID-1 --body=A", writer, "not-found"],
       ["comment create HID-99 --body=A", writer, "not-found"],
-      [`task create --team=${hidden.id} --title=A`, writer, "not-found"],
-      [`task create --team=${someId} --title=A`, writer, "not-found"],
+      ["task create --team=HID --title=A", writer, "not-found", [undefined]],
+      ["task create --team=GONE --title=A", writer, "not-found", [undefined]],
+      ["task update ENG-2 --team=HID", writer, "not-found", [undefined]],
       ["task update ENG-2 --title=A", mia, "forbidden"],
       ["comment create ENG-2 --body=A", mia, "forbidden"],
-      [`task create --team=${team.id} --title=A`, mia, "forbidden"],
+      ["task create --team=ENG --title=A", mia, "forbidden", [undefined, "k"]],
     ] as const) {
       const all = [...args.split(" "), "--idempotency-key=k"];
       const ran = await runAsync(all, { ...env, RESOLAY_URL: url });
       expectRefusal(ran, slug);
-      expect(keys.splice(0)).toEqual(["k"]);
+      expect(keys.splice(0)).toEqual(sent);
       if (slug === "not-found") unseen.push(ran.stderr);
     }
     expect(new Set(unseen).size).toBe(1);
@@ -988,14 +989,15 @@ describe("writing tasks and comments", { timeout: 60_000 }, () => {
   });
 
   test("a write whose answer is lost is unknown, and its repeat with the key saves once", async () => {
-    const { writer, team, api } = await taskWriters();
+    const { writer, api } = await taskWriters();
     for (const [args, path, more] of [
-      [`task create --team=${team.id} --title=New`, "tasks", 1],
+      ["task create --team=ENG --title=New", "tasks", 1],
       ["task update ENG-2 --title=Now --if-match=1", "tasks", 0],
       ["comment create ENG-1 --body=Hi", "tasks/ENG-1/comments", 1],
     ] as const) {
       const before = await api(writer.as, path);
-      const url = await dropFirstAnswer(writer.env.RESOLAY_URL);
+      const status = more ? 201 : 200;
+      const url = await dropFirstAnswer(writer.env.RESOLAY_URL, status);
       const env = { ...writer.env, RESOLAY_URL: url };
       const all = [...args.split(" "), "--idempotency-key", args];
       const lost = await runAsync(all, env);
@@ -1009,19 +1011,46 @@ describe("writing tasks and comments", { timeout: 60_000 }, () => {
     }
   });
 
+  test("a lost answer about the team stops the write, and is not reported as unknown", async () => {
+    const { writer, api } = await taskWriters();
+    const before = await api(writer.as, "tasks");
+    for (const args of [
+      "task create --team=ENG --title=New",
+      "task update ENG-2 --team=ENG --title=New",
+    ]) {
+      const url = await dropFirstAnswer(writer.env.RESOLAY_URL);
+      const ran = await runAsync(args.split(" "), {
+        ...writer.env,
+        RESOLAY_URL: url,
+      });
+      expect(ran).toMatchObject({ status: 1, stdout: "" });
+      expect(JSON.parse(ran.stderr)).not.toHaveProperty("result");
+    }
+    expect(await api(writer.as, "tasks")).toEqual(before);
+  });
+
+  test("task update --team moves the task to the team with that key", async () => {
+    const { workspace, admin, miaId, writer } = await taskWriters();
+    const { id } = await createProject(workspace, admin, "OPS");
+    await setMember(workspace, "OPS", miaId);
+    const args = ["task", "update", "ENG-2", "--team", "OPS"];
+    const { task } = printed(await runAsync(args, writer.env));
+    expect(task).toMatchObject({ identifier: "OPS-1", projectId: id });
+  });
+
   test("the usage names every option of the writing commands", () => {
     const schemas = [CreateTask, UpdateTask, CreateComment];
     const options = schemas.flatMap((each) => Object.keys(optionsOf(each)));
     expect(new Set(writeUsage.match(/(?<=--)[a-z-]+/g))).toEqual(
-      new Set([...options, "if-match"]),
+      new Set([...options, "if-match", "clear-description"]),
     );
   });
 
   const change = "task update ENG-1";
   test.each([
-    ["task create --title=New", "at team"],
-    [`task create New --title=A --team=${crypto.randomUUID()}`, "--title"],
-    [`${change} --team ENG`, "at team"],
+    ["task create --title=New", "--team KEY"],
+    ["task create New --title=A --team=ENG", "--title"],
+    [`${change} --team eng`, "at team"],
     [`${change} --project ENG`, "at project"],
     [`${change} --priority=`, "at priority"],
     [`${change} --title none --due-on soon`, '"due-on"'],
@@ -1030,6 +1059,9 @@ describe("writing tasks and comments", { timeout: 60_000 }, () => {
     [`${change} --title A --title B`, "--title once"],
     [`${change} --duplicate-of ENG-2 --priority 1`, "on its own"],
     [`${change} --description A --description-file -`, "either"],
+    [`${change} --description A --clear-description`, "either"],
+    [`${change} --description-file - --clear-description`, "either"],
+    [`${change} --description=`, "no text in --description"],
     [`${change} --description-file - --handoff-note-file -`, "no UTF-8 text"],
     ["comment create ENG-1 --body-file /dev/null", "no UTF-8 text"],
     ["comment create --body Hi", "one task"],
@@ -1295,7 +1327,7 @@ const commandSteps: [operationId: string, args: string[], input?: string][] = [
   ["getTask", ["task", "get", "ENG-1"]],
   ["listComments", ["comment", "list", "ENG-1"]],
   ["listStatuses", ["status", "list", "--team", "ENG"]],
-  ["createTask", ["task", "create", "--team", someId, "--title", "New"]],
+  ["createTask", ["task", "create", "--team", "OPS", "--title", "New"]],
   ["updateTask", ["task", "update", "ENG-1", "--status", someId]],
   ["createComment", ["comment", "create", "ENG-1", "--body-file", "-"], "Hi"],
 ];
@@ -1328,6 +1360,16 @@ const operationsWithoutCommand = [
   "listActivityTasks",
 ];
 
+const readableTeam = {
+  id: someId,
+  key: "OPS",
+  name: "Operations",
+  agentGuidance: null,
+  createdAt: "2027-01-01T00:00:00.000Z",
+  visibility: "private",
+  myRole: "member",
+};
+
 async function refusingApi() {
   const sent: string[] = [];
   const server = createServer((request, response) => {
@@ -1336,6 +1378,11 @@ async function refusingApi() {
       const pattern = path.replace(/\{\w+\}/g, "[^/]+");
       return new RegExp(`^${method} ${pattern}$`, "i").test(asked);
     });
+    if (asked === "GET /api/v1/teams/OPS") {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify(readableTeam));
+      return;
+    }
     sent.push(route?.operationId ?? asked);
     response.writeHead(403).end();
   });
