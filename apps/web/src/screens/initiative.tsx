@@ -185,7 +185,10 @@ function RemainingWork({ id, name }: { id: InitiativeId; name: string }) {
         ) : (
           <Progress
             name={name}
-            value={latest.completion}
+            value={Math.min(
+              latest.completion,
+              latest.counts.remaining ? 0.99 : 1,
+            )}
             explanation="initiative-notice"
           />
         )}
