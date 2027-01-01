@@ -1,6 +1,6 @@
 # MCP
 
-The Resolay server serves its MCP tools at `POST /mcp`, over the MCP Streamable HTTP transport. An MCP client connects with the server's URL and needs nothing installed. A person signs the client in through the browser with [OAuth sign-in](#oauth-sign-in), as themselves or, for a workspace admin, [as an agent](#connect-as-an-agent), or the client sends a bearer token. `resolay mcp` serves the same tools over stdio.
+The Resolay server serves its MCP tools and [resources](#resources) at `POST /mcp`, over the MCP Streamable HTTP transport. An MCP client connects with the server's URL and needs nothing installed. A person signs the client in through the browser with [OAuth sign-in](#oauth-sign-in), as themselves or, for a workspace admin, [as an agent](#connect-as-an-agent), or the client sends a bearer token. `resolay mcp` serves the same tools and resources over stdio.
 
 ## Tools
 
@@ -122,6 +122,24 @@ Projects are named outcomes in API version 1. A Project can include several Team
 `get_notifications` and `mark_notification` are listed only for people. They are omitted from `tools/list` for agents on `/mcp`, `/mcp/readonly`, and `resolay mcp`, and calling either as an agent returns a tool-not-found error. For people, `get_notifications` needs `read` and `mark_notification` needs `tasks:write`.
 
 A successful `delete_comment` returns empty `content`. The API answers `204` with no body.
+
+## Resources
+
+Saved views and Projects are also MCP resources:
+
+| URI                              | API call                            |
+| -------------------------------- | ----------------------------------- |
+| `resolay://views/{id}`           | `GET /api/v1/views/{id}`.           |
+| `resolay://workspace-views/{id}` | `GET /api/v1/workspace-views/{id}`. |
+| `resolay://outcomes/{id}`        | `GET /api/v1/outcomes/{id}`.        |
+
+Projects use `outcomes`, their name in API version 1. The older tools `list_projects` and `get_project` return Teams, which are not resources.
+
+`resources/templates/list` returns these three URIs. `resources/list` lists team views, then workspace views, then Projects, with up to 50 on a page. Pass each `nextCursor` as the next `cursor` until an answer has none. A page can be empty and still have a `nextCursor`. Items that the MCP server cannot read are left out, and `_meta["resolay/unreadableCount"]` counts those on the page.
+
+`resources/read` returns the API's JSON as text. The `overdueCount` of a Project uses UTC; for another time zone, call `get_outcome` with `timeZone`. Archived Projects are not listed, but you can read one by its ID.
+
+Resources work on `/mcp`, `/mcp/readonly`, and stdio. They need the `read` scope and show only what the caller can see through the tools. Each page and each read makes one API call. A resource that does not exist, one hidden from the caller, and a malformed URI all return the JSON-RPC error `-32002`. An invalid cursor returns `-32602`. Any other API problem, such as a missing scope, returns `-32603` with the problem document in `data`.
 
 ## Administrative access
 
@@ -293,7 +311,7 @@ Each tool call that reaches the API is made with the token. On `/mcp`, a tool th
 
 ### Read-only endpoint
 
-`POST /mcp/readonly` serves only the tools that read:
+`POST /mcp/readonly` serves the [resources](#resources) and only the tools that read:
 
 `get_task`, `get_task_report`, `list_tasks`, `list_comments`, `list_events`, `list_teams`, `get_team`, `list_projects`, `get_project`, `list_outcomes`, `get_outcome`, `list_outcome_updates`, `list_templates`, `list_views`, `list_task_statuses`, `get_task_status`, `list_task_labels`, `list_users`, `get_user`, `whoami`, `get_workspace`, and, for people, `get_notifications`.
 
