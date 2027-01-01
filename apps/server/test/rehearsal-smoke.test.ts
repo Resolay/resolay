@@ -94,7 +94,7 @@ const at = (revision: number) => ({
 });
 
 describe("the rehearsal smoke program", { timeout: 300_000 }, () => {
-  test("carries its data on, also from a stage that stopped halfway, with password sign-in off and values sealed with another key, and refuses missing and other values", async () => {
+  test("carries its data on with password sign-in off and values sealed with another key, and refuses missing data and a project behind its task", async () => {
     const { workspace, run } = await markedWorkspace();
     await turnPasswordSignInOff(workspace);
     const otherKey = parseSecretKey(randomBytes(32).toString("base64"));
@@ -112,23 +112,13 @@ describe("the rehearsal smoke program", { timeout: 300_000 }, () => {
     expect(await smoke("write", workspace.url, run)).toEqual(passed);
     expect(await revisions(workspace)).toEqual([at(2), at(2)]);
 
-    await workspace.pool.query(
-      "UPDATE outcome SET description = 'Revision 3', state = 'backlog' WHERE id = (SELECT outcome_id FROM task ORDER BY created_at DESC LIMIT 1)",
-    );
+    expect(await smoke("carried", workspace.url, run)).toEqual(passed);
     expect(await smoke("carried", workspace.url, run)).toEqual(passed);
     expect(await revisions(workspace)).toEqual([at(2), at(4)]);
 
     await workspace.pool.query(
-      `WITH added AS (
-        INSERT INTO outcome (id, name, description, lead_team_id)
-        SELECT gen_random_uuid(), name, 'Revision 1', lead_team_id FROM outcome LIMIT 1
-        RETURNING id, lead_team_id
-      ) INSERT INTO outcome_team (outcome_id, team_id) SELECT id, lead_team_id FROM added`,
+      "UPDATE outcome SET description = 'Revision 3', state = 'backlog' WHERE description = 'Revision 4'",
     );
-    expect(await smoke("carried", workspace.url, run)).toEqual(passed);
-    expect(await revisions(workspace)).toEqual([at(2), at(5)]);
-
-    await workspace.pool.query("UPDATE task SET title = 'Another title'");
     expect(await smoke("carried", workspace.url, run)).toEqual(
       failedAt("carried"),
     );

@@ -120,9 +120,9 @@ Run the blocks in one shell, from the `docker` directory. The server can keep ru
 
    The container shares the network of `db`, where the Postgres image accepts local connections without a password. With another Postgres, use its address and a user that can read `rehearsal.marker`, and keep the name of the copy at the end.
 
-3. Run the same block with `carried` in place of `write`, and with `image` set to this or another version that has the check. It finds the project and the task of the runs before, checks their values, changes them and reads them back. You can repeat both.
+3. Run the same block with `carried` in place of `write`, and with `image` set to this or another version that has the check. It finds the project and the task of the runs before, checks their values, changes them and reads them back. You can repeat both. After a stage that failed or was stopped, `carried` can fail because of what that stage left. Run `write` again before the next `carried`, or start with a new copy.
 
-4. Delete the copy:
+4. Delete the copy. Do this also after a failure, a failed restore included, and before you run step 1 again. Step 1 gives `scratch` a new name, and the old copy would stay with all the live data:
 
    ```sh
    docker compose exec -T db dropdb -U resolay "${scratch:?}" && scratch=
