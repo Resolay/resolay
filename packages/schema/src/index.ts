@@ -33,6 +33,7 @@ export * from "./tasks.ts";
 export * from "./team-deletion.ts";
 export * from "./team-input.ts";
 export * from "./team-response.ts";
+export * from "./team-routes.ts";
 export * from "./templates.ts";
 export * from "./tokens.ts";
 export * from "./totp.ts";
