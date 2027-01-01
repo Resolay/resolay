@@ -4662,6 +4662,31 @@
         ],
         "additionalProperties": false
       },
+      "UpdateInitiative": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "pattern": "[^\\s\\u0085]"
+          },
+          "goal": {
+            "type": "string",
+            "pattern": "[^\\s\\u0085]",
+            "description": "Markdown."
+          },
+          "ownerId": {
+            "$ref": "#/components/schemas/ActorId"
+          },
+          "targetOn": {
+            "type": "string",
+            "format": "date"
+          }
+        },
+        "additionalProperties": false,
+        "minProperties": 1
+      },
       "AgentTasksPage": {
         "type": "object",
         "properties": {
@@ -29116,6 +29141,178 @@
           },
           "404": {
             "description": "The project, initiative, owner or a task is unknown or hidden, or a task is not in the project.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "description": "planning-suspended",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Planning"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "operationId": "updateInitiative",
+        "description": "Planning is not available yet, so this answers 503 planning-suspended. Changes the name, goal, owner or target date of an initiative. Everyone who can open its home project sees them. An edit that changes nothing keeps the `etag`. Needs the `read` and `tasks:write` scopes.",
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/InitiativeId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "pattern": "^[\\x20-\\x7e]+$",
+              "description": "Repeat the same request within 24 hours to get the initiative as it is now with `Idempotency-Replayed: true`, or 404 when you can no longer open it."
+            },
+            "required": true,
+            "description": "Repeat the same request within 24 hours to get the initiative as it is now with `Idempotency-Replayed: true`, or 404 when you can no longer open it.",
+            "name": "idempotency-key",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\"[^\"]+\"$",
+              "description": "The `etag` of the initiative."
+            },
+            "required": true,
+            "description": "The `etag` of the initiative.",
+            "name": "if-match",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateInitiative"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The initiative.",
+            "headers": {
+              "ETag": {
+                "description": "The `etag` of the body.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Initiative"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The project, initiative, owner or a task is unknown or hidden, or a task is not in the project.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency-key-in-use",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "precondition-failed, without a version. Get the initiative again before you decide.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "outcome-archived, initiative-withdrawn, actor-not-member or idempotency-key-reused",
             "content": {
               "application/problem+json": {
                 "schema": {

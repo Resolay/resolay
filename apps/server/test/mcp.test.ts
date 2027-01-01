@@ -124,6 +124,7 @@ const toolFields = {
   ],
   get_initiative: fieldsOf(getInitiativeRoute.request.params),
   save_initiative: [
+    "id",
     "outcomeId",
     "idempotencyKey",
     "ifMatch",

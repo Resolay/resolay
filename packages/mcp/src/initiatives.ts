@@ -1,13 +1,17 @@
 import type { ToolCallback } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
+  CreateInitiative,
   createInitiativeRoute,
   getInitiativeRoute,
+  type Initiative,
   InitiativeId,
   listInitiativesRoute,
   OutcomeId,
   planningNotice,
   replayNotice,
+  UpdateInitiative,
+  updateInitiativeRoute,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
 import { z } from "zod";
@@ -27,13 +31,22 @@ type Answer = (
   call: () => Promise<Record<string, unknown>>,
 ) => Promise<CallToolResult>;
 
-const { headers, body } = createInitiativeRoute.request;
-const fields = body.content["application/json"].schema.shape;
+const { headers } = createInitiativeRoute.request;
 const outcomeId = OutcomeId.describe("A project ID from list_outcomes.");
+const NewInitiative = CreateInitiative.extend({
+  outcomeId,
+  ownerId: CreateInitiative.shape.ownerId.describe(
+    "A person or agent ID from list_users.",
+  ),
+  taskIds: CreateInitiative.shape.taskIds.describe(
+    "Task UUIDs from full list_tasks rows (compact: false), all in the home project.",
+  ),
+});
 
 export function registerInitiativeTools(
   register: Register,
   answer: Answer,
+  invalid: (error: z.ZodError) => CallToolResult,
   client: Client,
   signal: AbortSignal,
 ): void {
@@ -67,36 +80,41 @@ export function registerInitiativeTools(
   register(
     "save_initiative",
     {
-      description: `${planningNotice} Create an initiative in its home project. Everyone who can open the project, now or later, sees the name, goal, owner and target date, so leave out facts from private teams. Name only tasks that you were asked to include. After a lost answer or a 5xx other than planning-suspended, repeat the same call with the same idempotencyKey. A 404 on a repeat means that you can no longer open it, although it may be saved. After a 412, call list_initiatives again before you decide.`,
+      description: `${planningNotice} Create an initiative in its home project, or edit one by passing its \`id\`. To create, pass outcomeId and every other field. To edit, pass only the fields to change, without outcomeId and taskIds. Everyone who can open the project, now or later, sees the name, goal, owner and target date, so leave out facts from private teams. Name only tasks that you were asked to include. After a lost answer or a 5xx other than planning-suspended, repeat the same call with the same idempotencyKey. A 404 on a repeat means that you can no longer open it, although it may be saved. After a 412, call list_initiatives again, or get_initiative for an edit, before you decide.`,
       inputSchema: z.strictObject({
-        outcomeId,
-        ...fields,
-        ownerId: fields.ownerId.describe(
-          "A person or agent ID from list_users.",
+        id: InitiativeId.optional().describe(
+          "Required to edit. Omit to create.",
         ),
-        taskIds: fields.taskIds.describe(
-          "Task UUIDs from full list_tasks rows (compact: false), all in the home project.",
-        ),
+        ...NewInitiative.partial().shape,
         idempotencyKey: headers.shape["idempotency-key"].describe(
           "A new key for each new decision. Keep it to repeat the same call.",
         ),
         ifMatch: headers.shape["if-match"].describe(
-          "The etag from list_initiatives, unchanged, with its quotes.",
+          "The etag unchanged, with its quotes: of the whole list_initiatives answer to create, of the initiative to edit.",
         ),
       }),
     },
-    ({ outcomeId: id, idempotencyKey, ifMatch, ...initiative }) =>
-      answer(async () => {
-        const replayed = {};
-        const saved = await client.request(createInitiativeRoute, {
-          params: { id },
-          headers: { "idempotency-key": idempotencyKey, "if-match": ifMatch },
-          body: initiative,
-          signal,
-          onReplayed: () => Object.assign(replayed, { notice: replayNotice }),
-        });
-        return { ...saved, ...replayed };
-      }),
+    ({ id, idempotencyKey, ifMatch, ...input }) => {
+      const replayed = {};
+      const options = {
+        headers: { "idempotency-key": idempotencyKey, "if-match": ifMatch },
+        signal,
+        onReplayed: () => Object.assign(replayed, { notice: replayNotice }),
+      };
+      const save = (saved: () => Promise<Initiative>) =>
+        answer(async () => ({ ...(await saved()), ...replayed }));
+      if (id) {
+        const patch = UpdateInitiative.safeParse(input);
+        if (!patch.success) return invalid(patch.error);
+        const edit = { ...options, params: { id }, body: patch.data };
+        return save(() => client.request(updateInitiativeRoute, edit));
+      }
+      const created = NewInitiative.safeParse(input);
+      if (!created.success) return invalid(created.error);
+      const { outcomeId: home, ...body } = created.data;
+      const creation = { ...options, params: { id: home }, body };
+      return save(() => client.request(createInitiativeRoute, creation));
+    },
   );
 }
 

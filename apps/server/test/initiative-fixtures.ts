@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Initiative, InitiativeList } from "@resolay/schema";
 import { expect } from "vitest";
 import { type Credentials, type Sent, send } from "./client.ts";
@@ -66,6 +67,17 @@ export async function planningWorld() {
       body: { ...body, ...change },
       headers: { "Idempotency-Key": key, "If-Match": tag },
     });
+  const edit = (
+    as: Credentials,
+    { id, etag }: Pick<Initiative, "id" | "etag">,
+    change: object,
+    key: string = randomUUID(),
+  ) =>
+    send(workspace.app, "PATCH", `/api/v1/initiatives/${id}`, {
+      as,
+      body: change,
+      headers: { "Idempotency-Key": key, "If-Match": etag },
+    });
   const get = (as: Credentials, id: string) =>
     send(workspace.app, "GET", `/api/v1/initiatives/${id}`, { as });
   const count = async () =>
@@ -88,6 +100,7 @@ export async function planningWorld() {
     list,
     setTag,
     create,
+    edit,
     get,
     count,
   };

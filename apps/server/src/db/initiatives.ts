@@ -1,9 +1,11 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   type CreateInitiative,
   Initiative,
   InitiativeId,
   type InitiativeList,
   type OutcomeId,
+  type UpdateInitiative,
 } from "@resolay/schema";
 import {
   and,
@@ -50,7 +52,19 @@ import {
 
 type Refusal =
   | { problem: "not-found" | "outcome-archived" | "task-archived" }
+  | { problem: "initiative-withdrawn" }
   | { problem: "precondition-failed" | "actor-not-member"; title: string };
+
+const ineligibleOwner = {
+  problem: "actor-not-member",
+  title:
+    "The owner must be an active member of a participating team you can see, or an active person when such a team is public",
+} as const;
+
+export const staleInitiative = {
+  problem: "precondition-failed",
+  title: "The initiative changed since the etag in If-Match",
+} as const;
 
 export const staleSet = {
   problem: "precondition-failed",
@@ -195,13 +209,7 @@ export async function createInitiative(
   if (tasks.some(({ archivedAt }) => archivedAt))
     return { refusal: { problem: "task-archived" } };
   if (access.leadTeams.isDisjointFrom(access.current))
-    return {
-      refusal: {
-        problem: "actor-not-member",
-        title:
-          "The owner must be an active member of a participating team you can see, or an active person when such a team is public",
-      },
-    };
+    return { refusal: ineligibleOwner };
   const created = one(
     await tx
       .insert(initiative)
@@ -236,4 +244,51 @@ export async function createInitiative(
     })),
   );
   return { result: { id: InitiativeId.parse(initiativeId) }, events: [] };
+}
+
+export async function updateInitiative(
+  tx: Transaction,
+  authenticated: Caller,
+  id: InitiativeId,
+  patch: UpdateInitiative,
+  expectedTag: string,
+): Promise<Refusable<{ id: InitiativeId }, Refusal>> {
+  const [stored] = await tx
+    .select({ home: initiative.homeOutcomeId })
+    .from(initiative)
+    .where(eq(initiative.id, id));
+  const access =
+    stored &&
+    (await lockOutcomeWrite(tx, authenticated, {
+      id: stored.home,
+      leadId: patch.ownerId,
+    }));
+  if (!access?.row) return { refusal: { problem: "not-found" } };
+  const [found] = await tx
+    .select({ row: initiative, ownerKind: actor.kind })
+    .from(initiative)
+    .innerJoin(actor, eq(actor.id, patch.ownerId ?? initiative.ownerId))
+    .where(eq(initiative.id, id))
+    .for("update", { of: initiative });
+  if (!found || found.ownerKind === "system")
+    return { refusal: { problem: "not-found" } };
+  const { row, ownerKind } = found;
+  const tag = await planningTags(tx);
+  if (expectedTag !== tag("initiative", id, row.version))
+    return { refusal: staleInitiative };
+  if (access.row.archivedAt)
+    return { refusal: { problem: "outcome-archived" } };
+  if (row.withdrawn) return { refusal: { problem: "initiative-withdrawn" } };
+  const next = { ...row, ...patch, ownerKind };
+  if (
+    next.ownerId !== row.ownerId &&
+    access.leadTeams.isDisjointFrom(access.current)
+  )
+    return { refusal: ineligibleOwner };
+  if (!isDeepStrictEqual(next, row))
+    await tx
+      .update(initiative)
+      .set({ ...patch, ownerKind, version: row.version + 1 })
+      .where(eq(initiative.id, id));
+  return { result: { id }, events: [] };
 }

@@ -73,6 +73,7 @@ import {
   createInitiativeRoute,
   getInitiativeRoute,
   listInitiativesRoute,
+  updateInitiativeRoute,
 } from "./initiatives.ts";
 import {
   createLabelGroupRoute,
@@ -454,6 +455,7 @@ export const contractRoutes = [
   listInitiativesRoute,
   createInitiativeRoute,
   getInitiativeRoute,
+  updateInitiativeRoute,
   getAgentTaskCountsRoute,
   listAgentTasksRoute,
   listTasksRoute,

@@ -158,6 +158,7 @@ The server defines these problems in [`packages/schema/src/problem.ts`](https://
 | `team-not-in-outcome`        | 422    | The team does not take part in the project                                   |
 | `outcome-archived`           | 422    | The project is archived                                                      |
 | `task-archived`              | 422    | The task is archived                                                         |
+| `initiative-withdrawn`       | 422    | The initiative is withdrawn                                                  |
 | `lead-team-required`         | 422    | The lead team must take part in the project                                  |
 | `handoff-without-change`     | 422    | A handoff note needs a write that changes the assignee or delegate           |
 | `status-not-in-project`      | 422    | A task's status belongs to the task's project                                |
@@ -330,13 +331,16 @@ An initiative is a goal with an owner, a target date and the tasks it requires. 
 | `GET /outcomes/{id}/initiatives`  | A page of the project's initiatives, newest first, and an `etag` that covers all of them.                                                                                     |
 | `POST /outcomes/{id}/initiatives` | Creates an initiative from `name`, `goal` (Markdown), `ownerId`, `targetOn` and `taskIds`, with status `201`. Name 1 to 1,000 unarchived tasks of the project by their UUIDs. |
 | `GET /initiatives/{id}`           | One initiative.                                                                                                                                                               |
+| `PATCH /initiatives/{id}`         | Changes any of `name`, `goal`, `ownerId` and `targetOn`. An edit equal to the stored values changes nothing and keeps the `etag`.                                             |
 
-Reads need `read`. Creation needs `read` and `tasks:write`, and these two headers:
+Reads need `read`. Creation and edits need `read` and `tasks:write`, and these two headers:
 
-- `If-Match` is the `etag` of the list, unchanged, with its quotes. When another initiative was added since, the answer is `412 precondition-failed`. List again before you decide. Running `admin mark-restored` after a [database restore](operating/backup-and-restore.md#restore) also makes every earlier `etag` stale.
+- `If-Match` is the `etag` of the list for a creation and of the initiative for an edit, unchanged, with its quotes. When another initiative was added since, or the initiative changed, the answer is `412 precondition-failed`. Read again before you decide. Running `admin mark-restored` after a [database restore](operating/backup-and-restore.md#restore) also makes every earlier `etag` stale.
 - `Idempotency-Key` is a new key for each decision. Within 24 hours, the same request with the same key answers the initiative as it is now, with `Idempotency-Replayed: true`, or `404 not-found` when you can no longer open it.
 
-The owner must be an active member of a participating team you can see, or an active person when such a team is public. `ownerNeedsReassignment` is `true` when that no longer holds.
+The owner must be an active member of a participating team you can see, or an active person when such a team is public. `ownerNeedsReassignment` is `true` when that no longer holds. An edit that keeps the owner is still accepted then.
+
+An edit of a withdrawn initiative returns `422 initiative-withdrawn`, and a creation or edit in an archived project returns `422 outcome-archived`.
 
 ### Tasks in a project
 

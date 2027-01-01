@@ -435,6 +435,7 @@ export const accessContract = defineAccessContract({
     writeTasks,
   ),
   getInitiative: operation("get /api/v1/initiatives/{id}", read),
+  updateInitiative: operation("patch /api/v1/initiatives/{id}", writeTasks),
   getOutcome: operation("get /api/v1/outcomes/{id}", read),
   createOutcome: operation("post /api/v1/outcomes", writeTasks),
   updateOutcome: operation("patch /api/v1/outcomes/{id}", writeTasks),
@@ -1639,6 +1640,10 @@ export async function accessWorkspace(
     regenerateRecoveryCodes: recoverySession,
     disableTotp: disableSession,
   };
+  const planner = await personalToken(workspace, workspace.admin, [
+    "read",
+    "tasks:write",
+  ]);
   return {
     app: workspace.app,
     admin: workspace.admin,
@@ -1659,10 +1664,8 @@ export async function accessWorkspace(
       replaceGitHubWebhookSecret: connected,
     } as Partial<Record<OperationId, () => unknown>>,
     probeTokens: {
-      createInitiative: await personalToken(workspace, workspace.admin, [
-        "read",
-        "tasks:write",
-      ]),
+      createInitiative: planner,
+      updateInitiative: planner,
       readAllNotifications: resources.readAllNotification.credentials,
       archiveReadNotifications: resources.archiveReadNotification.credentials,
     } as Partial<Record<OperationId, Credentials>>,
@@ -1916,6 +1919,14 @@ function requestFixtures(
       ...r.newInitiative,
     },
     getInitiative: { params: { id: r.initiative.id } },
+    updateInitiative: {
+      params: { id: r.initiative.id },
+      headers: {
+        "idempotency-key": "probe edit",
+        "if-match": r.initiative.etag,
+      },
+      body: { name: "Updated" },
+    },
     getOutcome: { params: { id: r.outcome.id }, query: {} },
     createOutcome: {
       headers: {},

@@ -4,12 +4,15 @@ import {
   getInitiativeRoute,
   Initiative,
   listInitiativesRoute,
+  updateInitiativeRoute,
 } from "@resolay/schema";
 import {
   createInitiative,
   findInitiative,
   listInitiatives,
+  staleInitiative,
   staleSet,
+  updateInitiative,
 } from "../../db/initiatives.ts";
 import { isOfCurrentGeneration } from "../../db/planning-tag.ts";
 import type { AppDependencies } from "../app.ts";
@@ -72,5 +75,29 @@ export function registerInitiativeRoutes(
     const found = await findInitiative(db, c.get("planner"), id);
     if (!found) return problem(c, "not-found");
     return c.json(found, 200, { ETag: found.etag });
+  });
+
+  app.openapi({ ...updateInitiativeRoute, middleware: writes }, async (c) => {
+    const caller = c.get("planner");
+    const { id } = c.req.valid("param");
+    const { "idempotency-key": key, "if-match": tag } = c.req.valid("header");
+    const patch = c.req.valid("json");
+    if (!(await isOfCurrentGeneration(db, tag)))
+      return problem(c, staleInitiative.problem, {
+        title: staleInitiative.title,
+      });
+    const run = await transactIdempotently(
+      db,
+      idempotencyRequest(c, caller.actor.id, key, patch, tag),
+      (tx) => updateInitiative(tx, caller, id, patch, tag),
+      (updated) => ({ status: 200, body: updated }),
+    );
+    if (run.outcome !== "answered") return unanswered(c, run);
+    const saved = await findInitiative(db, caller, id);
+    if (!saved) return problem(c, "not-found");
+    return c.json(saved, 200, {
+      ETag: saved.etag,
+      ...replayHeaders(run.replayed),
+    });
   });
 }

@@ -73,6 +73,13 @@ export const CreateInitiative = z
   .openapi("CreateInitiative");
 export type CreateInitiative = z.infer<typeof CreateInitiative>;
 
+export const UpdateInitiative = z
+  .strictObject(fields)
+  .partial()
+  .refine((value) => Object.keys(value).length > 0)
+  .openapi("UpdateInitiative", { minProperties: 1 });
+export type UpdateInitiative = z.infer<typeof UpdateInitiative>;
+
 const json = <Schema extends z.ZodType>(schema: Schema) => ({
   content: { "application/json": { schema } },
 });
@@ -104,6 +111,17 @@ const ofProject = {
   ...planning,
 } as const;
 const params = z.object({ id: OutcomeId });
+const writeHeaders = (etagDescription: string) =>
+  z.object({
+    "idempotency-key": IdempotencyKey.regex(/^[\x20-\x7e]+$/).openapi({
+      description:
+        "Repeat the same request within 24 hours to get the initiative as it is now with `Idempotency-Replayed: true`, or 404 when you can no longer open it.",
+    }),
+    "if-match": z
+      .string()
+      .regex(/^"[^"]+"$/)
+      .openapi({ description: etagDescription }),
+  });
 
 export const listInitiativesRoute = createRoute({
   ...ofProject,
@@ -127,18 +145,7 @@ export const createInitiativeRoute = createRoute({
   description: `${planningNotice} Creates an initiative in its home project. Everyone who can open the project, now or later, sees the name, goal, owner and target date. Needs the \`read\` and \`tasks:write\` scopes.`,
   request: {
     params,
-    headers: z.object({
-      "idempotency-key": IdempotencyKey.regex(/^[\x20-\x7e]+$/).openapi({
-        description:
-          "Repeat the same request within 24 hours to get the initiative as it is now with `Idempotency-Replayed: true`, or 404 when you can no longer open it.",
-      }),
-      "if-match": z
-        .string()
-        .regex(/^"[^"]+"$/)
-        .openapi({
-          description: "The `etag` of the project's list of initiatives.",
-        }),
-    }),
+    headers: writeHeaders("The `etag` of the project's list of initiatives."),
     body: { required: true, ...json(CreateInitiative) },
   },
   responses: {
@@ -162,4 +169,28 @@ export const getInitiativeRoute = createRoute({
   description: `${planningNotice} Gets one initiative.`,
   request: { params: z.object({ id: InitiativeId }) },
   responses: { 200: answer("The initiative.", Initiative), ...errors },
+});
+
+export const updateInitiativeRoute = createRoute({
+  ...planning,
+  method: "patch",
+  path: getInitiativeRoute.path,
+  operationId: "updateInitiative",
+  description: `${planningNotice} Changes the name, goal, owner or target date of an initiative. Everyone who can open its home project sees them. An edit that changes nothing keeps the \`etag\`. Needs the \`read\` and \`tasks:write\` scopes.`,
+  request: {
+    params: getInitiativeRoute.request.params,
+    headers: writeHeaders("The `etag` of the initiative."),
+    body: { required: true, ...json(UpdateInitiative) },
+  },
+  responses: {
+    200: answer("The initiative.", Initiative),
+    ...errors,
+    409: problemResponse("idempotency-key-in-use"),
+    412: problemResponse(
+      "precondition-failed, without a version. Get the initiative again before you decide.",
+    ),
+    422: problemResponse(
+      "outcome-archived, initiative-withdrawn, actor-not-member or idempotency-key-reused",
+    ),
+  },
 });

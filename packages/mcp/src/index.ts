@@ -1183,7 +1183,7 @@ export function createMcpServer(
     },
   );
 
-  registerInitiativeTools(register, answer, client, signal);
+  registerInitiativeTools(register, answer, invalid, client, signal);
 
   register(
     "list_templates",

@@ -4,6 +4,7 @@ import {
   listInitiativesRoute,
   planningNotice,
   replayNotice,
+  updateInitiativeRoute,
 } from "@resolay/schema";
 import {
   argumentsOf,
@@ -22,7 +23,9 @@ export const initiativeUsage = `
   resolay initiative list --project ID [--limit N] [--cursor CURSOR]
   resolay initiative get ID
   resolay initiative create --project ID --idempotency-key KEY --if-match ETAG
-                            < initiative.json`;
+                            < initiative.json
+  resolay initiative update ID --idempotency-key KEY --if-match ETAG
+                            < changes.json`;
 
 function listInitiatives(args: string[]): Call {
   const { values } = argumentsOf({
@@ -62,8 +65,28 @@ async function createInitiative(args: string[]): Promise<Call> {
   };
 }
 
+async function updateInitiative(args: string[]): Promise<Call> {
+  const { values, positionals } = argumentsOf({
+    args,
+    options: { "idempotency-key": text, "if-match": text },
+    allowPositionals: true,
+  });
+  const { request } = updateInitiativeRoute;
+  const params = checked(request.params, onlyId(positionals));
+  const headers = checked(request.headers, values);
+  const body = await inputAs(request.body);
+  return async (client) => {
+    const replayed = {};
+    const onReplayed = () => Object.assign(replayed, { notice: replayNotice });
+    const options = { params, headers, body, onReplayed };
+    const saved = await client.request(updateInitiativeRoute, options);
+    return { ...saved, ...replayed };
+  };
+}
+
 export const initiativeCommands = [
   ["initiative list", listInitiatives],
   ["initiative get", getInitiative],
   ["initiative create", createInitiative],
+  ["initiative update", updateInitiative],
 ] as const;

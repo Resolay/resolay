@@ -132,6 +132,48 @@ test("REST, the CLI, the MCP tools and the MCP resources give the same initiativ
   }
 });
 
+test("REST, the CLI and MCP edit an initiative with the same result", {
+  timeout: 60_000,
+}, async () => {
+  const w = await planningWorld();
+  const as = await personalToken(w.workspace, w.mia, scopes);
+  const { cli, connect } = clientsOf(await listen(w.workspace.app), as.secret);
+  const [stdio, http] = await Promise.all([connect("stdio"), connect("/mcp")]);
+  const created = await w.create(as, await w.setTag(as), "creation");
+  const item = initiativeOf(created, 201);
+  const update = () =>
+    cli(
+      [
+        ...["update", item.id],
+        ...["--idempotency-key", "from-cli", "--if-match", item.etag],
+      ],
+      { name: "From the CLI" },
+    );
+  const byCli = Initiative.parse(await update());
+  expect(byCli).toEqual({ ...item, name: "From the CLI", etag: byCli.etag });
+  expect(await update()).toEqual({ ...byCli, notice: replayNotice });
+  const call = {
+    id: item.id,
+    goal: "From a tool",
+    idempotencyKey: "from-tool",
+    ifMatch: byCli.etag,
+  };
+  const saved = await toolAnswer(stdio, "save_initiative", call);
+  const byTool = Initiative.parse(saved);
+  expect(saved).toEqual({ ...byCli, goal: "From a tool", etag: byTool.etag });
+  expect(await toolAnswer(http, "save_initiative", call)).toEqual({
+    ...byTool,
+    notice: replayNotice,
+  });
+  const change = { targetOn: "2027-04-30" };
+  const byRest = initiativeOf(await w.edit(as, byTool, change), 200);
+  expect(byRest).toEqual({ ...byTool, ...change, etag: byRest.etag });
+  expect(await cli(["get", item.id])).toEqual(byRest);
+  expect(await toolAnswer(http, "get_initiative", { id: item.id })).toEqual(
+    byRest,
+  );
+});
+
 async function startServer(databaseUrl: string) {
   const probe = createServer().listen(0, "127.0.0.1");
   await once(probe, "listening");
