@@ -2,7 +2,6 @@ import {
   createInitiativeRoute,
   getInitiativeRoute,
   listInitiativesRoute,
-  replayNotice,
   updateInitiativeRoute,
 } from "@resolay/schema";
 import {
@@ -12,6 +11,7 @@ import {
   inputAs,
   onlyId,
   paging,
+  savedOnce,
   text,
 } from "./command-input.ts";
 
@@ -54,13 +54,8 @@ async function createInitiative(args: string[]): Promise<Call> {
   const params = checked(request.params, { id: values.project });
   const headers = checked(request.headers, values);
   const body = await inputAs(request.body);
-  return async (client) => {
-    const replayed = {};
-    const onReplayed = () => Object.assign(replayed, { notice: replayNotice });
-    const options = { params, headers, body, onReplayed };
-    const saved = await client.request(createInitiativeRoute, options);
-    return { ...saved, ...replayed };
-  };
+  return (client) =>
+    savedOnce(client, createInitiativeRoute, { params, headers, body });
 }
 
 async function updateInitiative(args: string[]): Promise<Call> {
@@ -73,13 +68,8 @@ async function updateInitiative(args: string[]): Promise<Call> {
   const params = checked(request.params, onlyId(positionals));
   const headers = checked(request.headers, values);
   const body = await inputAs(request.body);
-  return async (client) => {
-    const replayed = {};
-    const onReplayed = () => Object.assign(replayed, { notice: replayNotice });
-    const options = { params, headers, body, onReplayed };
-    const saved = await client.request(updateInitiativeRoute, options);
-    return { ...saved, ...replayed };
-  };
+  return (client) =>
+    savedOnce(client, updateInitiativeRoute, { params, headers, body });
 }
 
 export const initiativeCommands = [

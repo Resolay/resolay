@@ -111,7 +111,7 @@ describe("the resolay CLI", { timeout: 20_000 }, () => {
     onTestFinished(() => mcp.close());
 
     const { tools } = await mcp.listTools();
-    expect(tools).toHaveLength(37);
+    expect(tools).toHaveLength(43);
     expect(tools.map(({ name }) => name)).toEqual(
       expect.arrayContaining([
         "list_events",
@@ -1351,6 +1351,24 @@ const commandSteps: [operationId: string, args: string[], input?: string][] = [
     "saveInitiativeTask",
     ["initiative", "exclude", someId, someId, ...initiative],
   ],
+  ["listMilestones", ["milestone", "list", "--project", someId]],
+  ["getMilestone", ["milestone", "get", someId]],
+  [
+    "createMilestone",
+    ["milestone", "create", "--project", someId, ...initiative],
+    `{"name":"Beta","targetOn":"2027-02-01","taskIds":["${someId}"]}`,
+  ],
+  ["updateMilestone", ["milestone", "update", someId, ...initiative], named],
+  ["listMilestoneTasks", ["milestone", "tasks", someId]],
+  ["getMilestoneTask", ["milestone", "task", someId, someId]],
+  [
+    "saveMilestoneTask",
+    ["milestone", "include", someId, someId, ...initiative],
+  ],
+  [
+    "saveMilestoneTask",
+    ["milestone", "exclude", someId, someId, ...initiative],
+  ],
 ];
 
 const operationsWithoutCommand = [
@@ -1420,15 +1438,15 @@ test("every registered command has a step and every step names a registered comm
   expect([...new Set(stepped)].sort()).toEqual(commandNames.toSorted());
 });
 
-test("each refused command sends one request, for the operation it names", async () => {
-  const { sent, env } = await refusingApi();
-  const requests: unknown[] = [];
-  for (const [operationId, args, input] of commandSteps) {
+test.each(commandSteps)(
+  "a refused %s from %j sends that one request",
+  async (operationId, args, input) => {
+    const { sent, env } = await refusingApi();
     const { status } = await runAsync(args, env, input);
-    requests.push([operationId, status, sent.splice(0)]);
-  }
-  expect(requests).toEqual(commandSteps.map(([id]) => [id, 1, [id]]));
-}, 60_000);
+    expect({ status, sent }).toEqual({ status: 1, sent: [operationId] });
+  },
+  20_000,
+);
 
 test("every operation that MCP requests has a command or is named without one", async () => {
   const { sent, env } = await refusingApi();
@@ -1446,7 +1464,7 @@ test("every operation that MCP requests has a command or is named without one", 
     await expect(client.readResource({ uri })).rejects.toThrow();
   }
   expect(sent).toHaveLength(resourceTemplates.length);
-  const readOnly = ["initiatives"];
+  const readOnly = ["initiatives", "milestones"];
   for (const kind of kinds)
     await expect(
       client.listResources({ cursor: `${kind}.` }),

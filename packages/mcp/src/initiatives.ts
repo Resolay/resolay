@@ -1,19 +1,22 @@
-import type { ToolCallback } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
   CreateInitiative,
   createInitiativeRoute,
   getInitiativeRoute,
-  type Initiative,
   InitiativeId,
   listInitiativesRoute,
   OutcomeId,
-  replayNotice,
   UpdateInitiative,
   updateInitiativeRoute,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
 import { z } from "zod";
+import {
+  type Answer,
+  plannedWrite,
+  type Register,
+  writeInput,
+} from "./planned-writes.ts";
 
 export const initiativeToolScopes = {
   list_initiatives: "read",
@@ -21,16 +24,6 @@ export const initiativeToolScopes = {
   save_initiative: "tasks:write",
 } as const;
 
-type Register = <Input extends z.ZodObject>(
-  name: keyof typeof initiativeToolScopes,
-  definition: { description: string; inputSchema: Input },
-  callback: ToolCallback<Input>,
-) => void;
-type Answer = (
-  call: () => Promise<Record<string, unknown>>,
-) => Promise<CallToolResult>;
-
-const { headers } = createInitiativeRoute.request;
 const outcomeId = OutcomeId.describe("A project ID from list_outcomes.");
 const NewInitiative = CreateInitiative.extend({
   outcomeId,
@@ -43,7 +36,7 @@ const NewInitiative = CreateInitiative.extend({
 });
 
 export function registerInitiativeTools(
-  register: Register,
+  register: Register<keyof typeof initiativeToolScopes>,
   answer: Answer,
   invalid: (error: z.ZodError) => CallToolResult,
   client: Client,
@@ -85,23 +78,14 @@ export function registerInitiativeTools(
           "Required to edit. Omit to create.",
         ),
         ...NewInitiative.partial().shape,
-        idempotencyKey: headers.shape["idempotency-key"].describe(
-          "A new key for each new decision. Keep it to repeat the same call.",
-        ),
-        ifMatch: headers.shape["if-match"].describe(
+        ...writeInput(
           "The etag unchanged, with its quotes: of the whole list_initiatives answer to create, of the initiative to edit.",
         ),
       }),
     },
     ({ id, idempotencyKey, ifMatch, ...input }) => {
-      const replayed = {};
-      const options = {
-        headers: { "idempotency-key": idempotencyKey, "if-match": ifMatch },
-        signal,
-        onReplayed: () => Object.assign(replayed, { notice: replayNotice }),
-      };
-      const save = (saved: () => Promise<Initiative>) =>
-        answer(async () => ({ ...(await saved()), ...replayed }));
+      const sent = { idempotencyKey, ifMatch };
+      const { options, save } = plannedWrite(answer, sent, signal);
       if (id) {
         const patch = UpdateInitiative.safeParse(input);
         if (!patch.success) return invalid(patch.error);
