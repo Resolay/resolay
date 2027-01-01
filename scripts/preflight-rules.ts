@@ -1,7 +1,3 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { parse } from "yaml";
-
 export const checkOrder = [
   "lint",
   "typecheck",
@@ -53,6 +49,7 @@ const browserRun = [
   ".dockerignore",
   "apps/web/scripts/failure-artifacts.ts",
 ];
+const browserTestsInCi = `exec scripts/e2e.sh \${{ matrix.projects }} \${{ !inputs.full && '--grep-invert=@full' || '' }}`;
 const checklistSpec = "apps/web/e2e/authentik-checklist.spec.ts";
 const agentRuns = [
   ...productSources,
@@ -129,7 +126,10 @@ export const checks: Record<CheckId, Check> = {
   },
   tests: {
     cost: "fast",
-    ciCommands: [`pnpm test --maxWorkers=4 --shard=\${{ matrix.part }}/3`],
+    ciCommands: [
+      `[ -z "$TAGS" ] || git diff --quiet HEAD^1 HEAD -- apps/server/drizzle || TAGS='!full || migrations'`,
+      `pnpm test --maxWorkers=4 --shard=\${{ matrix.part }}/2 \${TAGS:+"--tags-filter=$TAGS"}`,
+    ],
     local: [["pnpm", "test", ...vitestOptions]],
     inputs: [],
   },
@@ -141,7 +141,7 @@ export const checks: Record<CheckId, Check> = {
   },
   e2e: {
     cost: "heavy",
-    ciCommands: [`exec scripts/e2e.sh \${{ matrix.projects }}`],
+    ciCommands: [browserTestsInCi],
     local: [
       [
         "scripts/e2e.sh",
@@ -154,7 +154,7 @@ export const checks: Record<CheckId, Check> = {
   },
   "e2e-browsers": {
     cost: "heavy",
-    ciCommands: [`exec scripts/e2e.sh \${{ matrix.projects }}`],
+    ciCommands: [browserTestsInCi],
     local: [["scripts/e2e.sh", "--project=firefox", "--project=webkit"]],
     inputs: [migrationFiles, ...browserRun],
   },
@@ -172,7 +172,32 @@ export const checks: Record<CheckId, Check> = {
     cost: "heavy",
     ciCommands: ["pnpm formal"],
     local: [["pnpm", "formal"]],
-    inputs: ["formal/**", "scripts/formal*.ts"],
+    inputs: [
+      "formal/**",
+      "scripts/formal*.ts",
+      ".github/workflows/formal.yml",
+      "apps/server/package.json",
+      "apps/server/src/**",
+      "apps/server/drizzle/**",
+      "apps/server/test/event-log.test.ts",
+      "apps/server/test/notifications.test.ts",
+      "apps/server/test/task-departures.test.ts",
+      "apps/server/test/task-model.test.ts",
+      "apps/server/test/tasks.test.ts",
+      "apps/server/test/task-dependencies.test.ts",
+      "apps/server/test/task-graph-concurrency.test.ts",
+      "apps/server/test/task-tree.test.ts",
+      "apps/server/test/webhooks.test.ts",
+      "apps/web/package.json",
+      "apps/web/src/api.ts",
+      "apps/web/src/inbox.ts",
+      "apps/web/src/shell-keys.ts",
+      "apps/web/src/screens/inbox.tsx",
+      "packages/schema/**",
+      "docs/agents.md",
+      "docs/api.md",
+      "docs/webhooks.md",
+    ],
   },
   image: {
     cost: "ci-only",
@@ -273,9 +298,10 @@ const documentationDeploy = [
 export const ciCommandsPreflightLeavesToCi: readonly string[] = [
   'rm -r -- "$RESULTS"',
   "rmdir test-results 2>/dev/null || true",
-  `test "$RESULT $(jq '[.[] | select(. == "1")] | length' <<< "$PASSED")" = "success 11"`,
+  `test "$RESULT $(jq '[.[] | select(. == "1")] | length' <<< "$PASSED")" = "success $PARTS"`,
   `echo "\${{ matrix.tests }}-\${{ matrix.part }}=1" >> "$GITHUB_OUTPUT"`,
   `test "$RESULT $(jq '[.[] | select(. == "1")] | length' <<< "$PASSED")" = "success 3"`,
+  `test "$RESULT $(jq '[.[] | select(. == "1")] | length' <<< "$PASSED")" = "success 2"`,
   `echo "part-\${{ matrix.part }}=1" >> "$GITHUB_OUTPUT"`,
   ...runnerSetup,
   ...upgradeRegistrySignInKeptInTheJob,
@@ -578,33 +604,6 @@ export function matchesWorkflowPaths(
   return matched;
 }
 
-export const formalWorkflow = ".github/workflows/formal.yml";
-
-export function formalPullRequestPaths(root: string): string[] {
-  const workflow = parse(readFileSync(join(root, formalWorkflow), "utf8"));
-  const paths = workflow?.on?.pull_request?.paths;
-  if (
-    !Array.isArray(paths) ||
-    !paths.every((path) => typeof path === "string")
-  ) {
-    throw new Error(`${formalWorkflow} has no on.pull_request.paths list`);
-  }
-  return paths;
-}
-
-export type FormalPaths = readonly string[] | { unreadable: string };
-
-export function readFormalPaths(root: string): FormalPaths {
-  try {
-    return formalPullRequestPaths(root);
-  } catch (error) {
-    const cause = error instanceof Error ? error.message : String(error);
-    return {
-      unreadable: `every path selects formal, because ${formalWorkflow} could not be read: ${cause}`,
-    };
-  }
-}
-
 export type ChangeKind = "added" | "modified" | "deleted" | "renamed";
 
 export type Change = { path: string; kind: ChangeKind };
@@ -625,10 +624,7 @@ const narrowable = /\.(?:ts|tsx)$/;
 const specThatE2eRuns =
   /^apps\/web\/e2e\/(?!.*captures\.spec\.ts$).+\.spec\.ts$/;
 
-export function plan(
-  changes: readonly Change[],
-  formalPaths: FormalPaths,
-): Plan {
+export function plan(changes: readonly Change[]): Plan {
   const selected = new Map<CheckId, Set<string>>();
   const select = (id: CheckId, why: string) => {
     const paths = selected.get(id) ?? new Set<string>();
@@ -639,9 +635,6 @@ export function plan(
   const projects = new Set<Project>();
   const related = new Set<string>();
   const somethingDeleted = changes.some(({ kind }) => kind === "deleted");
-  if ("unreadable" in formalPaths && changes.length > 0) {
-    select("formal", formalPaths.unreadable);
-  }
 
   for (const { path, kind } of changes) {
     const matched = areas.filter((area) => inArea(path, area));
@@ -664,12 +657,6 @@ export function plan(
         (kind === "modified" || (kind === "added" && !somethingDeleted));
       if (editedSource) related.add(path);
       else for (const project of rule.projects) projects.add(project);
-    }
-    if (
-      "unreadable" in formalPaths ||
-      matchesWorkflowPaths(path, formalPaths)
-    ) {
-      select("formal", path);
     }
   }
 
@@ -721,6 +708,6 @@ export function planForUnknownChange(reason: string): Plan {
 }
 
 export const planForMerged: Plan = {
-  ...plan([], []),
+  ...plan([]),
   checks: new Map([["merged", ["HEAD with origin/main"]]]),
 };

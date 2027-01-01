@@ -122,6 +122,10 @@ export const problemCatalog = {
     status: 422,
     title: "The initiative is withdrawn",
   },
+  "home-outcome-linked": {
+    status: 422,
+    title: "The home project is always linked",
+  },
   "lead-team-required": {
     status: 422,
     title: "The lead team must take part in the project",

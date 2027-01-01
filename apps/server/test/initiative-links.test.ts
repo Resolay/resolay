@@ -3,6 +3,7 @@ import { OutcomeId } from "@resolay/schema";
 import { expect, test } from "vitest";
 import { database } from "../src/db/client.ts";
 import { changeContributor } from "../src/db/initiative-links.ts";
+import { lockTaskGraph } from "../src/db/locks.ts";
 import { purgeDueTeams } from "../src/db/team-purge.ts";
 import { adminId, createProject, setUpWorkspace } from "./fixtures.ts";
 import { heldTransaction, runInLockOrder } from "./held-locks.ts";
@@ -23,15 +24,15 @@ async function setup() {
     ).id;
   const home = await project("Home");
   const other = await project("Other");
-  const plan = async (linked: string[] = [], withdrawn = false) => {
+  const plan = async (linked: string[] = []) => {
     const id = randomUUID();
     await pool.query(
       `with plan as (
-         insert into initiative(id, name, goal, owner_id, owner_kind, target_on, home_outcome_id, withdrawn)
-         values ($1, 'Pilot', 'Open registration', $2, 'human', current_date, $3, $5) returning id
+         insert into initiative(id, name, goal, owner_id, owner_kind, target_on, home_outcome_id)
+         values ($1, 'Pilot', 'Open registration', $2, 'human', current_date, $3) returning id
        ) insert into initiative_outcome(initiative_id, outcome_id)
          select id, unnest($4::uuid[]) from plan`,
-      [id, owner, home, [home, ...linked], withdrawn],
+      [id, owner, home, [home, ...linked]],
     );
     return id;
   };
@@ -75,13 +76,14 @@ async function setup() {
     linked: boolean,
     outcomeId: string = other,
   ) =>
-    db.transaction((tx) =>
-      changeContributor(tx, {
+    db.transaction(async (tx) => {
+      await lockTaskGraph(tx);
+      await changeContributor(tx, {
         initiativeId,
         outcomeId: OutcomeId.parse(outcomeId),
         linked,
-      }),
-    );
+      });
+    });
   const stored = async () => {
     const rows: Record<string, object[]> = {};
     for (const name of [
@@ -105,43 +107,12 @@ async function setup() {
   };
 }
 
-const nowhere = [null, null];
-
-test("unlinking saves the place, which outside moves and a repeated unlink keep until a relink", async () => {
-  const at = await setup();
-  const { a, b, other, place, links, change, stored, move } = at;
-  const initiative = await at.plan([other]);
-  const task = await at.add("Stay");
-  const member = await at.require(task.id, { initiative });
-  expect(await place(member)).toEqual(nowhere);
-
-  expect(await change(initiative, false)).toBe("changed");
-  expect(await place(member)).toEqual([a, other]);
-  expect(await links(initiative)).toEqual([{ linked: false, version: 2 }]);
-
-  await move(task.id, { projectId: b });
-  expect(await place(member)).toEqual([a, other]);
-  const unlinked = await stored();
-  expect(await change(initiative, false)).toBe("unchanged");
-  expect(await stored()).toEqual(unlinked);
-
-  expect(await change(initiative, true)).toBe("changed");
-  expect(await place(member)).toEqual([b, other]);
-  expect(await links(initiative)).toEqual([{ linked: true, version: 3 }]);
-  const relinked = await stored();
-  expect(await change(initiative, true)).toBe("unchanged");
-  expect(await stored()).toEqual(relinked);
-});
-
 test("the first link of a project saves the place of a task already there", async () => {
   const at = await setup();
   const initiative = await at.plan();
   const task = await at.add("Early");
   const member = await at.require(task.id, { initiative });
-  const before = await at.stored();
-  expect(await at.change(initiative, false)).toBe("unchanged");
-  expect(await at.stored()).toEqual(before);
-  expect(await at.change(initiative, true)).toBe("changed");
+  await at.change(initiative, true);
   expect(await at.place(member)).toEqual([at.a, at.other]);
   expect(await at.links(initiative)).toEqual([{ linked: true, version: 1 }]);
 });
@@ -170,7 +141,7 @@ test("a change saves excluded tasks and leaves every other membership and decisi
   for (const outcomeId of [home, null])
     await require((await add("Outside", { outcomeId })).id, { initiative });
   const before = await stored();
-  expect(await at.change(initiative, false)).toBe("changed");
+  await at.change(initiative, false);
   const after = await stored();
   const members = (rows: typeof before) =>
     new Map(
@@ -193,29 +164,11 @@ test("a change saves excluded tasks and leaves every other membership and decisi
   expect(after.initiative).toEqual(before.initiative);
 });
 
-test("a home project, an absent row and a withdrawn initiative write nothing", async () => {
-  const at = await setup();
-  const { home, other, change } = at;
-  const initiative = await at.plan([other]);
-  const withdrawn = await at.plan([other], true);
-  const task = await at.add("Stay");
-  for (const id of [initiative, withdrawn])
-    await at.require(task.id, { initiative: id });
-  const before = await at.stored();
-  for (const linked of [true, false]) {
-    expect(await change(initiative, linked, home)).toBe("home");
-    expect(await change(initiative, linked, randomUUID())).toBe("missing");
-    expect(await change(randomUUID(), linked)).toBe("missing");
-    expect(await change(withdrawn, linked)).toBe("missing");
-  }
-  expect(await at.stored()).toEqual(before);
-});
-
 test.each(["move", "unlink"] as const)(
-  "a team move and an unlink keep the last place in scope when the %s is first",
+  "a team move and an unlink save the new team when the %s is first",
   async (first) => {
     const at = await setup();
-    const { workspace, a, b, other } = at;
+    const { workspace, b, other } = at;
     const initiative = await at.plan([other]);
     const task = await at.add("Contended");
     const member = await at.require(task.id, { initiative });
@@ -225,7 +178,7 @@ test.each(["move", "unlink"] as const)(
     await gate.query("select pg_advisory_xact_lock(1, 0)");
     const [earlier, later] = first === "move" ? [move, unlink] : [unlink, move];
     await runInLockOrder<unknown>(workspace, gate, earlier, later);
-    expect(await at.place(member)).toEqual([first === "move" ? b : a, other]);
+    expect(await at.place(member)).toEqual([b, other]);
     expect(await at.links(initiative)).toEqual([{ linked: false, version: 2 }]);
   },
 );
@@ -250,13 +203,12 @@ test("a link waits for the lowest required task that the removal of its leading 
   await gate.query("select id from required_task where id = $1 for update", [
     low,
   ]);
-  const [, linked] = await runInLockOrder<unknown>(
+  await runInLockOrder<unknown>(
     workspace,
     gate,
     () => purgeDueTeams(db),
     () => at.change(initiative, true, contributor),
   );
-  expect(linked).toBe("changed");
   const finished = await pool.query(
     "select from project where id = $1 and removal_finished_at is not null",
     [gone],

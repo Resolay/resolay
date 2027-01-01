@@ -187,7 +187,7 @@ test.each(transports)(
           [
             "Initiatives of a Project",
             "resolay://outcomes/{id}/initiatives",
-            "The first 200 initiatives of a home project, newest first, withdrawn ones included.",
+            "The first 200 initiatives of a home project, newest first. Withdrawn ones are left out.",
           ],
           [
             "Initiative",
@@ -198,6 +198,11 @@ test.each(transports)(
             "Tasks of an initiative",
             "resolay://initiatives/{id}/tasks",
             expect.stringContaining(requiredWorkPagesNotice),
+          ],
+          [
+            "Projects of an initiative",
+            "resolay://initiatives/{id}/outcomes",
+            "The first 200 projects linked to an initiative that you can open, newest first.",
           ],
           [
             "Milestones of a Project",

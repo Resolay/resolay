@@ -32,11 +32,18 @@ export function registerInitiativeRoutes(
 
   app.openapi({ ...listInitiativesRoute, middleware: reads }, async (c) => {
     const { id } = c.req.valid("param");
-    const { cursor, limit } = c.req.valid("query");
+    const { withdrawn, cursor, limit } = c.req.valid("query");
     const start = decodeCursor(cursor);
     if (!start.valid) return problem(c, "validation", { errors: start.errors });
     const planner = c.get("planner");
-    const list = await listInitiatives(db, planner, id, start.after, limit);
+    const list = await listInitiatives(
+      db,
+      planner,
+      id,
+      withdrawn,
+      start.after,
+      limit,
+    );
     if (!list) return problem(c, "not-found");
     return c.json(list, 200, { ETag: list.etag });
   });

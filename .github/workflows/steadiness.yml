@@ -14,16 +14,9 @@ on:
         type: string
   schedule:
     - cron: "0 18 * * *"
-  pull_request:
-    paths:
-      - .github/workflows/steadiness.yml
-      - docker/e2e.Dockerfile
-      - docker/e2e.Dockerfile.dockerignore
-      - scripts/e2e.sh
-      - docker/e2e.sh
 permissions: { contents: read }
 concurrency:
-  group: "${{ github.event_name == 'pull_request' && format('steadiness-{0}', github.ref) || 'steadiness' }}"
+  group: steadiness
   cancel-in-progress: false
 jobs:
   trials:
@@ -35,7 +28,19 @@ jobs:
       max-parallel: 8
       matrix:
         speed: [normal, slow]
-        suite: ${{ fromJSON(github.event_name == 'pull_request' && '["workspace","vitest"]' || '["workspace-1","workspace-2","workspace-3","workspace-4","first-run","acceptance","firefox","webkit","vitest-1","vitest-2"]') }}
+        suite:
+          [
+            workspace-1,
+            workspace-2,
+            workspace-3,
+            workspace-4,
+            first-run,
+            acceptance,
+            firefox,
+            webkit,
+            vitest-1,
+            vitest-2,
+          ]
     outputs:
       expected: ${{ strategy.job-total }}
     steps:
@@ -55,7 +60,7 @@ jobs:
           SPEED: ${{ matrix.speed }}
         run: |
           mkdir -p "$RUNNER_TEMP/steadiness" "$RUNNER_TEMP/steadiness-failures"
-          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then ROUNDS=2 FILTER=markdown; else ROUNDS=${ROUNDS:-5}; fi
+          ROUNDS=${ROUNDS:-5}
           [[ $ROUNDS =~ ^[1-9][0-9]?$ && $ROUNDS -ge 2 && $FILTER != -* ]]
           [[ -z $E2E_DELAY_SEED || $E2E_DELAY_SEED =~ ^[0-9]+$ ]]
           rounds=$(((ROUNDS + 1) / 2)) offset=0
@@ -70,7 +75,6 @@ jobs:
           case $SUITE in
             vitest-*) args=(--shard="$part/2");;
             workspace-*) export E2E_PART="$part/4" E2E_SHARDS=2; args=(--project=workspace);;
-            vitest) args=();;
             first-run) args=(--project="first run");;
             *) args=(--project="$SUITE");;
           esac

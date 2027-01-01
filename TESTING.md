@@ -13,7 +13,7 @@ The server test suite keeps an access contract for every REST operation. Add an 
 
 ## Formal models
 
-Run `pnpm formal` from the repository root to check bounded models of task handoffs, event ordering, task graphs, webhook headers, inbox updates, and OAuth grants. See [the model guide](formal/README.md) for setup, invariants, and counterexamples.
+The [full checks](CONTRIBUTING.md#the-full-checks) run the formal models, and pull requests do not. Run `pnpm formal` from the repository root to check bounded models of task handoffs, event ordering, task graphs, webhook headers, inbox updates, and OAuth grants. See [the model guide](formal/README.md) for setup, invariants, and counterexamples.
 
 ## Agent end-to-end test across two hosts
 
@@ -239,7 +239,7 @@ Ctrl+C, `SIGTERM` and `SIGHUP` stop the steps and a running command, and the scr
 
 `apps/web/e2e/authentik-checklist.spec.ts` runs the script against a server it starts, a local identity provider whose login pages have Authentik's stages and field names, and a proxy that admits only requests with the service token values. It checks a run where every step passes, runs where a step fails, an interrupted run, a failed break-glass command, a redirected API request, and failed preflights.
 
-These tests do not run on pull requests. The release workflow runs them before it publishes, and a failure stops the release. Before you merge the version pull request of a release, start them on `main` with `gh workflow run authentik-checklist.yml --ref main`, or run `scripts/e2e.sh --project="authentik checklist"` on your machine.
+These tests do not run on pull requests. They are part of the [full checks](CONTRIBUTING.md#the-full-checks), and a failure stops a release. To run them alone, use `gh workflow run authentik-checklist.yml --ref main`, or run `scripts/e2e.sh --project="authentik checklist"` on your machine.
 
 ## Upgrade test
 
@@ -253,7 +253,7 @@ These tests do not run on pull requests. The release workflow runs them before i
 
 Each run uses its own compose project and removes only what it created. Docker picks the server's port on the loopback interface, the webhook receiver listens on port 4402, and both servers keep `http://localhost:3000` as their `RESOLAY_PUBLIC_URL`. In GitHub Actions the image under test must have the ID that the build step reported, `UPGRADE_IMAGE_UNDER_TEST_ID`, and the script also removes projects that an earlier attempt of the same run left behind.
 
-The `image` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs the upgrade test on every pull request and every push to `main`. A release uses the CI result for the push of the tagged commit to `main`. A commit that descends from no published release passes with a notice. In CI, the run fails when any published release's tag is missing from the history merged into the commit, even when other start points remain, because the test would then skip that release. A pull request is tested as merged into `main`, so it has every tag. A branch that is tested on its own and is behind `main` must merge `main` first, and a checkout needs the full history and the tags.
+The `image` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs the upgrade test from the newest start point on every pull request and every push to `main`, and from every start point in the [full checks](CONTRIBUTING.md#the-full-checks), which a release needs. A commit that descends from no published release passes with a notice. In CI, the run fails when any published release's tag is missing from the history merged into the commit, even when other start points remain, because the test would then skip that release. A pull request is tested as merged into `main`, so it has every tag. A branch that is tested on its own and is behind `main` must merge `main` first, and a checkout needs the full history and the tags.
 
 To run it on your machine, build the image, give it a local name, and sign in to `ghcr.io` so that Docker can pull the release images. Arguments replace the computed start points:
 

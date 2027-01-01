@@ -12,7 +12,7 @@ import {
   writeHeaders,
   writeRefusals,
 } from "./planning.ts";
-import { TaskId } from "./tasks.ts";
+import { BooleanQuery, TaskId } from "./tasks.ts";
 
 export const replayNotice =
   "This was saved by an earlier request with the same key. It may have changed since.";
@@ -66,37 +66,58 @@ export const CreateInitiative = z
     ...fields,
     taskIds: z.array(TaskId).min(1).max(1000).openapi({
       description:
-        "The tasks that the initiative requires. All are unarchived tasks of the home project.",
+        "The tasks that the initiative requires. All are unarchived tasks of the home project or of a project in `linkedOutcomeIds`.",
+    }),
+    linkedOutcomeIds: z.array(OutcomeId).max(100).optional().openapi({
+      description:
+        "Projects to link besides the home project, which is always linked. Linking gives nobody access to anything.",
     }),
   })
   .openapi("CreateInitiative");
 export type CreateInitiative = z.infer<typeof CreateInitiative>;
 
 export const UpdateInitiative = z
-  .strictObject(fields)
+  .strictObject({
+    ...fields,
+    withdrawn: z.boolean().openapi({
+      description:
+        "`true` withdraws the initiative and `false` reinstates it. Send it on its own.",
+    }),
+  })
   .partial()
   .refine((value) => Object.keys(value).length > 0)
+  .refine(
+    (value) => value.withdrawn === undefined || Object.keys(value).length === 1,
+    { path: ["withdrawn"], message: "Send withdrawn on its own." },
+  )
   .openapi("UpdateInitiative", { minProperties: 1 });
 export type UpdateInitiative = z.infer<typeof UpdateInitiative>;
 
 const errors = refusals(
-  "The project, initiative, owner or a task is unknown or hidden, or a task is not in the project.",
+  "A project, the initiative, the owner or a task is unknown or hidden, or a task is not in a named project.",
 );
 const ofProject = {
   path: "/api/v1/outcomes/{id}/initiatives",
   ...planning,
 } as const;
 const params = z.object({ id: OutcomeId });
+const ListQuery = PageQuery.extend({
+  withdrawn: BooleanQuery.default(false).openapi({
+    type: "string",
+    enum: ["true", "false"],
+    description: "Set to true for withdrawn initiatives only.",
+  }),
+});
+
 export const listInitiativesRoute = createRoute({
   ...ofProject,
   method: "get",
   operationId: "listInitiatives",
-  description:
-    "Lists the initiatives of a home project, newest first, withdrawn ones included.",
-  request: { params, query: PageQuery },
+  description: `Lists the initiatives of a home project, newest first. Withdrawn ones are left out unless \`withdrawn=true\`.`,
+  request: { params, query: ListQuery },
   responses: {
     200: answer(
-      "A page of initiatives. The `etag` covers all initiatives of the project.",
+      "A page of initiatives. The `etag` covers all initiatives of the project, withdrawn ones included.",
       InitiativeList,
     ),
     ...errors,
@@ -120,7 +141,7 @@ export const createInitiativeRoute = createRoute({
     201: answer("The initiative.", Initiative),
     ...errors,
     ...writeRefusals(
-      "List the initiatives",
+      "List the initiatives and the withdrawn ones",
       "outcome-archived, task-archived, actor-not-member",
     ),
   },
@@ -141,7 +162,7 @@ export const updateInitiativeRoute = createRoute({
   method: "patch",
   path: getInitiativeRoute.path,
   operationId: "updateInitiative",
-  description: `Changes the name, goal, owner or target date of an initiative. Everyone who can open its home project sees them. An edit that changes nothing keeps the \`etag\`. Needs the \`read\` and \`tasks:write\` scopes.`,
+  description: `Changes the name, goal, owner or target date of an initiative, or withdraws or reinstates it. Everyone who can open its home project sees them. A withdrawn initiative accepts only \`withdrawn: false\`. An edit that changes nothing keeps the \`etag\`. Needs the \`read\` and \`tasks:write\` scopes.`,
   request: {
     params: getInitiativeRoute.request.params,
     headers: writeHeaders("initiative", "The `etag` of the initiative."),

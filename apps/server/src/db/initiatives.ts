@@ -123,12 +123,15 @@ async function shown(
 
 async function setTag(tx: Transaction, home: OutcomeId) {
   const rows = await tx
-    .select({ id: initiative.id })
+    .select({ id: initiative.id, withdrawn: initiative.withdrawn })
     .from(initiative)
     .where(eq(initiative.homeOutcomeId, home))
     .orderBy(asc(initiative.id));
   const tag = await planningTags(tx);
-  return tag("initiatives", home, ...rows.map(({ id }) => id));
+  const state = rows.flatMap(({ id, withdrawn }) =>
+    withdrawn ? [id, "withdrawn"] : [id],
+  );
+  return tag("initiatives", home, ...state);
 }
 
 export function findInitiative(
@@ -148,6 +151,7 @@ export function listInitiatives(
   db: Database,
   authenticated: Caller,
   home: OutcomeId,
+  withdrawn: boolean,
   after: string | null,
   limit: number,
 ): Promise<InitiativeList | null> {
@@ -160,6 +164,7 @@ export function listInitiatives(
       caller,
       and(
         eq(initiative.homeOutcomeId, home),
+        eq(initiative.withdrawn, withdrawn),
         after ? lt(initiative.id, after) : undefined,
       ),
       limit + 1,
@@ -173,11 +178,14 @@ export async function createInitiative(
   tx: Transaction,
   authenticated: Caller,
   home: OutcomeId,
-  { taskIds, ownerId, ...fields }: CreateInitiative,
+  { taskIds, linkedOutcomeIds, ownerId, ...fields }: CreateInitiative,
   expectedTag: string,
 ): Promise<Refusable<{ id: InitiativeId }, Refusal>> {
+  const linked = new Set(linkedOutcomeIds);
+  linked.delete(home);
   const access = await lockOutcomeWrite(tx, authenticated, {
     id: home,
+    linkedIds: [...linked],
     leadId: ownerId,
   });
   const [owner] = await tx
@@ -186,11 +194,12 @@ export async function createInitiative(
     .where(eq(actor.id, ownerId));
   if (!access?.row || !owner || owner.kind === "system")
     return { refusal: { problem: "not-found" } };
-  const teams = access.current;
-  const tasks = await holdSelectedTasks(tx, home, teams, taskIds);
+  const outcomeIds = [home, ...linked];
+  const teams = access.reached;
+  const tasks = await holdSelectedTasks(tx, outcomeIds, teams, taskIds);
   if (!tasks) return { refusal: { problem: "not-found" } };
   if (expectedTag !== (await setTag(tx, home))) return { refusal: staleSet };
-  if (access.row.archivedAt)
+  if (access.rows.some(({ archivedAt }) => archivedAt))
     return { refusal: { problem: "outcome-archived" } };
   if (tasks.some(({ archivedAt }) => archivedAt))
     return { refusal: { problem: "task-archived" } };
@@ -208,9 +217,11 @@ export async function createInitiative(
       .returning({ id: initiative.id }),
   );
   const initiativeId = created.id;
-  await tx.insert(initiativeOutcome).values({ initiativeId, outcomeId: home });
+  await tx
+    .insert(initiativeOutcome)
+    .values(outcomeIds.map((outcomeId) => ({ initiativeId, outcomeId })));
   const actorId = access.caller.actor.id;
-  await requireSelectedTasks(tx, { initiativeId }, home, tasks, actorId);
+  await requireSelectedTasks(tx, { initiativeId }, tasks, actorId);
   return { result: { id: InitiativeId.parse(initiativeId) }, events: [] };
 }
 
@@ -251,7 +262,8 @@ export async function updateInitiative(
     return { refusal: staleInitiative };
   if (access.row.archivedAt)
     return { refusal: { problem: "outcome-archived" } };
-  if (row.withdrawn) return { refusal: { problem: "initiative-withdrawn" } };
+  if (row.withdrawn && patch.withdrawn !== false)
+    return { refusal: { problem: "initiative-withdrawn" } };
   const next = { ...row, ...patch, ownerKind };
   if (
     next.ownerId !== row.ownerId &&

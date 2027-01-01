@@ -10,6 +10,7 @@ import {
   Favorite,
   Initiative,
   InitiativeList,
+  InitiativeOutcome,
   InitiativeTask,
   Label,
   LabelGroup,
@@ -447,6 +448,18 @@ export const accessContract = defineAccessContract({
   ),
   saveInitiativeTask: operation(
     "put /api/v1/initiatives/{id}/tasks/{taskId}",
+    writeTasks,
+  ),
+  listInitiativeOutcomes: operation(
+    "get /api/v1/initiatives/{id}/outcomes",
+    read,
+  ),
+  getInitiativeOutcome: operation(
+    "get /api/v1/initiatives/{id}/outcomes/{outcomeId}",
+    read,
+  ),
+  saveInitiativeOutcome: operation(
+    "put /api/v1/initiatives/{id}/outcomes/{outcomeId}",
     writeTasks,
   ),
   listMilestones: operation("get /api/v1/outcomes/{id}/milestones", read),
@@ -1132,6 +1145,10 @@ async function seedAccessResources(
   const plannedPath = `/api/v1/initiatives/${initiative.id}/tasks/${planned.id}`;
   const plannedRead = await send(app, "GET", plannedPath, { as: admin });
   const { etag: plannedTag } = InitiativeTask.parse(plannedRead.body);
+  const homeLink = { id: initiative.id, outcomeId: outcome.id };
+  const homeLinkPath = `/api/v1/initiatives/${initiative.id}/outcomes/${outcome.id}`;
+  const homeLinkRead = await send(app, "GET", homeLinkPath, { as: admin });
+  const { etag: homeLinkTag } = InitiativeOutcome.parse(homeLinkRead.body);
   const milestones = `/api/v1/outcomes/${outcome.id}/milestones`;
   const milestonesTag = async () =>
     MilestoneList.parse(
@@ -1491,6 +1508,8 @@ async function seedAccessResources(
     newInitiative,
     plannedTask,
     plannedTag,
+    homeLink,
+    homeLinkTag,
     milestone,
     newMilestone,
     inMilestone,
@@ -1742,6 +1761,7 @@ export async function accessWorkspace(
       createInitiative: planner,
       updateInitiative: planner,
       saveInitiativeTask: planner,
+      saveInitiativeOutcome: planner,
       createMilestone: planner,
       updateMilestone: planner,
       saveMilestoneTask: planner,
@@ -2012,6 +2032,13 @@ function requestFixtures(
       params: r.plannedTask,
       headers: { "idempotency-key": "probe-task", "if-match": r.plannedTag },
       body: { included: false },
+    },
+    listInitiativeOutcomes: { params: { id: r.initiative.id }, query: {} },
+    getInitiativeOutcome: { params: r.homeLink },
+    saveInitiativeOutcome: {
+      params: r.homeLink,
+      headers: { "idempotency-key": "probe-link", "if-match": r.homeLinkTag },
+      body: { linked: true },
     },
     listMilestones: { params: { id: r.outcome.id }, query: {} },
     createMilestone: { params: { id: r.outcome.id }, ...r.newMilestone },
