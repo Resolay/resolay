@@ -27,7 +27,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { DropdownMenu } from "radix-ui";
 import type { ReactNode } from "react";
 import {
@@ -63,6 +63,7 @@ import {
   workspaceFilterFromAddress,
   workspaceFilterOf,
 } from "../saved-view.ts";
+import { currentSession } from "../session-tabs.ts";
 import { useCommandHost, useComposeProject } from "../shell/command-host.tsx";
 import { headerLink, ListHeader } from "../shell/list-header.tsx";
 import type { FilterKey, TaskFilters } from "../task-filters.ts";
@@ -97,6 +98,17 @@ export type WorkspaceSearch = {
   draft?: unknown;
 };
 
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    filterSave?: string;
+  }
+}
+
+const savedFrom = (
+  state: { __TSR_key?: string; filterSave?: string },
+  entry: string | undefined,
+) => !!entry && [state.__TSR_key, state.filterSave].includes(entry);
+
 const viewChoices =
   "flex min-w-0 items-center gap-1 rounded-md border border-line bg-surface p-0.5";
 
@@ -107,13 +119,26 @@ const workspaceViewKey = (id: string | undefined) =>
 const workspaceListKey = ["views", "workspace-list"] as const;
 const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-function viewLink(label: string, search: WorkspaceSearch, id?: string) {
+function viewLink(
+  label: string,
+  current: WorkspaceSearch,
+  choice: Pick<WorkspaceSearch, "layout" | "group">,
+  id: string | undefined,
+  saving: string | undefined,
+) {
+  const search = { ...current, ...choice };
+  const chosen =
+    search.layout === current.layout && search.group === current.group;
   return (
     <Link
       to={viewsPath}
       params={{ id }}
       className={headerLink}
       search={search}
+      state={(state) => {
+        if (chosen) return state;
+        return saving && savedFrom(state, saving) ? { filterSave: saving } : {};
+      }}
       activeOptions={{ exact: true }}
     >
       {label}
@@ -152,12 +177,14 @@ function WorkspaceHeader({
   view,
   title = view?.name ?? "All teams",
   titleControl,
+  saving,
 }: {
   search: WorkspaceSearch;
   view?: WorkspaceView;
   title?: string | undefined;
   controls?: ReactNode;
   titleControl?: ReactNode;
+  saving?: string | undefined;
 }) {
   const savedLayout = view?.display.layout === "list" ? "list" : "board";
   const savedGroup =
@@ -174,19 +201,17 @@ function WorkspaceHeader({
           <fieldset aria-label="Layout" className={viewChoices}>
             {viewLink(
               "List",
-              {
-                ...search,
-                layout: savedLayout === "list" ? undefined : "list",
-              },
+              search,
+              { layout: savedLayout === "list" ? undefined : "list" },
               id,
+              saving,
             )}
             {viewLink(
               "Board",
-              {
-                ...search,
-                layout: savedLayout === "board" ? undefined : "board",
-              },
+              search,
+              { layout: savedLayout === "board" ? undefined : "board" },
               id,
+              saving,
             )}
           </fieldset>
           <fieldset aria-label="Group by" className={viewChoices}>
@@ -198,16 +223,17 @@ function WorkspaceHeader({
             </span>
             {viewLink(
               "Status type",
-              {
-                ...search,
-                group: savedGroup === "statusType" ? undefined : "statusType",
-              },
+              search,
+              { group: savedGroup === "statusType" ? undefined : "statusType" },
               id,
+              saving,
             )}
             {viewLink(
               "Team",
-              { ...search, group: savedGroup === "team" ? undefined : "team" },
+              search,
+              { group: savedGroup === "team" ? undefined : "team" },
               id,
+              saving,
             )}
           </fieldset>
         </>
@@ -355,6 +381,7 @@ function useWorkspaceWrite(id: ViewId | undefined) {
       body?: UpdateWorkspaceView;
       version: number;
       savedDraft?: string;
+      entry?: string | undefined;
     }) => {
       const params = { id: ViewId.parse(id) };
       const headers = { "if-match": `"${version}"` };
@@ -391,10 +418,15 @@ function WorkspaceFilters({
 }) {
   const scope = useId();
   const navigate = useNavigate();
+  const router = useRouter();
   const cache = useQueryClient();
   const id = view?.id;
-  const go = (search: WorkspaceSearch, replace = false) =>
+  const go = (
+    search: WorkspaceSearch | ((latest: WorkspaceSearch) => WorkspaceSearch),
+    replace = false,
+  ) =>
     navigate({
+      from: viewsPath,
       to: viewsPath,
       params: { id },
       search,
@@ -559,6 +591,7 @@ function WorkspaceFilters({
       <WorkspaceHeader
         search={search}
         {...(view && { view })}
+        saving={write.isPending ? write.variables.entry : undefined}
         titleControl={<WorkspaceViewMenu view={view} />}
         controls={
           <>
@@ -608,18 +641,34 @@ function WorkspaceFilters({
               <Button
                 disabled={write.isPending}
                 onClick={() => {
-                  const done = () => go({ ...search, draft: undefined }, true);
                   const changes = patchWorkspaceFilter(base, shown);
                   if (!changes.filter.length && !changes.removeFields.length)
-                    return void done();
+                    return void go({ ...search, draft: undefined }, true);
                   const { filter, removeFields } = draft;
+                  const session = currentSession();
+                  const { pathname, state } = router.latestLocation;
+                  const entry = state.__TSR_key;
+                  const savedDraft = JSON.stringify(draft);
                   write.mutate(
                     {
                       body: { filter, removeFields },
                       version: view.version,
-                      savedDraft: JSON.stringify(draft),
+                      savedDraft,
+                      entry,
                     },
-                    { onSuccess: done },
+                    {
+                      onSuccess: () => {
+                        const latest = router.latestLocation;
+                        const kept = readWorkspaceDraft(latest.search.draft);
+                        if (
+                          session === currentSession() &&
+                          latest.pathname === pathname &&
+                          savedFrom(latest.state, entry) &&
+                          JSON.stringify(kept.data) === savedDraft
+                        )
+                          void go((at) => ({ ...at, draft: undefined }), true);
+                      },
+                    },
                   );
                 }}
               >

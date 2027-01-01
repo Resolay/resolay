@@ -192,6 +192,10 @@ export const inventory = {
     actions: ["receiveAnswer", "loadMarkdown", "focusTitle"],
     invariants: ["focusFollowsTheLatestAction"],
   },
+  "inbox-pager-focus": {
+    actions: ["moveFocus", "archiveNeighbor", "receiveList", "activate"],
+    invariants: ["pagerRespectsFocusAndDestination"],
+  },
   "undo-after-archive-focus": {
     actions: ["startUndo", "finishArchive", "finishUndo"],
     invariants: ["undoRestoresFocus"],
@@ -225,6 +229,20 @@ export const inventory = {
       "writeFilter",
     ],
     invariants: ["filterSaveAccountsForOwnPublish"],
+  },
+  "view-save-entry": {
+    actions: [
+      "chooseDisplay",
+      "backToSavedEntry",
+      "backToSameAddress",
+      "openNewerFilter",
+      "openTask",
+      "finishOpeningTask",
+      "replaceSession",
+      "refuseSave",
+      "finishSave",
+    ],
+    invariants: ["saveClearsOnlyItsDraft"],
   },
   "workspace-view-migration": {
     actions: [
@@ -1096,6 +1114,11 @@ export const checks = {
     minimumStates: 8,
     singleWorker: true,
   },
+  "formal/inbox-pager-focus.tla.ts": {
+    inventory: inventory["inbox-pager-focus"],
+    minimumStates: 51,
+    singleWorker: true,
+  },
   "formal/undo-after-archive-focus.tla.ts": {
     inventory: inventory["undo-after-archive-focus"],
     minimumStates: 5,
@@ -1129,6 +1152,11 @@ export const checks = {
   "formal/view-filter-save.tla.ts": {
     inventory: inventory["view-filter-save"],
     minimumStates: 10,
+    singleWorker: true,
+  },
+  "formal/view-save-entry.tla.ts": {
+    inventory: inventory["view-save-entry"],
+    minimumStates: 119,
     singleWorker: true,
   },
   "formal/workspace-view-migration.tla.ts": {
@@ -1937,6 +1965,18 @@ export const checks = {
     "focusTitle",
     valueIs("focus", "target"),
   ),
+  "formal/mutants/inbox-pager-focus-native-disabled.tla.ts": mutant(
+    "inbox-pager-focus",
+    "pagerRespectsFocusAndDestination",
+    'archiveNeighbor("next") receiveList',
+    describes("Next had focus before the refresh", (_, before) => {
+      return field(before, "focus") === "next" && !field(before, "received");
+    }),
+    valueIs("visible", ["first", "middle"]),
+    valueIs("route", "middle"),
+    valueIs("attempt", "none"),
+    valueIs("focus", "body"),
+  ),
   "formal/mutants/undo-after-archive-focus-late-archive.tla.ts": mutant(
     "undo-after-archive-focus",
     "undoRestoresFocus",
@@ -1987,6 +2027,13 @@ export const checks = {
     "filterSaveAccountsForOwnPublish",
     "publishDisplay saveFilter receiveDisplay writeFilter",
     valueIs("result", "conflict"),
+  ),
+  "formal/mutants/view-save-entry-captured-search.tla.ts": mutant(
+    "view-save-entry",
+    "saveClearsOnlyItsDraft",
+    "chooseDisplay finishSave",
+    valueIs("expected", "0 view list none"),
+    valueIs("display", "board"),
   ),
   "formal/mutants/workspace-view-migration-no-pause.tla.ts": mutant(
     "workspace-view-migration",

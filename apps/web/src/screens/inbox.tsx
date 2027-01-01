@@ -1435,8 +1435,13 @@ export function useOpenedNotification(
       key={key}
       title={index === 0 ? "Previous notification" : "Next notification"}
       aria-keyshortcuts={shortcuts ? key : undefined}
-      disabled={!neighbors[index]}
-      onClick={() => void go(neighbors[index])}
+      aria-disabled={!neighbors[index]}
+      tabIndex={neighbors[index] ? undefined : -1}
+      className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
+      onClick={() => {
+        const next = neighbors[index];
+        if (next) void go(next);
+      }}
     >
       <Chevron className={index === 0 ? "rotate-90" : "-rotate-90"} />
     </Button>
