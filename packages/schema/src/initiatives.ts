@@ -66,7 +66,11 @@ export const CreateInitiative = z
     ...fields,
     taskIds: z.array(TaskId).min(1).max(1000).openapi({
       description:
-        "The tasks that the initiative requires. All are unarchived tasks of the home project.",
+        "The tasks that the initiative requires. All are unarchived tasks of the home project or of a project in `linkedOutcomeIds`.",
+    }),
+    linkedOutcomeIds: z.array(OutcomeId).max(100).optional().openapi({
+      description:
+        "Projects to link besides the home project, which is always linked. Linking gives nobody access to anything.",
     }),
   })
   .openapi("CreateInitiative");
@@ -90,7 +94,7 @@ export const UpdateInitiative = z
 export type UpdateInitiative = z.infer<typeof UpdateInitiative>;
 
 const errors = refusals(
-  "The project, initiative, owner or a task is unknown or hidden, or a task is not in the project.",
+  "A project, the initiative, the owner or a task is unknown or hidden, or a task is not in a named project.",
 );
 const ofProject = {
   path: "/api/v1/outcomes/{id}/initiatives",

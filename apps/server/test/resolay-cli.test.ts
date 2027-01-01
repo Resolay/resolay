@@ -111,7 +111,7 @@ describe("the resolay CLI", { timeout: 20_000 }, () => {
     onTestFinished(() => mcp.close());
 
     const { tools } = await mcp.listTools();
-    expect(tools).toHaveLength(47);
+    expect(tools).toHaveLength(50);
     expect(tools.map(({ name }) => name)).toEqual(
       expect.arrayContaining([
         "list_events",
@@ -1350,6 +1350,16 @@ const commandSteps: [operationId: string, args: string[], input?: string][] = [
   [
     "saveInitiativeTask",
     ["initiative", "exclude", someId, someId, ...initiative],
+  ],
+  ["listInitiativeOutcomes", ["initiative", "projects", someId]],
+  ["getInitiativeOutcome", ["initiative", "project", someId, someId]],
+  [
+    "saveInitiativeOutcome",
+    ["initiative", "link", someId, someId, ...initiative],
+  ],
+  [
+    "saveInitiativeOutcome",
+    ["initiative", "unlink", someId, someId, ...initiative],
   ],
   ["listMilestones", ["milestone", "list", "--project", someId]],
   ["getMilestone", ["milestone", "get", someId]],

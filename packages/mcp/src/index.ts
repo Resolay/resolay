@@ -92,6 +92,10 @@ import {
   registerCommitmentTools,
 } from "./commitments.ts";
 import {
+  initiativeOutcomeToolScopes,
+  registerInitiativeOutcomeTools,
+} from "./initiative-outcomes.ts";
+import {
   initiativeTaskToolScopes,
   registerInitiativeTaskTools,
 } from "./initiative-tasks.ts";
@@ -155,6 +159,8 @@ const strictReadTools = new Set<ToolName>([
   "get_initiative",
   "list_initiative_tasks",
   "get_initiative_task",
+  "list_initiative_outcomes",
+  "get_initiative_outcome",
   "list_milestones",
   "get_milestone",
   "list_milestone_tasks",
@@ -430,6 +436,7 @@ const toolScopes = {
   ...initiativeToolScopes,
   list_initiative_tasks: "read",
   ...initiativeTaskToolScopes,
+  ...initiativeOutcomeToolScopes,
   ...milestoneToolScopes,
   ...milestoneTaskToolScopes,
   ...commitmentToolScopes,
@@ -1221,6 +1228,7 @@ export function createMcpServer(
     answer(() => list(listInitiativeTasksRoute, { ...options, signal })),
   );
   registerInitiativeTaskTools(register, answer, client, signal);
+  registerInitiativeOutcomeTools(register, answer, client, signal);
   registerMilestoneTools(register, answer, invalid, client, signal, (options) =>
     answer(() => list(listMilestoneTasksRoute, { ...options, signal })),
   );

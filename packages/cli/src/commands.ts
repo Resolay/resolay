@@ -38,6 +38,10 @@ import {
 import { commitmentCommands, commitmentUsage } from "./commitment-commands.ts";
 import { initiativeCommands, initiativeUsage } from "./initiative-commands.ts";
 import {
+  initiativeOutcomeCommands,
+  initiativeOutcomeUsage,
+} from "./initiative-outcome-commands.ts";
+import {
   initiativeTaskCommands,
   initiativeTaskUsage,
 } from "./initiative-task-commands.ts";
@@ -64,6 +68,7 @@ ${writeUsage}
 ${initiativeUsage}
 ${requiredWorkUsage}
 ${initiativeTaskUsage}
+${initiativeOutcomeUsage}
 ${milestoneUsage}
 ${commitmentUsage}`;
 
@@ -192,6 +197,7 @@ const commands = new Map<string, (args: string[]) => Call | Promise<Call>>([
   ...initiativeCommands,
   ...requiredWorkCommands,
   ...initiativeTaskCommands,
+  ...initiativeOutcomeCommands,
   ...milestoneCommands,
   ...commitmentCommands,
 ]);

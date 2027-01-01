@@ -23,6 +23,7 @@ const initiative = {
 };
 const requirement = { initiativeId: id, taskId: id };
 const commitment = { outcomeId: id, commitmentId: id };
+const linked = { initiativeId: id, outcomeId: id };
 const bulk = (item: Record<string, unknown>) => ({
   idempotencyKey: "retry",
   items: [{ identifier: task, ...item }],
@@ -80,6 +81,11 @@ const stepsByTool: Record<string, Step[]> = {
   get_initiative_task: [["getInitiativeTask", requirement]],
   save_initiative_task: [
     ["saveInitiativeTask", { ...write, ...requirement, included: true }],
+  ],
+  list_initiative_outcomes: [["listInitiativeOutcomes", { initiativeId: id }]],
+  get_initiative_outcome: [["getInitiativeOutcome", linked]],
+  save_initiative_outcome: [
+    ["saveInitiativeOutcome", { ...write, ...linked, linked: true }],
   ],
   list_milestones: [["listMilestones", { outcomeId: id }]],
   get_milestone: [["getMilestone", { id }]],

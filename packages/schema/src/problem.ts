@@ -122,6 +122,10 @@ export const problemCatalog = {
     status: 422,
     title: "The initiative is withdrawn",
   },
+  "home-outcome-linked": {
+    status: 422,
+    title: "The home project is always linked",
+  },
   "commitment-settled": {
     status: 422,
     title: "The commitment is already settled",

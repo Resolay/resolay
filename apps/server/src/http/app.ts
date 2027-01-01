@@ -42,6 +42,7 @@ import { registerFavoriteRoutes } from "./routes/favorites.ts";
 import { registerGitHubRoutes } from "./routes/github.ts";
 import { registerGitHubWebhook } from "./routes/github-webhook.ts";
 import { registerIdentityProviderRoutes } from "./routes/identity-providers.ts";
+import { registerInitiativeOutcomeRoutes } from "./routes/initiative-outcomes.ts";
 import { registerPlannedTaskRoutes } from "./routes/initiative-tasks.ts";
 import { registerInitiativeRoutes } from "./routes/initiatives.ts";
 import { registerLabelRoutes } from "./routes/labels.ts";
@@ -187,6 +188,7 @@ export function createApp(dependencies: AppDependencies) {
   registerInitiativeRoutes(app, dependencies);
   registerRequiredWorkRoutes(app, dependencies);
   registerPlannedTaskRoutes(app, dependencies);
+  registerInitiativeOutcomeRoutes(app, dependencies);
   registerMilestoneRoutes(app, dependencies);
   registerCommitmentRoutes(app, dependencies);
   registerStatusRoutes(app, dependencies);

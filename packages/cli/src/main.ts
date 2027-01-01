@@ -19,9 +19,9 @@ The view, initiative, milestone and commitment commands that create, update or
 settle read the fields to save as JSON from standard input.
 FILE is a path, or - for standard input. An omitted option changes nothing.
 An error with "result":"unknown" means the change may have been saved. Repeat a
-create or settle, a task, initiative or milestone update, include or exclude
-with the same key and input within 24 hours. Before you repeat a view update,
-get the view again.
+create or settle, a task, initiative or milestone update, include, exclude, link
+or unlink with the same key and input within 24 hours. Before you repeat a view
+update, get the view again.
 
 Commands that contact the server read RESOLAY_URL, and RESOLAY_TOKEN or the
 agent's client pair:

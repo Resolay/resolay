@@ -200,6 +200,11 @@ test.each(transports)(
             expect.stringContaining(requiredWorkPagesNotice),
           ],
           [
+            "Projects of an initiative",
+            "resolay://initiatives/{id}/outcomes",
+            "The first 200 projects linked to an initiative that you can open, newest first.",
+          ],
+          [
             "Milestones of a Project",
             "resolay://outcomes/{id}/milestones",
             "The first 200 milestones of a project, newest first.",

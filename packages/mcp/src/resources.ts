@@ -22,6 +22,7 @@ import {
 import { type Client, isProblem, ProblemError } from "@resolay/sdk";
 import type { z } from "zod";
 import { commitmentTemplate } from "./commitments.ts";
+import { initiativeOutcomesTemplate } from "./initiative-outcomes.ts";
 import { initiativeTemplates } from "./initiatives.ts";
 import { milestoneTemplates } from "./milestones.ts";
 import { requiredWorkTemplate } from "./required-work.ts";
@@ -114,6 +115,7 @@ export function registerResources(
     ...sources,
     ...initiativeTemplates(client),
     requiredWorkTemplate(client),
+    initiativeOutcomesTemplate(client),
     ...milestoneTemplates(client),
     commitmentTemplate(client),
   ];
