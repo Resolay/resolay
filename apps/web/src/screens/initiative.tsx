@@ -1,14 +1,19 @@
 import {
   type ActorId,
+  getInitiativeOutcomeRoute,
+  type Initiative,
   InitiativeId,
+  listInitiativeTasksRoute,
   MilestoneId,
   type Outcome,
   type OutcomeId,
   RequiredWorkBucket,
   type RequiredWorkReviewReason,
   type RequiredWorkTask,
+  saveInitiativeOutcomeRoute,
   type Task,
   type TaskId,
+  updateInitiativeRoute,
 } from "@resolay/schema";
 import { idempotencyKey, isProblem } from "@resolay/sdk";
 import {
@@ -33,7 +38,7 @@ import {
   captureSession,
   meQuery,
   outcomeQuery,
-  outcomeTasksQuery,
+  outcomesQuery,
   projectsQuery,
   shouldRetry,
   statusesQuery,
@@ -43,6 +48,7 @@ import { shortDay } from "../due.ts";
 import {
   homeOf,
   keepPlanDraft,
+  linkedQuery,
   type PlanId,
   type PlanKind,
   type Planned,
@@ -67,7 +73,14 @@ import { row, rows, Section } from "../ui/section.tsx";
 import { StatusDot } from "../ui/status-dot.tsx";
 import { TaskRowLink } from "../ui/task-row-link.tsx";
 import { useToday } from "../ui/when.tsx";
-import { PlanDialog, refusal, TaskChoices } from "./initiative-create.tsx";
+import {
+  Choices,
+  PlanDialog,
+  refusal,
+  retryOf,
+  TaskName,
+  useProjectTasks,
+} from "./initiative-create.tsx";
 import { NotFound } from "./not-found.tsx";
 import { Progress } from "./outcomes.tsx";
 
@@ -83,6 +96,8 @@ const labels: Record<Shown, string> = {
   added: "Added",
   excluded: "Excluded",
 };
+const choice =
+  "min-h-8 min-w-0 rounded px-1.5 py-1 text-left wrap-anywhere hover:bg-hover any-pointer-coarse:min-h-11";
 const summaries = [
   ["remaining", "needsReview", "completed", "canceled"],
   ["required", "initial", "added", "excluded"],
@@ -110,6 +125,7 @@ function LoadedPlan({ kind, id }: { kind: PlanKind; id: PlanId }) {
     enabled: Boolean(data),
   });
   const [editing, setEditing] = useState(false);
+  const lifecycle = usePlanSave(kind);
   const writeTrigger = useWriteTrigger();
   useEffect(() => {
     if (outcomeNotFound(error)) keepPlanDraft(me.id, kind, id);
@@ -127,12 +143,36 @@ function LoadedPlan({ kind, id }: { kind: PlanKind; id: PlanId }) {
         action={<Button onClick={again}>Try again</Button>}
       />
     );
-  const withdrawn = "withdrawn" in data && data.withdrawn;
+  const initiative = "withdrawn" in data ? data : undefined;
+  const withdrawn = initiative?.withdrawn;
   const editable = home && !home.archivedAt && !withdrawn;
+  const lifecycleControls = initiative && (
+    <>
+      {home && !home.archivedAt && (
+        <Button
+          className="justify-self-start"
+          aria-disabled={lifecycle.busy || undefined}
+          {...writeTrigger}
+          onClick={() =>
+            !lifecycle.busy &&
+            (withdrawn ||
+              window.confirm(
+                "Withdraw this initiative, so that it leaves the project’s list and cannot be changed until it is reinstated?",
+              )) &&
+            lifecycle.send(withdrawal(initiative, !withdrawn))
+          }
+        >
+          {withdrawn ? "Reinstate" : "Withdraw"}
+        </Button>
+      )}
+      {lifecycle.alert}
+    </>
+  );
   return (
     <div className="mx-auto grid max-w-4xl gap-6 px-6 py-8">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <h1
+          ref={lifecycle.heading}
           tabIndex={-1}
           className="min-w-0 wrap-anywhere text-2xl font-semibold"
         >
@@ -161,10 +201,13 @@ function LoadedPlan({ kind, id }: { kind: PlanKind; id: PlanId }) {
         </FormAlert>
       )}
       {withdrawn && (
-        <FormAlert>
-          This initiative is withdrawn. It can be changed again after it is
-          reinstated through the API, the CLI or an agent.
-        </FormAlert>
+        <>
+          <FormAlert>
+            This initiative is withdrawn. It can be changed again after it is
+            reinstated.
+          </FormAlert>
+          {lifecycleControls}
+        </>
       )}
       <section aria-label="Properties" className="grid gap-2">
         {"ownerId" in data && (
@@ -175,15 +218,17 @@ function LoadedPlan({ kind, id }: { kind: PlanKind; id: PlanId }) {
         <Property label="Target date">
           {shortDay(data.targetOn, today)}
         </Property>
-        <Property label="Project">
-          <Link
-            to="/project/$id"
-            params={{ id: homeOf(data) }}
-            className="wrap-anywhere underline"
-          >
-            {home?.name ?? "Open project"}
-          </Link>
-        </Property>
+        {kind === "milestone" && (
+          <Property label="Project">
+            <Link
+              to="/project/$id"
+              params={{ id: homeOf(data) }}
+              className="wrap-anywhere underline"
+            >
+              {home?.name ?? "Open project"}
+            </Link>
+          </Property>
+        )}
       </section>
       {"goal" in data && (
         <section aria-labelledby="initiative-goal" className="min-w-0">
@@ -193,12 +238,16 @@ function LoadedPlan({ kind, id }: { kind: PlanKind; id: PlanId }) {
           <Markdown source={data.goal} />
         </section>
       )}
+      {initiative && home && (
+        <Projects id={initiative.id} home={home} editable={!!editable} />
+      )}
       <RemainingWork
         kind={kind}
         id={id}
         name={data.name}
         home={editable ? home : undefined}
       />
+      {!withdrawn && lifecycleControls}
     </div>
   );
 }
@@ -215,8 +264,18 @@ function AddTask({
   onChoose: (task: Task) => void;
 }) {
   const { data: me } = useSuspenseQuery(meQuery);
-  const teamIds = home.teams.map((team) => team.id);
-  const tasks = useQuery(outcomeTasksQuery(me.id, home.id, teamIds));
+  const inProjects = kind === "initiative";
+  const linked = useQuery({
+    ...linkedQuery(me.id, id as InitiativeId),
+    enabled: inProjects,
+  });
+  const active = useQuery({ ...outcomesQuery(me.id), enabled: inProjects });
+  const linkedIds = new Set(linked.data?.map((project) => project.id));
+  const tasks = useProjectTasks(
+    inProjects
+      ? linked.data && active.data?.filter(({ id }) => linkedIds.has(id))
+      : [home],
+  );
   const required = useQuery({
     queryKey: [`${kind}s`, me.id, "required", id],
     queryFn: ({ signal }) =>
@@ -231,60 +290,58 @@ function AddTask({
   const taken = new Set(required.data?.map((task) => task.id));
   return (
     <DialogContent title="Add task">
-      <TaskChoices
+      <Choices
+        one="task"
         choices={
-          required.data &&
-          tasks.data?.filter(
-            (task) => teamIds.includes(task.projectId) && !taken.has(task.id),
-          )
+          required.data && tasks.choices?.filter((task) => !taken.has(task.id))
         }
-        retry={
-          (tasks.isError && !tasks.data) || (required.isError && !required.data)
-            ? () => void Promise.all([tasks.refetch(), required.refetch()])
-            : undefined
-        }
-        empty={`The ${kind} already requires every task of its project.`}
+        retry={retryOf(linked, active, required, ...tasks.lists)}
+        empty={`The ${kind} already requires every task of its ${inProjects ? "projects" : "project"}.`}
+        text={(task) => `${task.identifier} ${task.title}`}
       >
         {(task) => (
           <button
             key={task.id}
             type="button"
-            className="min-h-8 min-w-0 rounded px-1.5 py-1 text-left wrap-anywhere hover:bg-hover any-pointer-coarse:min-h-11"
+            className={choice}
             onClick={() => onChoose(task)}
           >
-            <span className="text-ink-muted">{task.identifier}</span>{" "}
-            {task.title}
+            <TaskName task={task} />
           </button>
         )}
-      </TaskChoices>
+      </Choices>
     </DialogContent>
   );
 }
 
-type TaskChange = {
-  task: Pick<Task, "id" | "identifier">;
-  done: "Added" | "Excluded" | "Restored" | "Moved";
+type Send = () => Promise<unknown>;
+
+type Change = {
+  what: string;
+  missing: string;
+  done: string;
+  to?: string | undefined;
   from: number;
-  target?: Pick<Planned, "id" | "name">;
-  sent?: {
-    params: { id: PlanId; taskId: TaskId };
-    headers: { "idempotency-key": string; "if-match": string };
-    body: {
-      included: boolean;
-      from?: { milestoneId: MilestoneId; etag: string } | undefined;
-    };
-  };
+  prepare: () => Promise<Send>;
+  sent?: Send;
 };
 
-async function requestOf(
+const writeHeaders = (tag: string) => ({
+  "idempotency-key": idempotencyKey(),
+  "if-match": tag,
+});
+
+async function taskSave(
   kind: PlanKind,
   id: PlanId,
-  { task, done, target }: TaskChange,
-): Promise<NonNullable<TaskChange["sent"]>> {
-  const params = { id: target?.id ?? id, taskId: task.id };
+  taskId: TaskId,
+  done: string,
+  target: PlanId | undefined,
+): Promise<Send> {
+  const params = { id: target ?? id, taskId };
   const read = async (of: PlanId) => {
     const found = await api.request(planKinds[kind].task, {
-      params: { id: of, taskId: task.id },
+      params: { id: of, taskId },
     });
     return found.etag;
   };
@@ -292,9 +349,9 @@ async function requestOf(
     read(params.id),
     target && read(id),
   ]);
-  return {
+  const request = {
     params,
-    headers: { "idempotency-key": idempotencyKey(), "if-match": tag },
+    headers: writeHeaders(tag),
     body: {
       included: done !== "Excluded",
       from: previous
@@ -302,6 +359,215 @@ async function requestOf(
         : undefined,
     },
   };
+  return () => api.request(planKinds[kind].save, request);
+}
+
+async function linkSave(
+  id: InitiativeId,
+  project: Pick<Outcome, "id" | "name">,
+  linked: boolean,
+): Promise<Send> {
+  const params = { id, outcomeId: project.id };
+  const [{ etag }, required] = await Promise.all([
+    api.request(getInitiativeOutcomeRoute, { params }),
+    linked
+      ? undefined
+      : api.request(listInitiativeTasksRoute, {
+          params: { id },
+          query: { bucket: "required", outcomeId: project.id, limit: 1 },
+        }),
+  ]);
+  if (
+    required?.data.length &&
+    !window.confirm(
+      `Unlink ${project.name}? Its required tasks then need review until it is linked again, they move to a linked project, or they are excluded.`,
+    )
+  )
+    return async () => false;
+  const request = { params, headers: writeHeaders(etag), body: { linked } };
+  return () => api.request(saveInitiativeOutcomeRoute, request);
+}
+
+function withdrawal(initiative: Initiative, withdrawn: boolean): Change {
+  const request = {
+    params: { id: initiative.id },
+    headers: writeHeaders(initiative.etag),
+    body: { withdrawn },
+  };
+  return {
+    what: initiative.name,
+    missing: "initiative",
+    done: withdrawn ? "Withdrawn" : "Reinstated",
+    from: 0,
+    prepare: async () => () => api.request(updateInitiativeRoute, request),
+  };
+}
+
+function usePlanSave(kind: PlanKind, rowSelector?: string) {
+  const { data: me } = useSuspenseQuery(meQuery);
+  const client = useQueryClient();
+  const { announce } = useCommandHost();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const save = useMutation({
+    mutationFn: async (change: Change) => {
+      change.sent ??= await change.prepare();
+      return change.sent();
+    },
+    onMutate: () => captureSession(client),
+    onSettled: async (saved, error, change, session) => {
+      if (!session?.isCurrent()) return;
+      if (isProblem(error, "outcome-archived"))
+        void client.invalidateQueries({ queryKey: ["outcomes", me.id] });
+      await client.invalidateQueries({ queryKey: [`${kind}s`, me.id] });
+      if (error || saved === false) return;
+      const to = change.to ? ` to ${change.to}` : "";
+      announce(`${change.done} ${change.what}${to}.`, true);
+    },
+  });
+  const [from, setFrom] = useState<{ row: number }>();
+  useLayoutEffect(() => {
+    if (!from || save.isPending || document.activeElement !== document.body)
+      return;
+    const links = rowSelector
+      ? document.querySelectorAll<HTMLElement>(rowSelector)
+      : [];
+    (links[Math.min(from.row, links.length - 1)] ?? heading.current)?.focus();
+  }, [from, save.isPending, rowSelector]);
+  const send = (change: Change) => {
+    if (save.isPending) return;
+    setFrom({ row: change.from });
+    save.mutate(change);
+  };
+  const change = save.variables;
+  const alert = save.error && change && (
+    <FormAlert>
+      {unconfirmed(save.error) &&
+      !isProblem(save.error, "planning-suspended") ? (
+        change.sent ? (
+          <>
+            It’s unclear whether {change.what} was {change.done.toLowerCase()}.{" "}
+            <Button onClick={() => send(change)}>Try again</Button>
+          </>
+        ) : (
+          `${change.what} could not be read, so nothing was saved. Choose again.`
+        )
+      ) : isProblem(save.error, "precondition-failed") ||
+        isProblem(save.error, "task-not-in-milestone") ? (
+        `${change.what} changed meanwhile, so nothing was saved. Check it, then choose again.`
+      ) : isProblem(save.error, "task-in-milestone") ? (
+        `${change.what} is already in another milestone of this project, so nothing was saved.`
+      ) : (
+        (refusal(save.error, change.missing) ?? problemMessage(save.error))
+      )}
+    </FormAlert>
+  );
+  return { send, busy: save.isPending, alert, heading, setFrom };
+}
+
+function Projects({
+  id,
+  home,
+  editable,
+}: {
+  id: InitiativeId;
+  home: Outcome;
+  editable: boolean;
+}) {
+  const { data: me } = useSuspenseQuery(meQuery);
+  const writeTrigger = useWriteTrigger();
+  const [linking, setLinking] = useState(false);
+  const { send, busy, alert, heading } = usePlanSave(
+    "initiative",
+    "[data-project-row]",
+  );
+  const linked = useQuery(linkedQuery(me.id, id));
+  const active = useQuery(outcomesQuery(me.id));
+  const others = linked.data?.filter((project) => project.id !== home.id) ?? [];
+  const taken = new Set([home, ...others].map((project) => project.id));
+  const change = (
+    project: Pick<Outcome, "id" | "name">,
+    link: boolean,
+    from: number,
+  ) =>
+    send({
+      what: project.name,
+      missing: "project or the initiative",
+      done: link ? "Linked" : "Unlinked",
+      from,
+      prepare: () => linkSave(id, project, link),
+    });
+  return (
+    <Section title="Projects" headingRef={heading}>
+      {editable && linked.data && (
+        <Dialog open={linking} onOpenChange={setLinking}>
+          <DialogTrigger asChild>
+            <Button className="justify-self-start" {...writeTrigger}>
+              Link project
+            </Button>
+          </DialogTrigger>
+          {linking && (
+            <DialogContent title="Link project">
+              <Choices
+                one="project"
+                choices={active.data?.filter(({ id }) => !taken.has(id))}
+                retry={retryOf(active)}
+                empty="There is no other project to link."
+                text={(project) => project.name}
+              >
+                {(project) => (
+                  <button
+                    key={project.id}
+                    type="button"
+                    className={choice}
+                    onClick={() => {
+                      setLinking(false);
+                      change(project, true, 0);
+                    }}
+                  >
+                    {project.name}
+                  </button>
+                )}
+              </Choices>
+            </DialogContent>
+          )}
+        </Dialog>
+      )}
+      {alert}
+      <ul className={rows}>
+        {[home, ...others].map((project, at) => (
+          <li key={project.id} className={`${row} justify-between`}>
+            <span className="min-w-0 wrap-anywhere">
+              <Link
+                data-project-row
+                to="/project/$id"
+                params={{ id: project.id }}
+                className="underline"
+              >
+                {project.name}
+              </Link>
+              {at === 0 && <span className="text-ink-muted"> Home</span>}
+            </span>
+            {at > 0 &&
+              editable &&
+              active.data?.some(({ id }) => id === project.id) && (
+                <Button
+                  className="shrink-0"
+                  aria-label={`Unlink ${project.name}`}
+                  aria-disabled={busy || undefined}
+                  {...writeTrigger}
+                  onClick={() => change(project, false, at)}
+                >
+                  Unlink
+                </Button>
+              )}
+          </li>
+        ))}
+      </ul>
+      {linked.error && !linked.data && (
+        <LoadError error={linked.error} onRetry={() => void linked.refetch()} />
+      )}
+    </Section>
+  );
 }
 
 const deniesWork = (error: unknown) =>
@@ -351,39 +617,26 @@ function RemainingWork({
 }) {
   const { data: me } = useSuspenseQuery(meQuery);
   const client = useQueryClient();
-  const { announce } = useCommandHost();
   const writeTrigger = useWriteTrigger();
   const [adding, setAdding] = useState(false);
-  const heading = useRef<HTMLHeadingElement>(null);
-  const save = useMutation({
-    mutationFn: async (change: TaskChange) => {
-      change.sent ??= await requestOf(kind, id, change);
-      return api.request(planKinds[kind].save, change.sent);
-    },
-    onMutate: () => captureSession(client),
-    onSettled: async (_, error, change, session) => {
-      if (!session?.isCurrent()) return;
-      if (isProblem(error, "outcome-archived"))
-        void client.invalidateQueries({ queryKey: ["outcomes", me.id] });
-      await client.invalidateQueries({ queryKey: [`${kind}s`, me.id] });
-      if (error) return;
-      const to = change.target ? ` to ${change.target.name}` : "";
-      announce(`${change.done} ${change.task.identifier}${to}.`, true);
-    },
-  });
-  const [from, setFrom] = useState<{ row: number }>();
-  useLayoutEffect(() => {
-    if (!from || save.isPending || document.activeElement !== document.body)
-      return;
-    const links = document.querySelectorAll<HTMLElement>("[data-work-row]");
-    (links[Math.min(from.row, links.length - 1)] ?? heading.current)?.focus();
-  }, [from, save.isPending]);
-  const send = (change: TaskChange) => {
-    if (save.isPending) return;
-    setFrom({ row: change.from });
-    save.mutate(change);
-  };
-  const change = save.variables;
+  const { send, busy, alert, heading, setFrom } = usePlanSave(
+    kind,
+    "[data-work-row]",
+  );
+  const sendTask = (
+    task: Pick<Task, "id" | "identifier">,
+    done: Change["done"],
+    from: number,
+    target?: Pick<Planned, "id" | "name">,
+  ) =>
+    send({
+      what: task.identifier,
+      missing: `task or the ${kind}`,
+      done,
+      to: target?.name,
+      from,
+      prepare: () => taskSave(kind, id, task.id, done, target?.id),
+    });
   const search = useSearch({ from: `/app/${kind}/$id` });
   const shown = shownBucket.parse(search.show);
   const options = workQuery(me.id, kind, id, shown);
@@ -464,36 +717,13 @@ function RemainingWork({
                 home={home}
                 onChoose={(task) => {
                   setAdding(false);
-                  send({ task, done: "Added", from: 0 });
+                  sendTask(task, "Added", 0);
                 }}
               />
             )}
           </Dialog>
         )}
-        {save.error && change && (
-          <FormAlert>
-            {unconfirmed(save.error) &&
-            !isProblem(save.error, "planning-suspended") ? (
-              change.sent ? (
-                <>
-                  It’s unclear whether {change.task.identifier} was{" "}
-                  {change.done.toLowerCase()}.{" "}
-                  <Button onClick={() => send(change)}>Try again</Button>
-                </>
-              ) : (
-                `${change.task.identifier} could not be read, so nothing was saved. Choose again.`
-              )
-            ) : isProblem(save.error, "precondition-failed") ||
-              isProblem(save.error, "task-not-in-milestone") ? (
-              `${change.task.identifier} changed meanwhile, so nothing was saved. Check it, then choose again.`
-            ) : isProblem(save.error, "task-in-milestone") ? (
-              `${change.task.identifier} is already in another milestone of this project, so nothing was saved.`
-            ) : (
-              (refusal(save.error, `task or the ${kind}`) ??
-              problemMessage(save.error))
-            )}
-          </FormAlert>
-        )}
+        {alert}
         {failure ||
           (!latest || moved ? (
             <LoadingRows />
@@ -503,15 +733,11 @@ function RemainingWork({
             <WorkRows
               kind={kind}
               tasks={tasks}
-              busy={save.isPending}
+              busy={busy}
               change={
                 home &&
                 ((task, from) =>
-                  send({
-                    task,
-                    done: task.included ? "Excluded" : "Restored",
-                    from,
-                  }))
+                  sendTask(task, task.included ? "Excluded" : "Restored", from))
               }
               move={
                 home && kind === "milestone"
@@ -520,9 +746,9 @@ function RemainingWork({
                         id={id}
                         home={home.id}
                         task={task}
-                        busy={save.isPending}
+                        busy={busy}
                         onChoose={(target) =>
-                          send({ task, done: "Moved", target, from })
+                          sendTask(task, "Moved", from, target)
                         }
                       />
                     )
@@ -561,7 +787,7 @@ function MoveTask({
   home: OutcomeId;
   task: RequiredWorkTask;
   busy: boolean;
-  onChoose: (target: NonNullable<TaskChange["target"]>) => void;
+  onChoose: (target: Pick<Planned, "id" | "name">) => void;
 }) {
   const writeTrigger = useWriteTrigger();
   const [open, setOpen] = useState(false);
@@ -600,7 +826,7 @@ function OtherMilestones({
 }: {
   id: PlanId;
   home: OutcomeId;
-  onChoose: (target: NonNullable<TaskChange["target"]>) => void;
+  onChoose: (target: Pick<Planned, "id" | "name">) => void;
 }) {
   const { data: me } = useSuspenseQuery(meQuery);
   const list = useQuery(plansQuery(me.id, "milestone", home));
@@ -623,7 +849,7 @@ function OtherMilestones({
         <button
           key={other.id}
           type="button"
-          className="min-h-8 min-w-0 rounded px-1.5 py-1 text-left wrap-anywhere hover:bg-hover any-pointer-coarse:min-h-11"
+          className={choice}
           onClick={() => onChoose(other)}
         >
           {other.name}

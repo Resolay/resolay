@@ -3,7 +3,9 @@ import {
   type Initiative,
   meRoute,
   type Outcome,
+  type OutcomeId,
   type Task,
+  type TaskId,
   type UpdateInitiative,
 } from "@resolay/schema";
 import { idempotencyKey, isProblem } from "@resolay/sdk";
@@ -23,6 +25,7 @@ import {
   invalidateOutcomeProgress,
   membersQuery,
   meQuery,
+  outcomesQuery,
   outcomeTasksQuery,
   projectsQuery,
   unconfirmed,
@@ -44,7 +47,6 @@ import {
   type ShownPlans,
 } from "../initiatives.ts";
 import { useActorNames } from "../names.ts";
-import { outcomeTasksKey } from "../outcome-cache.ts";
 import { useCommandHost, whenNothingHasFocus } from "../shell/command-host.tsx";
 import { eligibleActors } from "../team-actors.ts";
 import { DelegateOptions } from "../ui/actor-picker.tsx";
@@ -71,39 +73,92 @@ export function refusal(error: unknown, missing: string) {
   return undefined;
 }
 
-export function TaskChoices({
+type Read = { isError: boolean; data: unknown; refetch: () => unknown };
+
+export function retryOf(...reads: Read[]) {
+  const failed = reads.filter((read) => read.isError && !read.data);
+  return failed.length
+    ? () => void Promise.all(failed.map((read) => read.refetch()))
+    : undefined;
+}
+
+export function useProjectTasks(projects: Outcome[] | undefined) {
+  const { data: me } = useSuspenseQuery(meQuery);
+  const lists = useQueries({
+    queries: (projects ?? []).map(({ id, teams }) =>
+      outcomeTasksQuery(
+        me.id,
+        id,
+        teams.map((team) => team.id),
+      ),
+    ),
+  });
+  const choices = lists.every((list) => list.data)
+    ? projects?.flatMap(({ name, teams }, at) =>
+        (lists[at]?.data ?? [])
+          .filter((task) => teams.some(({ id }) => id === task.projectId))
+          .map((task) => ({
+            ...task,
+            project: projects.length > 1 ? name : undefined,
+          })),
+      )
+    : undefined;
+  return { choices, lists };
+}
+
+export function TaskName({
+  task,
+}: {
+  task: Pick<Task, "identifier" | "title"> & { project?: string | undefined };
+}) {
+  return (
+    <>
+      <span className="text-ink-muted">{task.identifier}</span> {task.title}
+      {task.project && (
+        <span className="block text-ink-muted">{task.project}</span>
+      )}
+    </>
+  );
+}
+
+export function Choices<T>({
+  one,
   choices,
   retry,
   empty,
+  text,
   children,
 }: {
-  choices: Task[] | undefined;
+  one: "task" | "project";
+  choices: T[] | undefined;
   retry: (() => void) | undefined;
   empty: string;
-  children: (task: Task) => ReactNode;
+  text: (choice: T) => string;
+  children: (choice: T) => ReactNode;
 }) {
   const [filter, setFilter] = useState("");
   if (retry)
     return (
       <FormAlert>
-        Tasks could not load. <Button onClick={retry}>Try again</Button>
+        {one === "task" ? "Tasks" : "Projects"} could not load.{" "}
+        <Button onClick={retry}>Try again</Button>
       </FormAlert>
     );
   if (!choices)
     return (
       <p role="status" className="text-ink-muted">
-        Loading tasks…
+        Loading {one}s…
       </p>
     );
   if (!choices.length) return <p className="text-ink-muted">{empty}</p>;
   const wanted = filter.trim().toLowerCase();
-  const shown = choices.filter(({ identifier, title }) =>
-    `${identifier} ${title}`.toLowerCase().includes(wanted),
+  const shown = choices.filter((choice) =>
+    text(choice).toLowerCase().includes(wanted),
   );
   return (
     <>
       <TextField
-        label="Find a task"
+        label={`Find a ${one}`}
         type="search"
         autoComplete="off"
         value={filter}
@@ -115,10 +170,40 @@ export function TaskChoices({
       <div className="grid max-h-48 overflow-y-auto rounded-md border border-line p-1">
         {shown.map(children)}
         {shown.length === 0 && (
-          <p className="p-1.5 text-ink-muted">No matching tasks</p>
+          <p className="p-1.5 text-ink-muted">No matching {one}s</p>
         )}
       </div>
     </>
+  );
+}
+
+function Tick({
+  list,
+  id,
+  onChange,
+  children,
+}: {
+  list: string[];
+  id: string;
+  onChange: (list: string[]) => void;
+  children: ReactNode;
+}) {
+  return (
+    <label className="flex min-h-8 min-w-0 items-center gap-2 rounded px-1.5 py-1 hover:bg-hover any-pointer-coarse:min-h-11">
+      <input
+        type="checkbox"
+        className="shrink-0"
+        checked={list.includes(id)}
+        onChange={(event) =>
+          onChange(
+            event.target.checked
+              ? [...list, id]
+              : list.filter((other) => other !== id),
+          )
+        }
+      />
+      <span className="min-w-0 wrap-anywhere">{children}</span>
+    </label>
   );
 }
 
@@ -189,14 +274,18 @@ export function PlanDialog({
     values.ownerId === now?.ownerId || listed(values.ownerId)
       ? values.ownerId
       : "";
-  const tasks = useQuery({
-    ...outcomeTasksQuery(me.id, home, teamIds),
-    enabled: !id,
+  const others = useQuery({
+    ...outcomesQuery(me.id),
+    enabled: owned && !id,
   });
-  const choices = tasks.data?.filter((task) =>
-    teamIds.includes(task.projectId),
+  const linkable = others.data?.filter((other) => other.id !== home);
+  const linked =
+    linkable?.filter((other) => values.linkedOutcomeIds.includes(other.id)) ??
+    [];
+  const tasks = useProjectTasks(
+    id ? undefined : owned ? others.data && [outcome, ...linked] : [outcome],
   );
-  const picked = (choices ?? []).filter(({ id }) =>
+  const picked = (tasks.choices ?? []).filter(({ id }) =>
     values.taskIds.includes(id),
   );
 
@@ -231,7 +320,7 @@ export function PlanDialog({
       if (!isProblem(error, "precondition-failed")) {
         keep(refused);
         void client.invalidateQueries({
-          queryKey: outcomeTasksKey(me.id, home),
+          queryKey: ["tasks", "outcome", me.id],
         });
         if (id) void client.invalidateQueries(planQuery(me.id, kind, id));
         invalidateOutcomeProgress(client, session, home);
@@ -284,7 +373,13 @@ export function PlanDialog({
       if (!differs(field) && !(unclear && field in draft)) delete edit[field];
     const body = current
       ? edit
-      : { ...mine, taskIds: picked.map(({ id }) => id) };
+      : {
+          ...mine,
+          taskIds: picked.map(({ id }) => id),
+          ...(linked.length > 0 && {
+            linkedOutcomeIds: linked.map(({ id }) => id),
+          }),
+        };
     if (!draft.sent && !Object.keys(body).length) return discard();
     const ready = {
       ...draft,
@@ -387,44 +482,60 @@ export function PlanDialog({
             onChange={(event) => change({ targetOn: event.target.value })}
             required
           />
+          {!id && owned && (
+            <fieldset className="grid min-w-0 gap-1.5">
+              <legend className="mb-1.5 text-[13px] font-medium">
+                Linked projects, optional ({linked.length} picked)
+              </legend>
+              <Choices
+                one="project"
+                choices={linkable}
+                retry={retryOf(others)}
+                empty="There is no other project to link."
+                text={(other) => other.name}
+              >
+                {(other) => (
+                  <Tick
+                    key={other.id}
+                    list={values.linkedOutcomeIds}
+                    id={other.id}
+                    onChange={(ids) =>
+                      change({ linkedOutcomeIds: ids as OutcomeId[] })
+                    }
+                  >
+                    {other.name}
+                  </Tick>
+                )}
+              </Choices>
+            </fieldset>
+          )}
           {!id && (
             <fieldset className="grid min-w-0 gap-1.5">
               <legend className="mb-1.5 text-[13px] font-medium">
                 Required tasks, at least one ({picked.length} picked)
               </legend>
-              <TaskChoices
-                choices={choices}
-                retry={
-                  tasks.isError && !tasks.data
-                    ? () => void tasks.refetch()
-                    : undefined
+              <Choices
+                one="task"
+                choices={tasks.choices}
+                retry={retryOf(others, ...tasks.lists)}
+                empty={
+                  owned
+                    ? "No tasks yet. Add one to this project, or link a project that has tasks."
+                    : "This project has no tasks yet. Add one before you create a milestone."
                 }
-                empty={`This project has no tasks yet. Add one before you create ${owned ? "an" : "a"} ${kind}.`}
+                text={(task) => `${task.identifier} ${task.title}`}
               >
-                {({ id, identifier, title }) => (
-                  <label
-                    key={id}
-                    className="flex min-h-8 min-w-0 items-center gap-2 rounded px-1.5 py-1 hover:bg-hover any-pointer-coarse:min-h-11"
+                {(task) => (
+                  <Tick
+                    key={task.id}
+                    list={values.taskIds}
+                    id={task.id}
+                    onChange={(ids) => change({ taskIds: ids as TaskId[] })}
                   >
-                    <input
-                      type="checkbox"
-                      className="shrink-0"
-                      checked={values.taskIds.includes(id)}
-                      onChange={(event) =>
-                        change({
-                          taskIds: event.target.checked
-                            ? [...values.taskIds, id]
-                            : values.taskIds.filter((other) => other !== id),
-                        })
-                      }
-                    />
-                    <span className="min-w-0 wrap-anywhere">
-                      <span className="text-ink-muted">{identifier}</span>{" "}
-                      {title}
-                    </span>
-                  </label>
+                    <TaskName task={task} />
+                  </Tick>
                 )}
-              </TaskChoices>
+              </Choices>
               {tasksError && (
                 <p role="alert" className="text-xs text-danger">
                   {tasksError}

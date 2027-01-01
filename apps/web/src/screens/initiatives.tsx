@@ -74,11 +74,44 @@ function Plans({
   const writeTrigger = useWriteTrigger();
   const [creating, setCreating] = useState(false);
   const list = useQuery(plansQuery(me.id, kind, outcome.id));
+  const { data: withdrawn } = useQuery({
+    ...plansQuery(me.id, kind, outcome.id, true),
+    enabled: kind === "initiative",
+  });
   const { data, error } = list;
   if (data === null) return null;
   const failed = error && !(data && networkFailures.has(error));
   const rows =
     kind === "milestone" ? data?.rows.toSorted(byTargetDate) : data?.rows;
+  const entries = (plans: Planned[]) => (
+    <ul className="mt-2 grid gap-2">
+      {plans.map((plan) => (
+        <li
+          key={plan.id}
+          className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-line p-3"
+        >
+          <Link
+            to={`/${kind}/$id`}
+            params={{ id: plan.id }}
+            className="min-w-0 flex-1 basis-60 wrap-anywhere font-medium underline"
+          >
+            {plan.name}
+          </Link>
+          {"ownerId" in plan && (
+            <span className="wrap-anywhere">
+              <span className="text-ink-muted">Owner</span>{" "}
+              <ActorLink id={plan.ownerId} />
+            </span>
+          )}
+          <span>
+            <span className="text-ink-muted">Target date</span>{" "}
+            {shortDay(plan.targetOn, today)}
+          </span>
+          {!("ownerId" in plan) && <Done id={plan.id} />}
+        </li>
+      ))}
+    </ul>
+  );
   return (
     <section aria-labelledby={heading} className="mt-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -113,33 +146,15 @@ function Plans({
           No {kind}s yet. {about}
         </p>
       ) : (
-        <ul className="mt-2 grid gap-2">
-          {rows.map((plan) => (
-            <li
-              key={plan.id}
-              className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-line p-3"
-            >
-              <Link
-                to={`/${kind}/$id`}
-                params={{ id: plan.id }}
-                className="min-w-0 flex-1 basis-60 wrap-anywhere font-medium underline"
-              >
-                {plan.name}
-              </Link>
-              {"ownerId" in plan && (
-                <span className="wrap-anywhere">
-                  <span className="text-ink-muted">Owner</span>{" "}
-                  <ActorLink id={plan.ownerId} />
-                </span>
-              )}
-              <span>
-                <span className="text-ink-muted">Target date</span>{" "}
-                {shortDay(plan.targetOn, today)}
-              </span>
-              {!("ownerId" in plan) && <Done id={plan.id} />}
-            </li>
-          ))}
-        </ul>
+        entries(rows)
+      )}
+      {Boolean(withdrawn?.rows.length) && (
+        <details className="mt-2">
+          <summary className="cursor-pointer underline">
+            Withdrawn {kind}s ({withdrawn?.rows.length})
+          </summary>
+          {entries(withdrawn?.rows ?? [])}
+        </details>
       )}
       {kind === "milestone" && !failed && Boolean(rows?.length) && (
         <p className="mt-2 text-[13px] text-ink-muted">{visibleWorkNotice}</p>
