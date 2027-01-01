@@ -72,6 +72,16 @@ async function activate(page: Page, target: Locator) {
   await page.keyboard.press("Enter");
 }
 
+async function openPastSidebar(
+  ...[page, api, path]: Parameters<typeof openWithoutChanges>
+) {
+  await openWithoutChanges(page, api, path);
+  await activate(
+    page,
+    page.getByRole("link", { name: "Skip to main content" }),
+  );
+}
+
 async function actions(page: Page) {
   await activate(
     page,
@@ -316,7 +326,7 @@ test("retrying a post after the response is lost creates one update", async ({
   page,
 }) => {
   const { api, params, path } = await projectFixture();
-  await openWithoutChanges(page, api, path);
+  await openPastSidebar(page, api, path);
   await expect(updates(page).getByText("No updates yet.")).toBeVisible();
   await page.route(
     `**/api/v1/outcomes/${params.id}/updates`,
@@ -403,7 +413,7 @@ test("a pending post stays open and a failure keeps the draft visible", async ({
   page,
 }) => {
   const { api, params, path } = await projectFixture();
-  await openWithoutChanges(page, api, path);
+  await openPastSidebar(page, api, path);
   await expect(updates(page).getByText("No updates yet.")).toBeVisible();
   const requested = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
@@ -450,7 +460,7 @@ test("dismissing a changed draft asks before discarding it", async ({
 }) => {
   const { api, path, add } = await projectFixture();
   await add("Initial findings");
-  await openWithoutChanges(page, api, path);
+  await openPastSidebar(page, api, path);
   const post = await openPost(page);
   const health = post.getByLabel("Health");
   await health.selectOption("atRisk");
@@ -612,7 +622,7 @@ test("earlier updates page twenty at a time in newest-first order", async ({
   const { api, path, add } = await projectFixture();
   for (let index = 1; index <= 25; index++)
     await add(`Project report ${index}`);
-  await openWithoutChanges(page, api, path);
+  await openPastSidebar(page, api, path);
   const rows = updates(page).getByRole("article");
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toContainText("Project report 25");
@@ -646,7 +656,7 @@ test("a failed read offers a retry and an opened update stays readable offline",
     (route) => route.fulfill({ status: 503 }),
     { times: 1 },
   );
-  await openWithoutChanges(page, api, path);
+  await openPastSidebar(page, api, path);
   const read = updates(page);
   await expect(read.getByText("Project updates could not load.")).toBeVisible();
   await expect(read.getByText("No updates yet.")).toHaveCount(0);
@@ -664,7 +674,7 @@ test("updates and the write dialog pass accessibility checks", async ({
 }) => {
   const { api, path, add } = await projectFixture();
   await add("Reviewed the samples");
-  await openWithoutChanges(page, api, path);
+  await openPastSidebar(page, api, path);
   await expect(updates(page).getByText("Reviewed the samples")).toBeVisible();
   const scan = async (selector: string) =>
     new AxeBuilder({ page })

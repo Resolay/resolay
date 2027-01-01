@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Label } from "@resolay/schema";
 import { sql } from "drizzle-orm";
 import { expect, test } from "vitest";
@@ -19,7 +20,7 @@ import {
   untilWaitingOnALock,
 } from "./held-locks.ts";
 import { outcomes, result } from "./outcome-fixtures.ts";
-import { postTask, refused, written } from "./task-fixtures.ts";
+import { person, postTask, refused, written } from "./task-fixtures.ts";
 
 const orders = ["project write", "deactivation"] as const;
 
@@ -231,4 +232,32 @@ test("linked task creation, member deactivation, and a project lead edit all fin
     description: "New work",
     leadId: member.id,
   });
+}, 30000);
+
+test("project writes check participation before taking the locks", async () => {
+  const workspace = await setUpWorkspace();
+  const team = await createProject(workspace, workspace.admin, "TEAM");
+  const { credentials } = await person(workspace, "outsider");
+  const item = result(
+    await outcomes(workspace, workspace.admin).create({
+      name: "Delivery",
+      leadTeamId: team.id,
+    }),
+    201,
+  );
+  const gate = await heldTransaction(workspace);
+  await gate.query("SELECT pg_advisory_xact_lock(1, 0)");
+  await gate.query("SELECT FROM project WHERE id = $1 FOR UPDATE", [team.id]);
+  const writes = Promise.all(
+    [item.id, randomUUID()].flatMap((id) => [
+      outcomes(workspace, credentials).edit(id, { name: "Renamed" }),
+      send(workspace.app, "POST", `/api/v1/outcomes/${id}/updates`, {
+        as: credentials,
+        body: { body: "Ready", health: "onTrack" },
+        headers: { "Idempotency-Key": randomUUID() },
+      }),
+    ]),
+  );
+  settledBeforeTeardown(writes);
+  for (const sent of await writes) refused(sent, "not-found");
 }, 30000);
