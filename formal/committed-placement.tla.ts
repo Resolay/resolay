@@ -5,17 +5,30 @@ type Snapshot = { team: Team; project: Project | null; linkedQ: boolean };
 type Placements = {
   hiddenInitiative: Pair | null;
   excludedMilestone: Pair | null;
+  selected: Pair | null;
 };
 
 const mutation = {};
-const options = { eager: false, original: true, ...mutation };
+const options = {
+  eager: false,
+  original: true,
+  initial: true,
+  follow: true,
+  ...mutation,
+};
 
 let task: Snapshot = { team: "A", project: "P", linkedQ: true };
-let saved: Placements = { hiddenInitiative: null, excludedMilestone: null };
+let saved: Placements = {
+  hiddenInitiative: null,
+  excludedMilestone: null,
+  selected: null,
+};
 const commits: Snapshot[] = [task];
 let draft: Snapshot | null = null;
 let staged: Placements | null = null;
 let writes = 0;
+let choosing = false;
+let chosen: number | null = null;
 
 function pick(seen: Snapshot[], initiative: boolean, prior: Pair | null) {
   const row = seen.find(
@@ -30,11 +43,19 @@ function capture(previous: Placements, from: Snapshot, to: Snapshot) {
   return {
     hiddenInitiative: pick(seen, true, previous.hiddenInitiative),
     excludedMilestone: pick(seen, false, previous.excludedMilestone),
+    selected:
+      chosen !== null && options.follow
+        ? pick(seen, true, previous.selected)
+        : previous.selected,
   };
 }
 
+function linked({ project, linkedQ }: Snapshot) {
+  return project === "P" || (project === "Q" && linkedQ);
+}
+
 function write(next: Snapshot) {
-  if (writes === 2 || commits.length === 4) return;
+  if (choosing || writes === 2 || commits.length === 4) return;
   const current = draft ?? task;
   writes += 1;
   draft = next;
@@ -61,10 +82,15 @@ export const changeLink = () => {
   if (current.project === "Q") write({ ...current, linkedQ: !current.linkedQ });
 };
 
+export const select = () => {
+  if (!draft && !choosing && chosen === null && linked(task)) choosing = true;
+};
+
 function finish() {
   draft = null;
   staged = null;
   writes = 0;
+  choosing = false;
 }
 
 export const rollback = () => {
@@ -72,6 +98,12 @@ export const rollback = () => {
 };
 
 export const commit = () => {
+  if (choosing) {
+    chosen = commits.length - 1;
+    if (options.initial)
+      saved = { ...saved, selected: pick([task], true, null) };
+    finish();
+  }
   if (!draft) return;
   saved = staged ?? capture(saved, task, draft);
   task = draft;
@@ -95,3 +127,8 @@ export const lastCommittedPlacement = () => {
     matches(saved.excludedMilestone, milestone)
   );
 };
+
+export const lastSelectedPlacement = () =>
+  chosen === null
+    ? !saved.selected
+    : matches(saved.selected, commits.slice(chosen).findLast(linked));
