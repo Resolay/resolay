@@ -9,6 +9,7 @@ import {
   createTaskRoute,
   createWorkspaceViewRoute,
   getWorkspaceViewRoute,
+  listFavoritesRoute,
   listLabelsRoute,
   listStatusesRoute,
   listTasksRoute,
@@ -1782,31 +1783,36 @@ test.describe("while a workspace filter is saving", () => {
       await expect(save).toBeVisible();
     };
     const hold = async (path: string, method: string) => {
-      const held = Promise.withResolvers<void>();
+      let status: number | undefined;
       const release = Promise.withResolvers<void>();
       await page.route(`**${path}`, async (route) => {
         if (route.request().method() !== method) return route.fallback();
         const response = await fetchFromItsOwnAddress(route, page.context());
-        held.resolve();
+        status = response.status();
         await release.promise;
         await route.fulfill({ response });
       });
-      return { held: held.promise, release: release.resolve };
+      const held = () => expect.poll(() => status).toBe(200);
+      return { held, release: release.resolve };
     };
     const saveDuring = async (act: () => Promise<void>) => {
       const { held, release } = await hold(write, "PATCH");
       try {
         await save.click();
-        await held;
+        await held();
         await act();
+        const limit = { timeout: 5_000 };
+        const handled = Promise.all([
+          page.waitForResponse((r) => r.request().method() === "PATCH", limit),
+          page.waitForRequest(`**${listFavoritesRoute.path}?*`, limit),
+        ]);
+        release();
+        const [answer] = await handled;
+        expect(answer.status()).toBe(200);
+        expect(await answer.finished()).toBeNull();
       } finally {
         release();
       }
-      await page.getByRole("button", { name: "View options" }).click();
-      await expect(
-        page.getByRole("menuitem", { name: "Rename…" }),
-      ).toBeEnabled();
-      await page.keyboard.press("Escape");
     };
     await openSignedIn(page, reader.api, view);
     await choose("High");
@@ -1876,11 +1882,14 @@ test.describe("while a workspace filter is saving", () => {
   test("a task that is loading still opens", async ({ page }) => {
     const path = `/api/v1/tasks/${at.task.identifier}?*`;
     const { held, release } = await at.hold(path, "GET");
-    await at.saveDuring(async () => {
-      await at.link.click();
-      await held;
-    });
-    release();
+    try {
+      await at.saveDuring(async () => {
+        await at.link.click();
+        await held();
+      });
+    } finally {
+      release();
+    }
     await expect(
       page.getByRole("textbox", { name: "Task title" }),
     ).toBeVisible();
