@@ -15,7 +15,13 @@ import {
 } from "@resolay/schema";
 import { agentApi, stopFollowingChanges } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
-import { expectNoHorizontalScroll, resizeApp } from "./layout.ts";
+import {
+  boxesOf,
+  expectEllipsis,
+  expectNoHorizontalScroll,
+  resizeApp,
+  showIn,
+} from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { openSignedIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
@@ -146,7 +152,7 @@ for (const width of [1280, 768, 390])
     await expect(page.getByText("Reading the plan.")).toBeVisible();
   });
 
-test("an agent assigned directly shows its owner, an archived sub-task its status, and a long delegate name leaves the words before it", async ({
+test("an agent assigned directly shows its name alone, an archived sub-task its status, and a long delegate name leaves the words before it", async ({
   page,
 }) => {
   const name =
@@ -162,9 +168,9 @@ test("an agent assigned directly shows its owner, an archived sub-task its statu
   await api.request(archiveTaskRoute, { params: { ref: old.id } });
   await openSignedIn(page, reader.api, `/tasks/${parent.identifier}`);
   const subtasks = page.getByRole("list", { name: "Sub-tasks" });
-  await expect(
-    subtasks.getByRole("link", { name: direct.identifier }),
-  ).toContainText(`${name} · agent of Ada Admin`);
+  const assigned = subtasks.getByRole("link", { name: direct.identifier });
+  await expect(assigned).toContainText(name);
+  await expect(assigned).not.toContainText("agent of");
   await expect(
     subtasks.getByRole("link", { name: old.identifier }),
   ).toHaveAccessibleName(/^In Progress /);
@@ -173,6 +179,69 @@ test("an agent assigned directly shows its owner, an archived sub-task its statu
   await expect(words).toBeInViewport({ ratio: 1 });
   await expect(words.locator("+ *")).toHaveText(name);
   await expectNoHorizontalScroll(page);
+});
+
+test("an agent assignee has a link to its page beside the menu, and a person has the menu alone", async ({
+  page,
+}) => {
+  const name =
+    "Beacon of the North Harbor and of all the Lighthouses along the Coast";
+  const { reader, agent, task } = await seed(name);
+  const direct = await task("Survey", { assigneeId: agent.id });
+  const own = await task("Paint", { assigneeId: reader.user.id });
+  const assignments: string[] = [];
+  page.on("request", (request) => {
+    const { pathname } = new URL(request.url());
+    if (request.method() === "PATCH" && pathname.includes("/tasks/"))
+      assignments.push(pathname);
+  });
+  await openSignedIn(page, reader.api, `/tasks/${direct.identifier}`);
+  await showIn(page, {
+    viewport: { width: 1321, height: 979 },
+    colorScheme: "dark",
+  });
+  const property = page.locator('[data-property="Assignee"]');
+  const menu = property.getByRole("button", {
+    name: `Assignee: ${name}`,
+    exact: true,
+  });
+  const profile = property.getByRole("link", {
+    name: `View ${name}`,
+    exact: true,
+  });
+  await expect(menu).toHaveText(name);
+  await expect(menu.getByRole("link")).toHaveCount(0);
+  await expectEllipsis(menu.getByText(name));
+  await expectNoHorizontalScroll(page);
+  const [area, button, link] = await boxesOf(property, menu, profile);
+  expect(link?.x).toBeGreaterThanOrEqual(
+    (button?.x ?? 0) + (button?.width ?? 0),
+  );
+  expect((link?.x ?? 0) + (link?.width ?? 0)).toBeLessThanOrEqual(
+    area.x + area.width,
+  );
+  expect(link?.width).toBeGreaterThanOrEqual(24);
+  expect(link?.height).toBeGreaterThanOrEqual(24);
+
+  await menu.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(profile).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(`/agents?agent=${agent.id}`);
+  await expect(
+    page.getByText(`@${agent.handle} · Owner: Ada Admin`),
+  ).toBeVisible();
+  expect(assignments).toEqual([]);
+
+  await page.goto(`/tasks/${own.identifier}`);
+  await expect(
+    property.getByRole("button", { name: "Assignee: Ben Reader" }),
+  ).toBeVisible();
+  await expect(property.getByRole("link")).toHaveCount(0);
 });
 
 test("a sub-task that the reader cannot see alone does not ask for a list", async ({

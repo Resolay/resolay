@@ -131,7 +131,7 @@ test("selected tasks in a list and on a board delegate with one note from the ba
     "Choose a person or agent",
     owner.displayName,
     mate.user.displayName,
-    `${agent.displayName} · agent of ${owner.displayName}`,
+    agent.displayName,
   ]);
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toHaveCount(0);
