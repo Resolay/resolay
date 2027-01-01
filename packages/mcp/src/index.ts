@@ -5,8 +5,7 @@ import {
 } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
-  ActivityTasksQuery,
-  ActorId,
+  type ActorId,
   BooleanQuery,
   CreateComment,
   CreateLabel,
@@ -24,7 +23,6 @@ import {
   createWorkspaceViewRoute,
   deleteCommentRoute,
   EditOutcomeUpdate,
-  type Event,
   editOutcomeUpdateRoute,
   getActorRoute,
   getOutcomeRoute,
@@ -35,7 +33,6 @@ import {
   IdempotencyKey,
   LabelScopeInput,
   type ListedTask,
-  listActivityTasksRoute,
   listActorsRoute,
   listCommentsRoute,
   listEventsRoute,
@@ -87,6 +84,7 @@ import {
 import type { ContractRoute, RequestOptions } from "@resolay/sdk";
 import { type Client, ProblemError } from "@resolay/sdk";
 import { z } from "zod";
+import { eventsForMe } from "./events.ts";
 import {
   initiativeOutcomeToolScopes,
   registerInitiativeOutcomeTools,
@@ -106,11 +104,14 @@ import {
 import { milestoneToolScopes, registerMilestoneTools } from "./milestones.ts";
 import { registerRequiredWorkTool } from "./required-work.ts";
 import { registerResources } from "./resources.ts";
+import { reportRefusal, TaskReportInput, taskReport } from "./task-report.ts";
 import {
   scopesOfTaskUpdates,
   TaskUpdates,
   updateTasks,
 } from "./update-tasks.ts";
+
+export { eventsForMe, reportRefusal, TaskReportInput, taskReport };
 
 const { version } = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf8"),
@@ -169,74 +170,6 @@ const humanOnlyTools = new Set<ToolName>([
   "get_notifications",
   "mark_notification",
 ]);
-
-const eventTypesForMe = "comment.created,task.assigned,task.delegated";
-const eventTextLimit = 500;
-
-function boundText(body: string): { text: string; truncated?: true } {
-  const chars = [...body];
-  if (chars.length <= eventTextLimit) return { text: body };
-  return {
-    text: `${chars.slice(0, eventTextLimit - 1).join("")}…`,
-    truncated: true,
-  };
-}
-
-function handedTo(
-  event: Extract<Event, { type: "task.assigned" | "task.delegated" }>,
-  me: ActorId,
-): boolean {
-  if (event.actor.id === me) return false;
-  const { object, change } = event.data;
-  const { assigneeId, delegateId } = change.changes;
-  if (event.type === "task.assigned" && delegateId?.to) return false;
-  const holderBefore =
-    (delegateId ? delegateId.from : object.delegateId) ??
-    (assigneeId ? assigneeId.from : object.assigneeId);
-  return object.holderId === me && holderBefore !== me;
-}
-
-function summarizeEvents(events: readonly Event[], me: ActorId) {
-  const handoffChanges = new Set<string>();
-  const items: Record<string, unknown>[] = [];
-  for (const event of events) {
-    if (event.type === "task.assigned" || event.type === "task.delegated") {
-      if (!handedTo(event, me)) continue;
-      handoffChanges.add(event.data.change.id);
-      const note = event.data.handoff;
-      const text = note ? boundText(note.body) : { text: null };
-      items.push({
-        seq: event.seq,
-        at: event.occurredAt,
-        kind: "handoff",
-        task: event.data.object.identifier,
-        actor: event.actor,
-        commentId: note?.id ?? null,
-        ...text,
-      });
-      continue;
-    }
-    if (event.type !== "comment.created" || event.actor.id === me) continue;
-    const mentioned = event.data.mentions.includes(me);
-    const comment = event.data.object;
-    if (
-      comment.type === "handoff" &&
-      (!mentioned || handoffChanges.has(comment.changeId))
-    ) {
-      continue;
-    }
-    items.push({
-      seq: event.seq,
-      at: event.occurredAt,
-      kind: mentioned ? "mention" : "comment",
-      task: event.data.context?.task.identifier ?? event.taskId,
-      actor: event.actor,
-      commentId: comment.id,
-      ...boundText(comment.body),
-    });
-  }
-  return items;
-}
 
 const fieldNotes = new Map(
   Object.entries({
@@ -592,50 +525,12 @@ export function createMcpServer(
     {
       description:
         "Report tasks still open or closed since an instant in the last 90 days. Only teams you joined are included, even with joined=false. Use joined=false with a view. quietOpen counts open tasks without a row unless includeQuiet includes them as rows. rows[].closer names who closed each task when known. Filter by closing actor ID with completed or canceled.",
-      inputSchema: z.strictObject({
-        since: ActivityTasksQuery.shape.since,
-        joined: z.boolean().default(true),
-        view: ActivityTasksQuery.shape.view,
-        includeQuiet: z.boolean().default(false),
-        outcome: z
-          .enum(["all", "completed", "canceled", "closed", "open"])
-          .default("all"),
-        by: ActorId.optional(),
-      }),
+      inputSchema: TaskReportInput,
     },
-    ({ since, joined, view, includeQuiet, outcome: filter, by }) => {
-      if (by && filter !== "completed" && filter !== "canceled")
-        return invalid("Choose completed or canceled with by.");
-      return answer(async () => {
-        const report = await client.request(listActivityTasksRoute, {
-          query: {
-            mode: "report",
-            since,
-            joined: flag(joined),
-            view,
-            includeQuiet: includeQuiet ? "true" : undefined,
-          },
-          signal,
-        });
-        if (!("quietOpen" in report))
-          throw new Error("Expected a task report.");
-        const includeOpen = filter === "all" || filter === "open";
-        const quietOpen = includeOpen ? report.quietOpen : 0;
-        const counts = { completed: 0, canceled: 0, open: quietOpen };
-        const rows = [];
-        for (const row of report.rows) {
-          const { outcome, closer, openMs, agentMs, waitMs } = row;
-          if (by && closer?.id !== by) continue;
-          const closed = filter === "closed" && outcome !== "open";
-          if (filter !== "all" && outcome !== filter && !closed) continue;
-          const { identifier } = row.task;
-          counts[outcome]++;
-          rows.push({ identifier, outcome, closer, openMs, agentMs, waitMs });
-        }
-        const scope = { since, joined, view: report.view, asOf: report.asOf };
-        const notice = "Approximate milliseconds. Unknown times are null.";
-        return { ...scope, counts, quietOpen, notice, rows };
-      });
+    (input) => {
+      const refusal = reportRefusal(input);
+      if (refusal) return invalid(refusal);
+      return answer(() => taskReport(client, input, signal));
     },
   );
 
@@ -951,33 +846,9 @@ export function createMcpServer(
     ({ after, since, limit }) => {
       if (after !== undefined && since !== undefined)
         return invalid("Pass either after or since, not both.");
-      return answer(async () => {
-        const me = await callerId();
-        const from =
-          after === undefined
-            ? (since ?? new Date(Date.now() - 86_400_000).toISOString())
-            : undefined;
-        const page = await list(listEventsRoute, {
-          query: {
-            ...(after !== undefined ? { after } : { since: from }),
-            types: eventTypesForMe,
-            involves: "me",
-            limit,
-          },
-          signal,
-        });
-        const unreadableCount =
-          "unreadableCount" in page && typeof page.unreadableCount === "number"
-            ? page.unreadableCount
-            : undefined;
-        return {
-          items: summarizeEvents(page.data, me),
-          nextAfter: page.lastSeq,
-          hasMore: page.data.length + (unreadableCount ?? 0) === limit,
-          ...(from !== undefined ? { since: from } : {}),
-          ...(unreadableCount !== undefined ? { unreadableCount } : {}),
-        };
-      });
+      return answer(() =>
+        eventsForMe(client, { after, since, limit }, callerId, signal),
+      );
     },
   );
 

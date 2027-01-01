@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { buffer } from "node:stream/consumers";
 import { type ParseArgsConfig, parseArgs } from "node:util";
-import { IdempotencyKey, replayNotice } from "@resolay/schema";
+import { IdempotencyKey, replayNotice, SetReaction } from "@resolay/schema";
 import type { Client, ContractRoute, RequestOptions } from "@resolay/sdk";
 import { z } from "zod";
 
@@ -49,6 +49,44 @@ export function only(name: string, positionals: string[]) {
 
 export const onlyId = (positionals: string[]) => ({
   id: only("ID", positionals),
+});
+
+export const optionOf = (field: string) =>
+  field.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+
+export function queryOptions(shape: Record<string, z.ZodType>) {
+  return Object.fromEntries(
+    Object.entries(shape).map(([field, filter]) => {
+      const isFlag = filter.safeParse("true").data === true;
+      const type = isFlag ? ("boolean" as const) : ("string" as const);
+      const input = z.toJSONSchema(filter, { io: "input" });
+      const accepted = [input, ...(input.anyOf ?? [])];
+      const multiple = accepted.some(({ type }) => type === "array");
+      return [optionOf(field), { type, multiple }];
+    }),
+  );
+}
+
+export function queryIn<Schema extends z.ZodObject>(
+  schema: Schema,
+  args: string[],
+  allowPositionals = false,
+) {
+  const options = queryOptions(schema.shape);
+  const config = { args, options, allowNegative: true, allowPositionals };
+  const { values, positionals } = argumentsOf(config);
+  const given = Object.fromEntries(
+    Object.keys(schema.shape).map((field) => {
+      const value = values[optionOf(field)];
+      return [field, typeof value === "boolean" ? String(value) : value];
+    }),
+  );
+  checked(schema, given);
+  return { query: given as z.input<Schema>, positionals };
+}
+
+export const reaction = SetReaction.extend({
+  active: z.boolean().default(true),
 });
 
 export function idAndTask(parent: string, positionals: string[]) {

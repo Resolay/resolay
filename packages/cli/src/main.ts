@@ -19,9 +19,9 @@ The view, initiative and milestone create and update commands read the fields to
 save as JSON from standard input.
 FILE is a path, or - for standard input. An omitted option changes nothing.
 An error with "result":"unknown" means the change may have been saved. Repeat a
-create, a task, initiative or milestone update, include, exclude, link or unlink
-with the same key and input within 24 hours. Before you repeat a view update,
-get the view again.
+create or post, a task, initiative or milestone update, include, exclude, link
+or unlink with the same key and input within 24 hours. Without a key, and before
+you repeat another write, read the item again.
 
 Commands that contact the server read RESOLAY_URL, and RESOLAY_TOKEN or the
 agent's client pair:
@@ -59,6 +59,12 @@ const resources = [
   "comment",
   "status",
   "whoami",
+  "notification",
+  "event",
+  "label",
+  "user",
+  "workspace",
+  "template",
 ];
 
 const isHelp = (arg: string | undefined) => arg === "--help" || arg === "-h";
