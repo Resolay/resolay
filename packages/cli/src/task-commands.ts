@@ -8,9 +8,9 @@ import {
   withTeamId,
 } from "@resolay/schema";
 import { z } from "zod";
-import type { Call } from "./commands.ts";
 import {
   argumentsOf,
+  type Call,
   checked,
   only,
   pageOf,
@@ -71,10 +71,9 @@ function ofTask(args: string[], options: Record<string, typeof text>) {
 
 function getTask(args: string[]): Call {
   const { params, values } = ofTask(args, { include: text });
-  const include = checked(getTaskRoute.request.query, values).include.join();
+  checked(getTaskRoute.request.query, values);
   return async (client) => {
-    const query = { include };
-    const task = await client.request(getTaskRoute, { params, query });
+    const task = await client.request(getTaskRoute, { params, query: values });
     const related = task.related?.map(withTeamId);
     const graph = task.graph && withGraphTeamIds(task.graph);
     return { ...withTeamId(task), related, graph };
