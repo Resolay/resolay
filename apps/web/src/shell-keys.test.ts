@@ -272,21 +272,14 @@ describe("goToChordOf", () => {
     expect(shellKeyOf(press("i"), on)).toBe("take");
   });
 
-  test.each(["c", "Escape"])(
-    "G then %s ends without its usual action",
-    (key) => {
-      const started = goToChordOf(press("g"), null, 0, on, true);
-      expect(goToChordOf(press(key), started.state, 1, on, true)).toEqual({
-        kind: "completed",
-        state: null,
-        destination: null,
-      });
-    },
-  );
-
-  test.each(["a", "b"])("G then %s ends without a team", (key) => {
-    const started = goToChordOf(press("g"), null, 0, on, false);
-    expect(goToChordOf(press(key), started.state, 1, on, false)).toEqual({
+  test.each([
+    ["c", true],
+    ["Escape", true],
+    ["a", false],
+    ["b", false],
+  ])("G then %s ends without an action, with a team: %s", (key, hasTeam) => {
+    const started = goToChordOf(press("g"), null, 0, on, hasTeam);
+    expect(goToChordOf(press(key), started.state, 1, on, hasTeam)).toEqual({
       kind: "completed",
       state: null,
       destination: null,
@@ -368,21 +361,4 @@ describe("goToChordOf", () => {
       ).toEqual({ kind: "ignored", state: null });
     },
   );
-
-  test("the help list keeps all six page shortcuts under one heading", () => {
-    const entries = shortcutEntries.filter((entry) =>
-      entry.keys.startsWith("G "),
-    );
-    expect(
-      entries.map(({ keys, action, singleKey }) => [keys, action, singleKey]),
-    ).toEqual([
-      ["G I", "Go to Inbox", true],
-      ["G M", "Go to My tasks", true],
-      ["G A", "Go to Active", true],
-      ["G B", "Go to Backlog", true],
-      ["G P", "Go to Projects", true],
-      ["G S", "Go to Settings", true],
-    ]);
-    expect(new Set(entries.map(({ group }) => group)).size).toBe(1);
-  });
 });

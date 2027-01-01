@@ -24,202 +24,161 @@ function get(path: string, headers: HeadersInit = {}): OfflineRequest {
   };
 }
 
+const saved = (why: string, rule: object, ...paths: string[]) =>
+  paths.map((path) => [path, why, rule] as const);
+const notSaved = (why: string, ...paths: string[]) =>
+  paths.map((path): [string, string, OfflineRequest] => [path, why, get(path)]);
+
+const ownerRows = "as rows from all teams of the person";
+const project = "0190f6a0-0000-7000-8000-00000000000b";
+
 describe("offlineRuleFor", () => {
-  test("GET /api/v1/me is saved under the owner rule, which checks who is signed in", () => {
-    expect(offlineRuleFor(get("/api/v1/me"))).toEqual({ kind: "owner" });
-  });
-
-  test("GET /api/v1/instance is saved as public, because it answers anyone, signed in or not", () => {
-    expect(offlineRuleFor(get("/api/v1/instance"))).toEqual({ kind: "public" });
+  test.each([
+    ...saved(
+      "under the owner rule, which checks who is signed in",
+      { kind: "owner" },
+      "/api/v1/me",
+    ),
+    ...saved(
+      "as public, because it answers anyone, signed in or not",
+      { kind: "public" },
+      "/api/v1/instance",
+    ),
+    ...saved(
+      "as the signed-in person's data",
+      { kind: "personal" },
+      "/api/v1/projects?limit=200",
+      "/api/v1/actors?limit=200&includeDeactivated=true",
+      "/api/v1/projects/ENG/members?limit=200",
+      "/api/v1/projects/ENG/statuses",
+      "/api/v1/labels?project=ENG&limit=200",
+      "/api/v1/view-preferences?viewType=myTasks",
+      "/api/v1/view-preferences?viewType=outcomeTasks",
+    ),
+    ...saved(
+      ownerRows,
+      { kind: "acrossTeams" },
+      "/api/v1/favorites",
+      "/api/v1/outcomes?limit=200&archived=false",
+      "/api/v1/outcomes?limit=200&archived=false&timeZone=Asia%2FTokyo",
+      "/api/v1/outcomes?limit=200&team=ENG&archived=false",
+      "/api/v1/tasks?assignee=me&open=true&sort=priority&limit=200",
+      "/api/v1/tasks?assignee=me&open=true&sort=priority&limit=200&cursor=abc",
+      "/api/v1/tasks?delegate=me&sort=-updatedAt&limit=200",
+      "/api/v1/notifications?includeSnoozed=true&limit=200",
+      "/api/v1/notifications?unreadOnly=true&limit=200",
+      "/api/v1/outcome-notices",
+      "/api/v1/tasks?assignee=me&handoffLine=false",
+    ),
+    ...saved(
+      "as part of task ENG-7",
+      { kind: "task", ref: "ENG-7" },
+      "/api/v1/tasks/ENG-7?include=relay,graph,pullRequests",
+      "/api/v1/tasks/ENG-7",
+      "/api/v1/tasks/ENG-7/timeline",
+      "/api/v1/tasks/ENG-7/subscribers?limit=200",
+      "/api/v1/tasks/ENG%2D7/timeline",
+    ),
+    ...saved(
+      "as part of the project",
+      { kind: "outcome", ref: project },
+      `/api/v1/outcomes/${project}`,
+      `/api/v1/outcomes/${project}?timeZone=Asia%2FTokyo`,
+      `/api/v1/outcomes/${project}/updates?limit=20`,
+      `/api/v1/tasks?outcome=${project}&rowContext=true&limit=200&sort=priority&archived=false`,
+    ),
+    ...saved(
+      "for the team",
+      { kind: "team", ref: "ENG" },
+      `/api/v1/tasks?project=ENG&outcome=${project}`,
+      "/api/v1/view-preferences?viewType=allTasks&project=ENG",
+      "/api/v1/tasks?project=ENG&sort=priority&limit=200&rowContext=true",
+    ),
+  ])("GET %s is saved %s", (path, _, rule) => {
+    expect(offlineRuleFor(get(path))).toEqual(rule);
   });
 
   test.each([
-    "/api/v1/projects?limit=200",
-    "/api/v1/actors?limit=200&includeDeactivated=true",
-    "/api/v1/projects/ENG/members?limit=200",
-    "/api/v1/projects/ENG/statuses",
-    "/api/v1/labels?project=ENG&limit=200",
-    "/api/v1/view-preferences?viewType=myTasks",
-    "/api/v1/view-preferences?viewType=outcomeTasks",
-  ])("GET %s is saved as the signed-in person's data", (path) => {
-    expect(offlineRuleFor(get(path))).toEqual({ kind: "personal" });
-  });
-
-  test.each([
-    "/api/v1/favorites",
-    "/api/v1/outcomes?limit=200&archived=false",
-    "/api/v1/outcomes?limit=200&archived=false&timeZone=Asia%2FTokyo",
-    "/api/v1/outcomes?limit=200&team=ENG&archived=false",
-    "/api/v1/tasks?assignee=me&open=true&sort=priority&limit=200",
-    "/api/v1/tasks?assignee=me&open=true&sort=priority&limit=200&cursor=abc",
-    "/api/v1/tasks?delegate=me&sort=-updatedAt&limit=200",
-    "/api/v1/notifications?includeSnoozed=true&limit=200",
-    "/api/v1/notifications?unreadOnly=true&limit=200",
-    "/api/v1/outcome-notices",
-  ])("GET %s is saved as rows from all teams of the person", (path) => {
-    expect(offlineRuleFor(get(path))).toEqual({ kind: "acrossTeams" });
-  });
-
-  test("task pages with hand-off lines stay out of the offline cache", () => {
-    const list = "/api/v1/tasks?assignee=me&handoffLine=";
-    expect(offlineRuleFor(get(`${list}true`))).toBeNull();
-    expect(offlineRuleFor(get(`${list}false`))).toEqual({
-      kind: "acrossTeams",
-    });
-  });
-
-  test.each([
-    ["/api/v1/tasks/ENG-7?include=relay,graph,pullRequests", "ENG-7"],
-    ["/api/v1/tasks/ENG-7", "ENG-7"],
-    ["/api/v1/tasks/ENG-7/timeline", "ENG-7"],
-    ["/api/v1/tasks/ENG-7/subscribers?limit=200", "ENG-7"],
-    ["/api/v1/tasks/ENG%2D7/timeline", "ENG-7"],
-  ])("GET %s is saved as part of task %s", (path, ref) => {
-    expect(offlineRuleFor(get(path))).toEqual({ kind: "task", ref });
-  });
-
-  test.each([
+    ...notSaved(
+      "task pages with hand-off lines stay out of the offline cache",
+      "/api/v1/tasks?assignee=me&handoffLine=true",
+    ),
+    ...["POST", "PATCH", "PUT", "DELETE"].map(
+      (method): [string, string, OfflineRequest] => [
+        `a ${method} of /api/v1/tasks/ENG-7`,
+        "the offline copy is read-only",
+        { ...get("/api/v1/tasks/ENG-7"), method },
+      ],
+    ),
+    ...notSaved(
+      "it is a webhook route",
+      "/api/v1/webhooks/0195f3a4-0000-7000-8000-000000000001",
+      "/api/v1/agents/0195f3a4-0000-7000-8000-000000000002/webhook",
+    ),
+    ...notSaved(
+      "the comments alone, which a preview reads, do not count as an opened task",
+      "/api/v1/tasks/ENG-7?include=comments",
+    ),
     [
-      "/api/v1/outcomes/0190f6a0-0000-7000-8000-00000000000b",
-      "0190f6a0-0000-7000-8000-00000000000b",
-    ],
-    [
-      "/api/v1/outcomes/0190f6a0-0000-7000-8000-00000000000b?timeZone=Asia%2FTokyo",
-      "0190f6a0-0000-7000-8000-00000000000b",
-    ],
-    [
-      "/api/v1/outcomes/0190f6a0-0000-7000-8000-00000000000b/updates?limit=20",
-      "0190f6a0-0000-7000-8000-00000000000b",
-    ],
-    [
-      "/api/v1/tasks?outcome=0190f6a0-0000-7000-8000-00000000000b&rowContext=true&limit=200&sort=priority&archived=false",
-      "0190f6a0-0000-7000-8000-00000000000b",
-    ],
-  ])("GET %s is saved as part of project %s", (path, ref) => {
-    expect(offlineRuleFor(get(path))).toEqual({ kind: "outcome", ref });
-  });
-
-  test("a task list for a team and project is saved for the team", () => {
-    expect(
-      offlineRuleFor(
-        get(
-          "/api/v1/tasks?project=ENG&outcome=0190f6a0-0000-7000-8000-00000000000b",
-        ),
-      ),
-    ).toEqual({ kind: "team", ref: "ENG" });
-  });
-
-  test.each(["POST", "PATCH", "PUT", "DELETE"])(
-    "a %s is never saved, because the offline copy is read-only",
-    (method) => {
-      expect(
-        offlineRuleFor({ ...get("/api/v1/tasks/ENG-7"), method }),
-      ).toBeNull();
-    },
-  );
-
-  test.each([
-    "/api/v1/webhooks/0195f3a4-0000-7000-8000-000000000001",
-    "/api/v1/agents/0195f3a4-0000-7000-8000-000000000002/webhook",
-  ])("the webhook route %s is never saved", (path) => {
-    expect(offlineRuleFor(get(path))).toBeNull();
-  });
-
-  test("the comments alone, which a preview reads, do not count as an opened task", () => {
-    expect(
-      offlineRuleFor(get("/api/v1/tasks/ENG-7?include=comments")),
-    ).toBeNull();
-  });
-
-  test("a request with an authorization header is never saved, because it acts for a token, not the signed-in person", () => {
-    expect(
-      offlineRuleFor(get("/api/v1/me", { authorization: "Bearer secret" })),
-    ).toBeNull();
-  });
-
-  test.each([
-    "/api/v1/auth/logout",
-    "/api/v1/auth/sso/okta/start",
-    "/api/v1/auth/sso/okta/callback?code=abc",
-  ])("the sign-in route %s is never saved", (path) => {
-    expect(offlineRuleFor(get(path))).toBeNull();
-  });
-
-  test.each([
-    "/api/v1/me/tokens",
-    "/api/v1/me/tokens?limit=200",
-    "/api/v1/me/tokens?limit=200&cursor=abc",
-  ])(
-    "the personal API key list %s is never saved, so no key reaches the offline cache",
-    (path) => {
-      expect(offlineRuleFor(get(path))).toBeNull();
-    },
-  );
-
-  test.each([
-    "/api/v1/admin/identity-providers?limit=200",
-    "/api/v1/admin/identity-provider-presets",
-  ])(
-    "the admin identity provider route %s is never saved, so no provider configuration reaches the offline cache",
-    (path) => {
-      expect(offlineRuleFor(get(path))).toBeNull();
-    },
-  );
-
-  test.each([
-    "/api/v1/me/identities",
-    "/api/v1/me/notification-settings",
-    "/api/v1/me/chat-integrations?limit=200",
-  ])(
-    "the account route %s is not saved, because no offline screen reads it",
-    (path) => {
-      expect(offlineRuleFor(get(path))).toBeNull();
-    },
-  );
-
-  test.each([
-    "/api/v1/tasks?project=ENG&limit=200&rowContext=true&handoffLine=true",
-    "/api/v1/tasks?subscriber=me",
-    "/api/v1/tasks?subscriber=me&open=true&sort=priority&limit=200",
-    "/api/v1/tasks?creator=me&sort=-createdAt&limit=200",
-    "/api/v1/tasks?activity=me&sort=-myActivityAt&limit=200",
-    "/api/v1/tasks?assignee=0190f6a0-0000-7000-8000-00000000000a&limit=200",
-    "/api/v1/tasks?view=0190f6a0-0000-7000-8000-00000000000b",
-    "/api/v1/tasks?view=0190f6a0-0000-7000-8000-00000000000b&assignee=me",
-    "/api/v1/tasks?delegate=me&view=0190f6a0-0000-7000-8000-00000000000b",
-  ])(
-    "the task list %s is not saved, because only the Assigned list of My tasks is offline",
-    (path) => {
-      expect(offlineRuleFor(get(path))).toBeNull();
-    },
-  );
-
-  test("the display options of a My tasks tab that is not offline are not saved", () => {
-    const path = "/api/v1/view-preferences?viewType=myTasksCreatedByMe";
-    expect(offlineRuleFor(get(path))).toBeNull();
-  });
-
-  test.each([
-    "/api/v1/view-preferences?viewType=allTasks&project=ENG",
-    "/api/v1/tasks?project=ENG&sort=priority&limit=200&rowContext=true",
-  ])("GET %s belongs to the team", (path) => {
-    expect(offlineRuleFor(get(path))).toEqual({ kind: "team", ref: "ENG" });
-  });
-
-  test.each([
-    "/api/v1/tasks?outcome=0190f6a0-0000-7000-8000-00000000000b&archived=true",
-    "/api/v1/agents?limit=200",
-    "/api/v1/projects/ENG",
-    "/api/v1/projects/ENG/chat-integrations?limit=200",
-    "/api/v1/tasks/ENG-7/graph",
-    "/api/v1/tasks/ENG-7/comments",
-    "/api/v1/tasks/ENG-7/subscribers/me",
-    "/api/v1/webhooks",
-    "/api/v1/openapi.json",
-    "/sw.js",
-    "/tasks/ENG-7",
-  ])("%s is not saved, because no offline screen reads it", (path) => {
-    expect(offlineRuleFor(get(path))).toBeNull();
+      "/api/v1/me with an authorization header",
+      "it acts for a token, not the signed-in person",
+      get("/api/v1/me", { authorization: "Bearer secret" }),
+    ] as const,
+    ...notSaved(
+      "it is a sign-in route",
+      "/api/v1/auth/logout",
+      "/api/v1/auth/sso/okta/start",
+      "/api/v1/auth/sso/okta/callback?code=abc",
+    ),
+    ...notSaved(
+      "no personal API key may reach the offline cache",
+      "/api/v1/me/tokens",
+      "/api/v1/me/tokens?limit=200",
+      "/api/v1/me/tokens?limit=200&cursor=abc",
+    ),
+    ...notSaved(
+      "no identity provider configuration may reach the offline cache",
+      "/api/v1/admin/identity-providers?limit=200",
+      "/api/v1/admin/identity-provider-presets",
+    ),
+    ...notSaved(
+      "no offline screen reads the account route",
+      "/api/v1/me/identities",
+      "/api/v1/me/notification-settings",
+      "/api/v1/me/chat-integrations?limit=200",
+    ),
+    ...notSaved(
+      "only the Assigned list of My tasks is offline",
+      "/api/v1/tasks?project=ENG&limit=200&rowContext=true&handoffLine=true",
+      "/api/v1/tasks?subscriber=me",
+      "/api/v1/tasks?subscriber=me&open=true&sort=priority&limit=200",
+      "/api/v1/tasks?creator=me&sort=-createdAt&limit=200",
+      "/api/v1/tasks?activity=me&sort=-myActivityAt&limit=200",
+      "/api/v1/tasks?assignee=0190f6a0-0000-7000-8000-00000000000a&limit=200",
+      `/api/v1/tasks?view=${project}`,
+      `/api/v1/tasks?view=${project}&assignee=me`,
+      `/api/v1/tasks?delegate=me&view=${project}`,
+    ),
+    ...notSaved(
+      "its My tasks tab is not offline",
+      "/api/v1/view-preferences?viewType=myTasksCreatedByMe",
+    ),
+    ...notSaved(
+      "no offline screen reads it",
+      `/api/v1/tasks?outcome=${project}&archived=true`,
+      "/api/v1/agents?limit=200",
+      "/api/v1/projects/ENG",
+      "/api/v1/projects/ENG/chat-integrations?limit=200",
+      "/api/v1/tasks/ENG-7/graph",
+      "/api/v1/tasks/ENG-7/comments",
+      "/api/v1/tasks/ENG-7/subscribers/me",
+      "/api/v1/webhooks",
+      "/api/v1/openapi.json",
+      "/sw.js",
+      "/tasks/ENG-7",
+    ),
+  ])("%s is not saved: %s", (_, __, request) => {
+    expect(offlineRuleFor(request)).toBeNull();
   });
 });
 
@@ -556,16 +515,12 @@ describe("forgetting the person's saved answers", () => {
 });
 
 describe("isServerError", () => {
-  test.each([500, 502, 503, 599])("%i is a server error", (status) => {
-    expect(isServerError(status)).toBe(true);
+  test.each([
+    ...[500, 502, 503, 599].map((status) => [status, true] as const),
+    ...[200, 304, 401, 404, 499, 600].map((status) => [status, false] as const),
+  ])("%i is a server error: %s", (status, result) => {
+    expect(isServerError(status)).toBe(result);
   });
-
-  test.each([200, 304, 401, 404, 499, 600])(
-    "%i is not a server error",
-    (status) => {
-      expect(isServerError(status)).toBe(false);
-    },
-  );
 });
 
 describe("openTask", () => {
