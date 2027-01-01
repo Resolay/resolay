@@ -10,6 +10,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import {
   Initiative,
   InitiativeList,
+  InitiativeTask,
   openApiDocument,
   planningNotice,
   RequiredWorkPage,
@@ -204,6 +205,45 @@ test("REST, the CLI, the MCP tool and the MCP resource give the same tasks and c
   }
 });
 
+test("REST, the CLI and the MCP tools change and give the same task of an initiative", {
+  timeout: 60_000,
+}, async () => {
+  const w = await planningWorld();
+  const as = await personalToken(w.workspace, w.mia, scopes);
+  const { id } = initiativeOf(
+    await w.create(w.mia, await w.setTag(w.mia), "key"),
+    201,
+  );
+  const taskId = w.tasks.mail;
+  const { cli, connect } = clientsOf(await listen(w.workspace.app), as.secret);
+  const [stdio, http] = await Promise.all([connect("stdio"), connect("/mcp")]);
+  const target = { initiativeId: id, taskId };
+  const agreed = async () => {
+    const path = `/api/v1/initiatives/${id}/tasks/${taskId}`;
+    const { body } = await send(w.workspace.app, "GET", path, { as });
+    expect(await cli(["task", id, taskId])).toEqual(body);
+    for (const mcp of [stdio, http])
+      expect(await toolAnswer(mcp, "get_initiative_task", target)).toEqual(
+        body,
+      );
+    return InitiativeTask.parse(body);
+  };
+  const first = await agreed();
+  const byCli = ["--idempotency-key", "cli", "--if-match", first.etag];
+  const exclude = () => cli(["exclude", id, taskId, ...byCli]);
+  const excluded = await exclude();
+  expect(excluded).toEqual({ ...(await agreed()), included: false });
+  const replayed = { notice: replayNotice };
+  expect(await exclude()).toEqual({ ...Object(excluded), ...replayed });
+  const ifMatch = InitiativeTask.parse(excluded).etag;
+  const change = { included: true, idempotencyKey: "tool", ifMatch };
+  const call = { ...target, ...change };
+  const restored = await toolAnswer(stdio, "save_initiative_task", call);
+  expect(restored).toEqual({ ...first, etag: (await agreed()).etag });
+  const again = await toolAnswer(http, "save_initiative_task", call);
+  expect(again).toEqual({ ...Object(restored), ...replayed });
+});
+
 async function startServer(databaseUrl: string) {
   const probe = createServer().listen(0, "127.0.0.1");
   await once(probe, "listening");
@@ -290,7 +330,7 @@ test("the server that serve starts keeps every planning operation closed", {
   expect(failure).not.toHaveProperty("result");
   const { tools } = await (await connect("stdio")).listTools();
   const planning = tools.filter(({ name }) => name.includes("initiative"));
-  expect(planning).toHaveLength(4);
+  expect(planning).toHaveLength(6);
   for (const { description } of planning)
     expect(description?.startsWith(planningNotice)).toBe(true);
 });

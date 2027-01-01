@@ -128,6 +128,10 @@ const toolFields = {
     "initiativeId",
     ...fieldsOf(listInitiativeTasksRoute.request.query),
   ],
+  get_initiative_task: ["initiativeId", "taskId"],
+  save_initiative_task: [
+    ...["initiativeId", "taskId", "included", "idempotencyKey", "ifMatch"],
+  ],
   save_initiative: [
     "outcomeId",
     "idempotencyKey",
@@ -262,6 +266,8 @@ describe("the MCP server", () => {
         "get_initiative",
         "save_initiative",
         "list_initiative_tasks",
+        "get_initiative_task",
+        "save_initiative_task",
         "list_templates",
         "list_views",
         "save_view",

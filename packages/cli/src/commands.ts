@@ -33,6 +33,10 @@ import {
   UsageError,
 } from "./command-input.ts";
 import { initiativeCommands, initiativeUsage } from "./initiative-commands.ts";
+import {
+  initiativeTaskCommands,
+  initiativeTaskUsage,
+} from "./initiative-task-commands.ts";
 import { mcpClientOptionsFromEnv } from "./mcp-client.ts";
 import {
   requiredWorkCommands,
@@ -49,7 +53,8 @@ export const commandUsage = `  resolay view list [--workspace | --team KEY] [--l
   resolay team list [--limit N] [--cursor CURSOR]
   resolay team get KEY
 ${initiativeUsage}
-${requiredWorkUsage}`;
+${requiredWorkUsage}
+${initiativeTaskUsage}`;
 
 const createHeaders = createViewRoute.request.headers
   .required()
@@ -178,6 +183,7 @@ const commands = new Map<string, (args: string[]) => Call | Promise<Call>>([
   ["team get", getTeam],
   ...initiativeCommands,
   ...requiredWorkCommands,
+  ...initiativeTaskCommands,
 ]);
 
 function jsonLine(value: unknown): string {
@@ -201,7 +207,8 @@ function failureOf(error: unknown): object {
 }
 
 function mayHaveSaved(action: string | undefined, error: unknown): boolean {
-  if (action !== "create" && action !== "update") return false;
+  const writes = ["create", "update", "include", "exclude"];
+  if (!action || !writes.includes(action)) return false;
   if (error instanceof ProblemError)
     return (
       (error.status >= 500 && !isProblem(error, "planning-suspended")) ||

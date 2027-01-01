@@ -87,6 +87,10 @@ import type { ContractRoute, RequestOptions } from "@resolay/sdk";
 import { type Client, ProblemError } from "@resolay/sdk";
 import { z } from "zod";
 import {
+  initiativeTaskToolScopes,
+  registerInitiativeTaskTools,
+} from "./initiative-tasks.ts";
+import {
   initiativeToolScopes,
   registerInitiativeTools,
 } from "./initiatives.ts";
@@ -140,6 +144,7 @@ const strictReadTools = new Set<ToolName>([
   "list_initiatives",
   "get_initiative",
   "list_initiative_tasks",
+  "get_initiative_task",
   "list_templates",
   "list_views",
 ]);
@@ -404,6 +409,7 @@ const toolScopes = {
   save_outcome_update: "tasks:write",
   ...initiativeToolScopes,
   list_initiative_tasks: "read",
+  ...initiativeTaskToolScopes,
   list_templates: "read",
   list_views: "read",
   save_view: "tasks:write",
@@ -1191,6 +1197,7 @@ export function createMcpServer(
   registerRequiredWorkTool(register, (options) =>
     answer(() => list(listInitiativeTasksRoute, { ...options, signal })),
   );
+  registerInitiativeTaskTools(register, answer, client, signal);
 
   register(
     "list_templates",

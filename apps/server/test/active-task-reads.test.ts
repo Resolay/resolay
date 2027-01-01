@@ -46,6 +46,8 @@ const decisions = {
   listOutcomes: "list",
   getOutcome: "project",
   listInitiativeTasks: "project",
+  getInitiativeTask: "project",
+  saveInitiativeTask: "write",
   getTask: "task",
   getTaskGraph: "task",
   getTaskTimeline: "task",
@@ -227,7 +229,8 @@ test("task reads match missing tasks during deletion and return the original byt
   };
   const checks = [];
   for (const [role, as] of readers) {
-    for (const { operationId, path } of routes) {
+    for (const { operationId, path: template } of routes) {
+      const path = template.replace("{taskId}", task.id);
       const kind = decisions[operationId];
       if (kind === "team" || kind === "write" || kind === "events") continue;
       for (const query of queries[operationId] ?? [""]) {
