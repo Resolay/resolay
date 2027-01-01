@@ -282,19 +282,19 @@ upgrade_from() {
   in_db dropdb -U resolay resolay_before_restore
   if [ "$start_point" = "$newest_release" ]; then
     require_newest_release_to_work_on_the_updated_database
-  else
-    echo "Going back to $start_point is not checked: only the newest release, ${newest_release:-none}, is."
   fi
 
   "${compose[@]}" down --volumes
   echo "Upgrade from $start_point: passed in $((SECONDS - started)) seconds."
 }
 
-listed=$(node scripts/upgrade-start-points.ts)
-newest_release=${listed##*$'\n'}
+newest_release=
 if [ "$#" -gt 0 ]; then
   start_points=("$@")
+  echo "Start points named as arguments: basic work with the newest release on the updated database is not checked. A run without arguments checks it."
 else
+  listed=$(node scripts/upgrade-start-points.ts)
+  newest_release=${listed##*$'\n'}
   mapfile -t start_points < <(printf '%s' "$listed")
   if [ "${UPGRADE_NEWEST_ONLY:-}" = true ]; then start_points=("${start_points[@]: -1}"); fi
 fi
