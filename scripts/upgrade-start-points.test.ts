@@ -14,48 +14,49 @@ const startPointsScript = fileURLToPath(
   new URL("upgrade-start-points.ts", import.meta.url),
 );
 
-test("each earlier minor starts from its newest patch release", () => {
-  expect(
-    startPoints(["v0.1.0", "v0.1.2", "v0.1.1", "v0.2.0", "v0.2.1"], []),
-  ).toEqual(["0.1.2", "0.2.1"]);
-});
-
-test("a tag on the commit under test is no start point, while its older patches and the other minors stay", () => {
-  expect(
-    startPoints(["v0.1.0", "v0.2.0", "v0.3.0", "v0.3.1"], ["v0.3.1"]),
-  ).toEqual(["0.1.0", "0.2.0", "0.3.0"]);
-  expect(startPoints(["v0.1.0", "v0.2.0", "v0.3.0"], ["v0.3.0"])).toEqual([
-    "0.1.0",
-    "0.2.0",
-  ]);
-});
-
-test("versions compare as numbers, not as text", () => {
-  expect(
-    startPoints(["v0.10.0", "v0.9.3", "v0.9.10", "v0.2.0", "v1.0.0"], []),
-  ).toEqual(["0.2.0", "0.9.10", "0.10.0", "1.0.0"]);
-});
-
-test("a repository with no release tags has no start points", () => {
-  expect(startPoints([], [])).toEqual([]);
-});
-
-test("tag names other than v<major>.<minor>.<patch> are not releases", () => {
-  expect(
-    startPoints(
-      [
-        "v0.1.0",
-        "v0.2.0-rc.1",
-        "0.3.0",
-        "v0.4",
-        "v0.02.0",
-        "v0.5.0.1",
-        "release-0.6.0",
-        "nightly",
-      ],
-      [],
-    ),
-  ).toEqual(["0.1.0"]);
+test.each<[string, string[], string[], string[]]>([
+  [
+    "each earlier minor starts from its newest patch release",
+    ["v0.1.0", "v0.1.2", "v0.1.1", "v0.2.0", "v0.2.1"],
+    [],
+    ["0.1.2", "0.2.1"],
+  ],
+  [
+    "a tag on the commit under test is no start point, while its older patches and the other minors stay",
+    ["v0.1.0", "v0.2.0", "v0.3.0", "v0.3.1"],
+    ["v0.3.1"],
+    ["0.1.0", "0.2.0", "0.3.0"],
+  ],
+  [
+    "a minor whose only tag is on the commit under test has no start point",
+    ["v0.1.0", "v0.2.0", "v0.3.0"],
+    ["v0.3.0"],
+    ["0.1.0", "0.2.0"],
+  ],
+  [
+    "versions compare as numbers, not as text",
+    ["v0.10.0", "v0.9.3", "v0.9.10", "v0.2.0", "v1.0.0"],
+    [],
+    ["0.2.0", "0.9.10", "0.10.0", "1.0.0"],
+  ],
+  ["a repository with no release tags has no start points", [], [], []],
+  [
+    "tag names other than v<major>.<minor>.<patch> are not releases",
+    [
+      "v0.1.0",
+      "v0.2.0-rc.1",
+      "0.3.0",
+      "v0.4",
+      "v0.02.0",
+      "v0.5.0.1",
+      "release-0.6.0",
+      "nightly",
+    ],
+    [],
+    ["0.1.0"],
+  ],
+])("%s", (_title, tags, headTags, from) => {
+  expect(startPoints(tags, headTags)).toEqual(from);
 });
 
 function git(cwd: string, args: string[]): void {
@@ -114,35 +115,36 @@ test("a release tag without a published release is no start point", () => {
   ).toEqual(["v0.2.1"]);
 });
 
-test("a checkout without any release tag cannot start from the published releases", () => {
+test.each<[string, string[], string[], string[]]>([
+  [
+    "a checkout without any release tag cannot start from the published releases",
+    ["v0.1.0", "v0.2.0"],
+    [],
+    ["v0.1.0", "v0.2.0"],
+  ],
+  [
+    "a checkout that lacks one published minor is incomplete, even though other start points remain",
+    ["v0.1.0", "v0.2.0"],
+    ["v0.1.0"],
+    ["v0.2.0"],
+  ],
+  [
+    "a checkout that lacks a newer patch is incomplete, even though other start points remain",
+    ["v0.1.0", "v0.1.1", "v0.2.0"],
+    ["v0.1.0", "v0.2.0"],
+    ["v0.1.1"],
+  ],
+  [
+    "a commit that descends from every published release, or carries its tag, misses none",
+    ["v0.1.0", "v0.2.0"],
+    ["v0.1.0", "v0.2.0", "v0.3.0"],
+    [],
+  ],
+  ["with no published release, no release is missed", [], [], []],
+])("%s", (_title, published, present, missing) => {
   expect(
-    publishedReleasesThisCommitDoesNotDescendFrom(["v0.1.0", "v0.2.0"], []),
-  ).toEqual(["v0.1.0", "v0.2.0"]);
-});
-
-test("a checkout that lacks one published minor or a newer patch is incomplete, even though other start points remain", () => {
-  expect(
-    publishedReleasesThisCommitDoesNotDescendFrom(
-      ["v0.1.0", "v0.2.0"],
-      ["v0.1.0"],
-    ),
-  ).toEqual(["v0.2.0"]);
-  expect(
-    publishedReleasesThisCommitDoesNotDescendFrom(
-      ["v0.1.0", "v0.1.1", "v0.2.0"],
-      ["v0.1.0", "v0.2.0"],
-    ),
-  ).toEqual(["v0.1.1"]);
-});
-
-test("a commit that descends from every published release, or carries its tag, misses none", () => {
-  expect(
-    publishedReleasesThisCommitDoesNotDescendFrom(
-      ["v0.1.0", "v0.2.0"],
-      ["v0.1.0", "v0.2.0", "v0.3.0"],
-    ),
-  ).toEqual([]);
-  expect(publishedReleasesThisCommitDoesNotDescendFrom([], [])).toEqual([]);
+    publishedReleasesThisCommitDoesNotDescendFrom(published, present),
+  ).toEqual(missing);
 });
 
 test("in CI the command refuses to list start points without the repository and a token to read its releases", () => {

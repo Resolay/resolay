@@ -1,26 +1,44 @@
 import { describe, expect, test } from "vitest";
 import {
+  type Check,
   type ChecklistReport,
+  type CheckStatus,
   notRunSteps,
   passedAndRestored,
   redactDeep,
   redactorOf,
   renderMarkdown,
+  type StepNumber,
   stepResultOf,
-  worstOf,
 } from "./authentik-checklist-report.ts";
 
 const at = "2026-12-19T10:00:00.000Z";
 
 describe("step results", () => {
-  test("a step is as bad as its worst check: fail, then not run, then pass", () => {
-    expect(worstOf(["pass", "pass"])).toBe("pass");
-    expect(worstOf(["pass", "not-run"])).toBe("not-run");
-    expect(worstOf(["not-run", "fail", "pass"])).toBe("fail");
-  });
+  const checks = (...statuses: CheckStatus[]) =>
+    statuses.map((status) => ({ name: status, status, detail: "" }));
 
-  test("the reason of a failed step is its first failed check", () => {
-    const result = stepResultOf(
+  test.each<[string, StepNumber, Check[], object]>([
+    [
+      "a step of passed checks passes",
+      1,
+      checks("pass", "pass"),
+      { status: "pass" },
+    ],
+    [
+      "a check that did not run outweighs a passed one",
+      1,
+      checks("pass", "not-run"),
+      { status: "not-run" },
+    ],
+    [
+      "a failed check outweighs the others",
+      1,
+      checks("not-run", "fail", "pass"),
+      { status: "fail" },
+    ],
+    [
+      "the reason of a failed step is its first failed check",
       2,
       [
         { name: "signed in", status: "pass", detail: "" },
@@ -28,24 +46,22 @@ describe("step results", () => {
         { name: "restart count", status: "not-run", detail: "unset" },
         { name: "later", status: "fail", detail: "second" },
       ],
-      at,
-    );
-    expect(result).toMatchObject({
-      step: 2,
-      title: "A member linked by verified email",
-      status: "fail",
-      reason: "one identity: found 0",
-    });
-  });
-
-  test("a passed step has no reason", () => {
-    expect(
-      stepResultOf(1, [{ name: "a", status: "pass", detail: "x" }], at).reason,
-    ).toBe("");
-  });
-
-  test("a step with no checks did not run", () => {
-    expect(stepResultOf(5, [], at).status).toBe("not-run");
+      {
+        step: 2,
+        title: "A member linked by verified email",
+        status: "fail",
+        reason: "one identity: found 0",
+      },
+    ],
+    [
+      "a passed step has no reason",
+      1,
+      [{ name: "a", status: "pass", detail: "x" }],
+      { reason: "" },
+    ],
+    ["a step with no checks did not run", 5, [], { status: "not-run" }],
+  ])("%s", (_title, step, made, result) => {
+    expect(stepResultOf(step, made, at)).toMatchObject(result);
   });
 
   test("a failed preflight leaves all eight steps not run with its reason", () => {
@@ -130,20 +146,24 @@ describe("renderMarkdown", () => {
 describe("redactorOf", () => {
   const redact = redactorOf(["hunter2-secret", "hunter2"]);
 
-  test("replaces each secret, the longest first", () => {
-    expect(redact("a hunter2-secret b hunter2 c")).toBe(
+  test.each<[string, string, string]>([
+    [
+      "replaces each secret, the longest first",
+      "a hunter2-secret b hunter2 c",
       "a [redacted] b [redacted] c",
-    );
-  });
-
-  test("hides tokens and the query and fragment of URLs", () => {
-    expect(
-      redact(
-        "open https://resolay.example.test/sign-in/link#token=abc and https://auth.example.test/cb?code=x&state=y and token=zzz",
-      ),
-    ).toBe(
+    ],
+    [
+      "hides tokens and the query and fragment of URLs",
+      "open https://resolay.example.test/sign-in/link#token=abc and https://auth.example.test/cb?code=x&state=y and token=zzz",
       "open https://resolay.example.test/sign-in/link and https://auth.example.test/cb and token=[redacted]",
-    );
+    ],
+    [
+      "keeps a path with a query when it has no scheme",
+      "at /sign-in?denied=password-only",
+      "at /sign-in?denied=password-only",
+    ],
+  ])("%s", (_title, text, safe) => {
+    expect(redact(text)).toBe(safe);
   });
 
   test("hides a secret learned during the run, bare or in the path of the sign-in link API", () => {
@@ -155,12 +175,6 @@ describe("redactorOf", () => {
       ),
     ).toBe(
       "GET /api/v1/sign-in-links/[redacted] failed for [redacted], and /api/v1/sign-in-links/[redacted] too",
-    );
-  });
-
-  test("keeps a path with a query when it has no scheme", () => {
-    expect(redact("at /sign-in?denied=password-only")).toBe(
-      "at /sign-in?denied=password-only",
     );
   });
 
