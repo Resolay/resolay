@@ -8,7 +8,7 @@ import {
   type FakeOidcProvider,
   startFakeOidcProvider,
 } from "../../server/test/fake-oidc-provider.ts";
-import { answered } from "./api.ts";
+import { answered, watchReads } from "./api.ts";
 import { turnOnTwoFactor } from "./authenticator.ts";
 import { withEnabledProvider } from "./enabled-provider.ts";
 import { uniqueSuffix } from "./instance.ts";
@@ -87,11 +87,35 @@ test("a page whose session ended asks the same person to sign in with a password
 }) => {
   const { reader, path } = await readerWithATask();
   await signIn(page, reader.credentials);
-  await openAndType(page, path);
+  const detail = `/api/v1${path}?include=graph%2CpullRequests`;
+  const reads = watchReads(page, (request) => request.url().endsWith(detail));
+  const initial = reads.next();
+  const releasePoll = Promise.withResolvers<void>();
+  let poll: Promise<Awaited<typeof initial> | null> | undefined;
+  await page.route(/\/api\/v1\/events\?.*changesOnly=true/, async (route) => {
+    if (!poll && route.request().headers().referer?.endsWith(path)) {
+      poll = route.request().response();
+      await releasePoll.promise;
+    }
+    await route.fallback();
+  });
+  const background = initial.then(() => reads.next());
+  try {
+    await openAndType(page, path);
+    expect((await initial).status()).toBe(200);
+    await reads.settled(initial);
+  } finally {
+    releasePoll.resolve();
+  }
+  await reads.settled(background);
+  expect((await poll)?.status()).toBe(200);
+  expect((await background).status()).toBe(200);
   const loads = loadsOf(page);
 
   await page.context().clearCookies();
+  const refused = reads.next();
   await readAgain(page);
+  expect((await refused).status()).toBe(401);
   await expect(question(page).getByLabel("Email")).toHaveValue(
     reader.credentials.email,
   );
@@ -101,9 +125,17 @@ test("a page whose session ended asks the same person to sign in with a password
   );
   await page.keyboard.press("Escape");
   await expect(question(page)).toBeVisible();
-  const readAfterwards = answered(page, "GET", /^\/api\/v1\/tasks\/[^/]+$/);
+  const signedIn = answered(page, "POST", /^\/api\/v1\/auth\/login$/);
+  const readAfterwards = reads.next();
   await enterPassword(page, reader);
-  expect((await readAfterwards).status()).toBe(200);
+  expect((await signedIn).status()).toBe(200);
+  const login = (await signedIn).request().timing();
+  const reread = await readAfterwards;
+  expect(reread.request().timing().startTime).toBeGreaterThanOrEqual(
+    login.startTime + login.responseStart,
+  );
+  expect(reread.status()).toBe(200);
+  expect(await reread.headerValue("resolay-saved-answer")).toBeNull();
   await expect(question(page)).toHaveCount(0);
   await expect(comment(page)).toHaveText(typed);
   await expect(comment(page)).toBeFocused();

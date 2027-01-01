@@ -529,6 +529,17 @@ export const inventory = {
     ],
     invariants: ["noStepIsSavedTwice", "commentFollowsStatus"],
   },
+  "committed-placement": {
+    actions: [
+      "moveTeam",
+      "leaveProject",
+      "returnToProject",
+      "changeLink",
+      "rollback",
+      "commit",
+    ],
+    invariants: ["lastCommittedPlacement"],
+  },
   "task-moves": {
     actions: ["reserve", "commit", "rollback"],
     invariants: ["aliasesFollowCommitOrder"],
@@ -1271,6 +1282,11 @@ export const checks = {
   "formal/task-updates.tla.ts": {
     inventory: inventory["task-updates"],
     minimumStates: 100,
+    singleWorker: true,
+  },
+  "formal/committed-placement.tla.ts": {
+    inventory: inventory["committed-placement"],
+    minimumStates: 500,
     singleWorker: true,
   },
   "formal/task-moves.tla.ts": {
@@ -2187,6 +2203,20 @@ export const checks = {
     "picksUseLatestSave",
     "finishWrite beginWrite finishWrite",
     valueIs("usedStaleVersion", true),
+  ),
+  "formal/mutants/committed-placement-eager.tla.ts": mutant(
+    "committed-placement",
+    "lastCommittedPlacement",
+    "moveTeam leaveProject commit",
+    valueIs("task", null, "project"),
+    valueIs("commits", "A", 0, "team"),
+    valueIs("commits", "P", 0, "project"),
+    valueIs("commits", "B", 1, "team"),
+    valueIs("commits", null, 1, "project"),
+    valueIs("saved", "B", "hiddenInitiative", "team"),
+    valueIs("saved", "P", "hiddenInitiative", "project"),
+    valueIs("saved", "B", "excludedMilestone", "team"),
+    valueIs("saved", "P", "excludedMilestone", "project"),
   ),
   "formal/mutants/task-moves-no-project-lock.tla.ts": mutant(
     "task-moves",

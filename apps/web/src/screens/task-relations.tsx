@@ -53,7 +53,10 @@ import { connectivity } from "../connectivity.ts";
 import { projectKeysOf } from "../my-tasks.ts";
 import { useActorNames } from "../names.ts";
 import { problemMessage } from "../problem-message.ts";
-import { usePageCommands } from "../shell/command-host.tsx";
+import {
+  usePageCommands,
+  whenNothingHasFocus,
+} from "../shell/command-host.tsx";
 import { composing } from "../shell-keys.ts";
 import { inTurn } from "../task-writes.ts";
 import { ActorName } from "../ui/actor-name.tsx";
@@ -418,6 +421,27 @@ function RelatedTasks({ task, label }: Listed) {
   );
 }
 
+function keepRelatedFocus(row: HTMLLIElement | null) {
+  if (!row) return;
+  return () => {
+    const link = row.querySelector("a");
+    if (!link || link !== document.activeElement) return;
+    const section = row.closest("section");
+    const links = Array.from(row.parentElement?.querySelectorAll("a") ?? []);
+    const index = links.indexOf(link);
+    const nearby = links
+      .slice(index + 1)
+      .concat(links.slice(0, index).reverse());
+    whenNothingHasFocus(() => {
+      if (row.isConnected || !section?.isConnected) return;
+      const target = nearby.find((item) => item.isConnected) ?? section;
+      const { scrollX, scrollY } = window;
+      target.focus({ preventScroll: true });
+      window.scrollTo(scrollX, scrollY);
+    });
+  };
+}
+
 function RelatedLinks({ task }: { task: TaskDetail }) {
   const queryClient = useQueryClient();
   const offline = useWriteTrigger();
@@ -437,6 +461,7 @@ function RelatedLinks({ task }: { task: TaskDetail }) {
           {items.map((node) => (
             <li
               key={node.id}
+              ref={keepRelatedFocus}
               className="flex items-start gap-1 md:items-center"
             >
               <TaskLink node={node} hideStatus>
