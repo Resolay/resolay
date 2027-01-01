@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { buffer } from "node:stream/consumers";
 import { type ParseArgsConfig, parseArgs } from "node:util";
-import { IdempotencyKey } from "@resolay/schema";
+import { IdempotencyKey, replayNotice } from "@resolay/schema";
 import type { Client, ContractRoute, RequestOptions } from "@resolay/sdk";
 import { z } from "zod";
 
@@ -51,6 +51,13 @@ export const onlyId = (positionals: string[]) => ({
   id: only("ID", positionals),
 });
 
+export function idAndTask(parent: string, positionals: string[]) {
+  const [id, taskId, ...rest] = positionals;
+  if (!taskId || rest.length)
+    throw new UsageError(`Pass ${parent} ID and a task ID.`);
+  return { id, taskId };
+}
+
 export const printableKey = IdempotencyKey.refine(
   (key) => !/[^\x20-\x7e]/.test(key),
   "Use printable ASCII characters in the idempotency key.",
@@ -87,4 +94,17 @@ export async function pageOf<R extends ContractRoute>(
   const onUnreadable = () => unreadableCount++;
   const page = await client.request(route, { ...options, onUnreadable });
   return unreadableCount ? Object.assign({}, page, { unreadableCount }) : page;
+}
+
+export async function savedOnce<R extends ContractRoute>(
+  client: Client,
+  route: R,
+  options: RequestOptions<R>,
+) {
+  let replayed = {};
+  const onReplayed = () => {
+    replayed = { notice: replayNotice };
+  };
+  const saved = await client.request(route, { ...options, onReplayed });
+  return Object.assign({}, saved, replayed);
 }
