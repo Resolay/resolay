@@ -74,6 +74,7 @@ To work on the web app with hot reload, start the server on port 3000 with `RESO
 - Return early for guard conditions, combine branches that do the same work, and remove fallbacks that validated inputs cannot reach.
 - Validate `unknown` inputs at the boundary and use discriminated unions to require the fields each variant needs. For decisions that must handle every variant, ensure a missing variant causes a type error. Use partial projections when omitted cases have a defined meaning.
 - In a refactor, preserve observable behavior and existing test assertions.
+- Do not add a file to the complexity exemptions in `biome.json`. Remove a file from them when its functions meet the limit.
 
 ## Checks that CI runs
 
