@@ -18,9 +18,12 @@ import {
 import { listMilestoneTasks } from "../../db/required-work.ts";
 import type { AppDependencies } from "../app.ts";
 import type { AppEnv } from "../caller.ts";
-import { decodeCursor } from "../pagination.ts";
-import { admitPlanning, answerPlanned, transactPlanned } from "../planning.ts";
-import { problem } from "../problem.ts";
+import {
+  admitPlanning,
+  answerFound,
+  answerPage,
+  writePlanned,
+} from "../planning.ts";
 
 const receipt = Milestone.pick({ id: true });
 
@@ -31,63 +34,54 @@ export function registerMilestoneRoutes(
   const reads = admitPlanning(planning, "read");
   const writes = admitPlanning(planning, "tasks:write");
 
-  app.openapi({ ...listMilestonesRoute, middleware: reads }, async (c) => {
+  app.openapi({ ...listMilestonesRoute, middleware: reads }, (c) => {
     const { id } = c.req.valid("param");
     const { cursor, limit } = c.req.valid("query");
-    const start = decodeCursor(cursor);
-    if (!start.valid) return problem(c, "validation", { errors: start.errors });
-    const planner = c.get("planner");
-    const list = await listMilestones(db, planner, id, start.after, limit);
-    if (!list) return problem(c, "not-found");
-    return c.json(list, 200, { ETag: list.etag });
+    return answerPage(c, cursor, (after) =>
+      listMilestones(db, c.get("planner"), id, after, limit),
+    );
   });
 
-  app.openapi({ ...createMilestoneRoute, middleware: writes }, async (c) => {
+  app.openapi({ ...createMilestoneRoute, middleware: writes }, (c) => {
     const caller = c.get("planner");
     const { id: outcomeId } = c.req.valid("param");
     const sent = { headers: c.req.valid("header"), body: c.req.valid("json") };
-    const run = await transactPlanned(
+    return writePlanned(
       c,
       db,
       sent,
+      201,
       staleMilestones,
       (tx, body, tag) => createMilestone(tx, caller, outcomeId, body, tag),
-    );
-    return answerPlanned(c, run, 201, (saved) =>
-      findMilestone(db, caller, receipt.parse(saved).id),
+      (saved) => findMilestone(db, caller, receipt.parse(saved).id),
     );
   });
 
   app.openapi({ ...getMilestoneRoute, middleware: reads }, async (c) => {
     const { id } = c.req.valid("param");
-    const found = await findMilestone(db, c.get("planner"), id);
-    if (!found) return problem(c, "not-found");
-    return c.json(found, 200, { ETag: found.etag });
+    return answerFound(c, await findMilestone(db, c.get("planner"), id));
   });
 
-  app.openapi({ ...updateMilestoneRoute, middleware: writes }, async (c) => {
+  app.openapi({ ...updateMilestoneRoute, middleware: writes }, (c) => {
     const caller = c.get("planner");
     const { id } = c.req.valid("param");
     const sent = { headers: c.req.valid("header"), body: c.req.valid("json") };
-    const run = await transactPlanned(
+    return writePlanned(
       c,
       db,
       sent,
+      200,
       staleMilestone,
       (tx, body, tag) => updateMilestone(tx, caller, id, body, tag),
+      () => findMilestone(db, caller, id),
     );
-    return answerPlanned(c, run, 200, () => findMilestone(db, caller, id));
   });
 
-  app.openapi({ ...listMilestoneTasksRoute, middleware: reads }, async (c) => {
+  app.openapi({ ...listMilestoneTasksRoute, middleware: reads }, (c) => {
     const { id } = c.req.valid("param");
     const { cursor, ...selection } = c.req.valid("query");
-    const start = decodeCursor(cursor);
-    if (!start.valid) return problem(c, "validation", { errors: start.errors });
-    const { after } = start;
-    const planner = c.get("planner");
-    const work = { ...selection, after };
-    const page = await listMilestoneTasks(db, planner, id, work);
-    return page ? c.json(page, 200) : problem(c, "not-found");
+    return answerPage(c, cursor, (after) =>
+      listMilestoneTasks(db, c.get("planner"), id, { ...selection, after }),
+    );
   });
 }
