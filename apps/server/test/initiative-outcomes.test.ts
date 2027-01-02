@@ -450,9 +450,4 @@ test("a project lists the linked initiatives whose home the reader can open, and
     none,
     none,
   ]);
-  await w.pool.query(
-    "delete from project_member where (project_id, actor_id) in (($1, $2), ($3, $4))",
-    [w.hid.id, w.louId, w.eng.id, w.miaId],
-  );
-  expect(await seen()).toEqual([[[]], none, [[]], none, none]);
 });

@@ -122,7 +122,7 @@ Add `--workspace` to a `view` command for [workspace views](api.md#workspace-vie
 
 `initiative tasks` takes `--bucket` with the name of a count, and `--team` and `--project` with IDs. [Remaining work](api.md#remaining-work) explains the counts and when a list is complete.
 
-`initiative list --linked` lists the initiatives that start in another project and link this one, if you can open that project. `homeOutcomeId` tells where each starts. The `etag` is for a creation in this project and does not cover the linked ones.
+See [linked projects](api.md#link-projects) for what `initiative list --linked` lists.
 
 To withdraw an initiative, pass `{"withdrawn": true}` to `initiative update`, and `{"withdrawn": false}` to reinstate it.
 
