@@ -1184,7 +1184,7 @@ export function createMcpServer(
     "save_workspace_view",
     {
       description:
-        "Create a personal view across your teams, or update the one named by `id` with the `version` you last read. To create, supply `name`. An update changes only the fields you pass: `filter` adds or replaces the conditions it names, `removeFields` removes conditions, and `display` is replaced whole. `viewType` and `timeZone` are only for a new view. Sharing a view, or changing a shared one, is refused here. For people only, pass `personalDisplay` alone to change your own display, or with other fields and `saveTogether` true to save both.",
+        "Create a personal view across your teams, or update the one named by `id` with the `version` you last read. To create, supply `name`. An update changes only the fields you pass: `filter` adds or replaces the conditions it names, `removeFields` removes conditions, and `display` is replaced whole, except that `taskGrouping` `none` without `groupByProject` keeps a grouping by project. To group by project, pass `taskGrouping` `none` with `groupByProject` true. To end that, pass `none` with `groupByProject` false, or another `taskGrouping` alone. The same values group your own display in `personalDisplay`. `viewType` and `timeZone` are only for a new view. Sharing a view, or changing a shared one, is refused here. For people only, pass `personalDisplay` alone to change your own display, or with other fields and `saveTogether` true to save both.",
       inputSchema: z
         .strictObject({
           ...savedViewFields,
