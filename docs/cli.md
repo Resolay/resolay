@@ -68,6 +68,28 @@ These commands call the API with the same variables as [`resolay mcp`](mcp.md#ov
 | `resolay commitment get ID --project ID`    | Prints one commitment.                                                                   |
 | `resolay commitment create --project ID`    | Creates a commitment from JSON on standard input.                                        |
 | `resolay commitment settle ID`              | Settles a commitment for good. Needs `--project ID` and JSON on standard input.          |
+| `resolay task reorder TASK_ID --team KEY`   | Moves a task in the team's manual order. Needs `--before` or `--after`.                  |
+| `resolay task report --since TIME`          | Prints the [task report](api.md#task-report) with counts.                                |
+| `resolay event list`                        | Prints the new comments and hand-offs that concern you.                                  |
+| `resolay comment edit COMMENT`              | Replaces the text of a comment.                                                          |
+| `resolay comment delete COMMENT`            | Deletes a comment.                                                                       |
+| `resolay comment resolve COMMENT`           | Resolves a comment thread. `comment reopen COMMENT` reopens it.                          |
+| `resolay comment react COMMENT`             | Adds your `--emoji EMOJI` to a comment. `--no-active` removes it.                        |
+| `resolay notification list`                 | Lists your inbox.                                                                        |
+| `resolay notification mark ID`              | Marks a notification read or unread, or snoozes it.                                      |
+| `resolay label list`                        | Lists workspace labels. `--team KEY` adds the labels of a team.                          |
+| `resolay label create`                      | Creates a label. Needs `--name TEXT` and `--color COLOR`.                                |
+| `resolay label update LABEL`                | Changes the name, color or group of a label.                                             |
+| `resolay user list`                         | Lists people and agents. `--handle` and `--q` narrow the list.                           |
+| `resolay user get ID`                       | Prints one person or agent.                                                              |
+| `resolay workspace get`                     | Prints the workspace.                                                                    |
+| `resolay template list --team KEY`          | Lists a team's task templates.                                                           |
+| `resolay project create`                    | Creates a project. Needs `--name TEXT` and `--lead-team KEY`.                            |
+| `resolay project update ID`                 | Changes the fields you name. Needs `--if-match VERSION`.                                 |
+| `resolay project updates ID`                | Lists a project's updates, newest first.                                                 |
+| `resolay project post ID`                   | Posts a project update. Needs `--health` and `--body` or `--body-file`.                  |
+| `resolay project edit-post ID UPDATE_ID`    | Edits your project update. Needs `--if-match VERSION`.                                   |
+| `resolay project react ID UPDATE_ID`        | Adds your `--emoji` to a project update. `--no-active` removes it.                       |
 
 `TASK` is an identifier such as `ENG-42` or a task ID. `task list` takes the query parameters of `GET /api/v1/tasks` in the [OpenAPI document](api.md#openapi-document), written like `--updated-after`. `--team KEY` picks a team and `--project ID` a project, or `none` for tasks without one. Repeat `--status-type` for several types. An option that takes one value is refused when you give it twice. `--open`, `--blocked` and `--waiting` also have a negative form such as `--no-open`. This lists the open tasks that are with the caller:
 
@@ -86,7 +108,15 @@ An omitted option changes nothing. `none` clears `--assignee`, `--delegate`, `--
 
 `--description-file`, `--handoff-note-file` and `--body-file` read UTF-8 text from a file, or from standard input with `-`. The shell then expands nothing in it. Empty or blank text is refused, also in `--description`.
 
-Add `--workspace` to a `view` command for [workspace views](api.md#workspace-views), which take no `--team`. Repeat `--state` for several states. `--archived` lists only archived projects. `--time-zone ZONE` sets the zone in which both `project` commands count overdue tasks.
+Add `--workspace` to a `view` command for [workspace views](api.md#workspace-views), which take no `--team`. Repeat `--state` for several states. `--archived` lists only archived projects. `--time-zone ZONE` sets the zone in which `project list` and `project get` count overdue tasks.
+
+`project create` and `project update` take the fields of a [project](api.md#projects-outcomes). `--lead-team KEY` names the lead team, and `--team KEY`, repeated, the participating teams, which include it. `none` clears `--lead`, `--start-on` and `--target-on`, and `--clear-description` clears the description.
+
+`comment edit --if-match TIME` takes the `editedAt` of the comment you last saw, or its `createdAt`, and refuses a comment edited since. A command with no content to answer, such as `comment delete`, prints `{}`.
+
+`event list` and `task report` answer as the `list_events` and `get_task_report` [MCP tools](mcp.md) do. `event list` covers the last 24 hours, or starts at `--since TIME` or `--after SEQ`; pass `nextAfter` as the next `--after`. Its `--limit` takes 1 to 500 and is 50 by default. `task report` takes `--outcome`, `--by`, `--view` with `--no-joined`, and `--include-quiet`.
+
+`notification mark` takes `--read`, `--no-read` and `--snoozed-until-at TIME`, or `none` to end a snooze. Only people have notifications. `task reorder` takes task IDs, and `--before none` moves the task last.
 
 `initiative create` and `initiative update` need `--idempotency-key KEY` and `--if-match ETAG`, quotes included: the `etag` of the whole `initiative list` answer to create, and of the initiative to update. The JSON has the fields of an [initiative](api.md#initiatives), which everyone who can open the project sees. A `notice` in the answer means that an earlier request with the same key saved it, and it may have changed since.
 
@@ -125,4 +155,4 @@ Reading needs the `read` scope, comments need `comments:write` and other writes 
 | 1    | Nothing          | One line of JSON with a `title`. A server's refusal prints its [problem](api.md#errors). |
 | 2    | Nothing          | Text that says what to fix. The CLI sent no request.                                     |
 
-`"result":"unknown"` in an error means the change may have been saved, and the CLI does not try again. This follows a lost answer, a `408`, a `5xx`, or `409 idempotency-key-in-use` while an earlier request with that key still runs. Repeat a create, a `commitment settle`, a `task update`, an `initiative update`, a `milestone update`, `include`, `exclude`, `link` or `unlink` with the same key and input within 24 hours, and it is saved only once. Without `--idempotency-key`, every run of a task or comment command is a new write. Before you repeat a `view update`, get the view again. A `412` error for a view or a task carries the current `version`, and `retryAfterSeconds` says how long to wait when the server gives a time.
+`"result":"unknown"` in an error means the change may have been saved, and the CLI does not try again. This follows a lost answer, a `408`, a `5xx`, or `409 idempotency-key-in-use` while an earlier request with that key still runs. Repeat a create, a `project post`, a `commitment settle`, a `task update`, an `initiative update`, a `milestone update`, `include`, `exclude`, `link` or `unlink` with the same key and input within 24 hours, and it is saved only once. `label create` takes no `--idempotency-key`: when its answer is lost, list the labels before you create again. Without `--idempotency-key`, every run of a task or comment command is a new write. Before you repeat a `view update` or another command that takes no key, read the item again. A `412` error for a view, a task or a project carries the current `version`, and `retryAfterSeconds` says how long to wait when the server gives a time.
