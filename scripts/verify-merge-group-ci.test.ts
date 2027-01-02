@@ -14,9 +14,23 @@ import { expect, onTestFinished, test } from "vitest";
 import { parse } from "yaml";
 
 const scripts = fileURLToPath(new URL(".", import.meta.url));
-const ci: Record<string, { needs?: string | string[] }> = parse(
-  readFileSync(join(scripts, "../.github/workflows/ci.yml"), "utf8"),
-).jobs;
+type Job = {
+  needs?: string | string[];
+  uses?: string;
+  steps?: { uses?: string }[];
+};
+const jobsOf = (workflow: string): Record<string, Job> =>
+  parse(readFileSync(join(scripts, "..", workflow), "utf8")).jobs;
+const mainWorkflow = ".github/workflows/main.yml";
+const ci = jobsOf(".github/workflows/ci.yml");
+const filesOfCIOnMain = [
+  mainWorkflow,
+  ...[jobsOf(mainWorkflow).ci, ...Object.values(ci)]
+    .flatMap((job) => [job, ...(job?.steps ?? [])])
+    .flatMap((step) =>
+      step?.uses?.startsWith("./") ? step.uses.slice(2) : [],
+    ),
+];
 const needed = Object.values(ci).flatMap(({ needs = [] }) => needs);
 const jobsThatNothingNeeds = Object.keys(ci).filter(
   (job) => !needed.includes(job),
@@ -161,6 +175,14 @@ test("CI is skipped for a commit whose jobs all passed in the merge queue", () =
   expect(result.text).toMatch(/^::notice::.* in merge queue run 123\.$/m);
 });
 
+test("CI is skipped when only a workflow that CI on main does not use changed", () => {
+  const result = pushed([
+    parent,
+    { ".github/workflows/steadiness.yml": "name: Changed\n" },
+  ]).verify();
+  expect(result).toMatchObject(verified);
+});
+
 test("the run and its jobs are found on any page", () => {
   const { run, jobs, verify } = pushed();
   const other = run({ id: 7, run_number: 9, path: ".github/workflows/x.yml" });
@@ -294,14 +316,10 @@ test.each(["RUNS_EXIT", "JOBS_EXIT"])(
 test.each([
   { kind: "a re-run", env: { GITHUB_RUN_ATTEMPT: "2" } },
   { kind: "a commit without a parent", commits: [parent] },
-  {
-    kind: "a changed workflow",
-    commits: [parent, { ".github/workflows/ci.yml": "name: Changed\n" }],
-  },
-  {
-    kind: "a new workflow",
-    commits: [parent, { ".github/workflows/new.yml": "name: New\n" }],
-  },
+  ...filesOfCIOnMain.map((file) => ({
+    kind: `a changed ${file}`,
+    commits: [parent, { [file]: "name: Changed\n" }],
+  })),
   {
     kind: "a changed version",
     commits: [parent, { "package.json": version("0.6.0") }],
