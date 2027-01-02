@@ -5,12 +5,12 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { expect, onTestFinished } from "vitest";
+import { expect, inject, onTestFinished } from "vitest";
 
 export const source = "--conditions=@resolay/source";
 export const at = (path: string) =>
   fileURLToPath(new URL(path, import.meta.url));
-const resolay = [source, at("../../../packages/cli/src/main.ts")];
+const resolay = inject("resolayCli");
 export function clientsOf(
   url: string,
   token: string,
@@ -18,7 +18,7 @@ export function clientsOf(
 ) {
   const env = { RESOLAY_URL: url, RESOLAY_TOKEN: token };
   const cli = async (args: string[], input?: object) => {
-    const child = spawn(process.execPath, [...resolay, resource, ...args], {
+    const child = spawn(process.execPath, [resolay, resource, ...args], {
       env,
     });
     child.stdin.end(JSON.stringify(input));
@@ -35,7 +35,7 @@ export function clientsOf(
       endpoint === "stdio"
         ? new StdioClientTransport({
             command: process.execPath,
-            args: [...resolay, "mcp"],
+            args: [resolay, "mcp"],
             env,
             stderr: "pipe",
           })

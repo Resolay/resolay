@@ -44,7 +44,7 @@ These commands call the API with the same variables as [`resolay mcp`](mcp.md#ov
 | `resolay project get ID`                    | Prints one project.                                                                      |
 | `resolay team list`                         | Lists the teams you have joined.                                                         |
 | `resolay team get KEY`                      | Prints one team. A key it used before also works.                                        |
-| `resolay initiative list --project ID`      | Lists a project's initiatives. Add `--withdrawn` for the withdrawn ones.                 |
+| `resolay initiative list --project ID`      | Lists a project's initiatives. `--withdrawn` and `--linked` list other ones.             |
 | `resolay initiative get ID`                 | Prints one initiative.                                                                   |
 | `resolay initiative tasks ID`               | Prints the counts and a page of the tasks that an initiative requires.                   |
 | `resolay initiative task ID TASK_ID`        | Prints a task and its place in an initiative.                                            |
@@ -122,6 +122,8 @@ Add `--workspace` to a `view` command for [workspace views](api.md#workspace-vie
 
 `initiative tasks` takes `--bucket` with the name of a count, and `--team` and `--project` with IDs. [Remaining work](api.md#remaining-work) explains the counts and when a list is complete.
 
+See [linked projects](api.md#link-projects) for what `initiative list --linked` lists.
+
 To withdraw an initiative, pass `{"withdrawn": true}` to `initiative update`, and `{"withdrawn": false}` to reinstate it.
 
 `initiative include` and `initiative exclude` need `--idempotency-key KEY` and `--if-match ETAG`, with the `etag` that `initiative task` prints. See [what can be changed](api.md#change-what-an-initiative-requires). `initiative link` and `initiative unlink` take the same options, with the `etag` that `initiative project` prints. See [linked projects](api.md#link-projects).
@@ -147,7 +149,7 @@ echo '{"name":"Now"}' | resolay view update "$VIEW_ID" --if-match 1
 
 The JSON has the fields of [team views](api.md#saved-views) or [workspace views](api.md#workspace-views). A workspace view has no `teamId`. Its `filter` changes only the conditions you name, while a team view's `filter` is replaced whole.
 
-Reading needs the `read` scope, comments need `comments:write` and other writes need `tasks:write`. As [over MCP](mcp.md#administrative-access), a key with `admin` acts as an ordinary member: it reaches only joined teams, and cannot share a workspace view or change a shared one. Only people can set `personalDisplay`.
+Reading needs the `read` scope, comments need `comments:write` and other writes need `tasks:write`. As [over MCP](mcp.md#administrative-access), a key with `admin` acts as an ordinary member: it reaches only joined teams, and cannot share a workspace view or change a shared one. Only people can set `personalDisplay`, alone or [with other fields and `saveTogether`](api.md#saved-views).
 
 | Exit | stdout           | stderr                                                                                   |
 | ---- | ---------------- | ---------------------------------------------------------------------------------------- |

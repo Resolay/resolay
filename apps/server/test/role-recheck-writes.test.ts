@@ -1,9 +1,10 @@
 import { ChatIntegration, Label, LabelGroup, User } from "@resolay/schema";
 import { sql } from "drizzle-orm";
-import { expect, test } from "vitest";
+import { beforeAll, expect, test } from "vitest";
 import { database } from "../src/db/client.ts";
 import { newEvent, transactWithEvents } from "../src/events/log.ts";
-import { type Credentials, send } from "./client.ts";
+import { appFor, type Credentials, send } from "./client.ts";
+import { closePool, createDatabase } from "./database.ts";
 import { requestDuringChange } from "./during-lock.ts";
 import { fakeSamlIdp } from "./fake-saml-idp.ts";
 import {
@@ -62,7 +63,7 @@ const writtenTables = [
   "event",
 ];
 
-async function setup(joining = false) {
+async function prepare() {
   const workspace = await setUpWorkspace();
   const owner = await person(workspace, "owner");
   const eve = await addUser(workspace, "eve", "admin");
@@ -140,8 +141,26 @@ async function setup(joining = false) {
   await act(workspace, workspace.admin, "PATCH", "/api/v1/workspace", {
     teamCreation: "admins",
   });
+  await closePool(workspace.pool);
+  return { workspace, eve, fixtures };
+}
+
+let prepared: Awaited<ReturnType<typeof prepare>>;
+beforeAll(async () => {
+  prepared = await prepare();
+}, 30000);
+
+async function setup(joining = false) {
+  const { eve, fixtures } = prepared;
+  const copy = await createDatabase(prepared.workspace);
+  const workspace = { ...prepared.workspace, ...copy, app: appFor(copy) };
   if (joining)
-    await act(workspace, as, "DELETE", `/api/v1/teams/LEAD/members/${eve.id}`);
+    await act(
+      workspace,
+      eve.credentials,
+      "DELETE",
+      `/api/v1/teams/LEAD/members/${eve.id}`,
+    );
   const stored = async () => {
     const { rows } = await workspace.pool.query(
       writtenTables

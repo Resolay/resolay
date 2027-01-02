@@ -118,6 +118,7 @@ export function keepPlanDraft<Draft = Partial<PlanDraft>>(
   );
 }
 
+type PlanFilter = "withdrawn" | "linked";
 export type ShownPlans = { rows: Planned[]; etag: string };
 
 export function nullWhenSuspended(error: unknown): null {
@@ -143,7 +144,7 @@ export async function readAll<Row>(
 async function readPlans(
   kind: PlanKind,
   home: OutcomeId,
-  withdrawn: boolean,
+  filter: PlanFilter | undefined,
   signal: AbortSignal,
 ): Promise<ShownPlans> {
   return readAll<Planned>((cursor) =>
@@ -152,7 +153,8 @@ async function readPlans(
       query: {
         limit: 200,
         cursor,
-        ...(withdrawn && { withdrawn: "true" as const }),
+        ...(filter === "withdrawn" && { withdrawn: "true" as const }),
+        ...(filter === "linked" && { linked: "true" as const }),
       },
       signal,
     }),
@@ -163,14 +165,14 @@ export const plansQuery = (
   person: ActorId,
   kind: PlanKind,
   home: OutcomeId,
-  withdrawn = false,
+  filter?: PlanFilter,
 ) =>
   queryOptions({
-    queryKey: [`${kind}s`, person, "list", home, withdrawn],
+    queryKey: [`${kind}s`, person, "list", home, filter ?? "own"],
     staleTime: 0,
     refetchOnWindowFocus: "always",
     queryFn: async ({ client, signal }) => {
-      const shown = await readPlans(kind, home, withdrawn, signal).catch(
+      const shown = await readPlans(kind, home, filter, signal).catch(
         nullWhenSuspended,
       );
       if (shown === null)
