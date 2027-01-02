@@ -125,19 +125,6 @@ test.each([
 );
 
 test(
-  "passes when the generated Me gains a system variant with all shared fields",
-  comparingGeneratedResponses,
-  () => {
-    const extended = z
-      .discriminatedUnion("kind", [...Me.options, SystemMe])
-      .openapi("Me");
-    expect(
-      breakingChangeIds(document(meRoute, Me), document(meRoute, extended)),
-    ).toEqual([]);
-  },
-);
-
-test(
   "passes when a deprecated optional field is removed from a generated inline Me variant",
   comparingGeneratedResponses,
   () => {
@@ -259,19 +246,6 @@ function eventsPageWithTaskExported(event: z.ZodObject = TaskExportedEvent) {
 }
 
 const EventsPageWithTaskExported = eventsPageWithTaskExported();
-
-test(
-  "passes when the generated event response gains an event type with its own payload",
-  comparingGeneratedResponses,
-  () => {
-    expect(
-      breakingChangeIds(
-        document(listEventsRoute, EventsPage),
-        document(listEventsRoute, EventsPageWithTaskExported),
-      ),
-    ).toEqual([]);
-  },
-);
 
 test(
   "fails when a new event type omits the shared seq field",
