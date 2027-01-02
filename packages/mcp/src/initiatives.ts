@@ -14,6 +14,7 @@ import { z } from "zod";
 import {
   type Answer,
   plannedWrite,
+  type Read,
   type Register,
   writeInput,
 } from "./planned-writes.ts";
@@ -40,12 +41,13 @@ const NewInitiative = CreateInitiative.extend({
 
 export function registerInitiativeTools(
   register: Register<keyof typeof initiativeToolScopes>,
+  read: Read<keyof typeof initiativeToolScopes>,
   answer: Answer,
   invalid: (error: z.ZodError) => CallToolResult,
   client: Client,
   signal: AbortSignal,
 ): void {
-  register(
+  read(
     "list_initiatives",
     {
       description: `List the initiatives of a home project, newest first. Pass \`withdrawn: true\` for the withdrawn ones, which are left out otherwise. Pass the \`etag\` of the answer to save_initiative.`,
@@ -55,26 +57,22 @@ export function registerInitiativeTools(
         withdrawn: z.boolean().default(false),
       }),
     },
-    ({ outcomeId: id, withdrawn, ...page }) =>
-      answer(() =>
-        client.request(listInitiativesRoute, {
-          params: { id },
-          query: { ...page, withdrawn: withdrawn ? "true" : "false" },
-          signal,
-        }),
-      ),
+    ({ outcomeId: id, withdrawn, ...page }, signal) =>
+      client.request(listInitiativesRoute, {
+        params: { id },
+        query: { ...page, withdrawn: withdrawn ? "true" : "false" },
+        signal,
+      }),
   );
 
-  register(
+  read(
     "get_initiative",
     {
       description: "Get an initiative by its ID.",
       inputSchema: z.strictObject({ id: InitiativeId }),
     },
-    ({ id }) =>
-      answer(() =>
-        client.request(getInitiativeRoute, { params: { id }, signal }),
-      ),
+    ({ id }, signal) =>
+      client.request(getInitiativeRoute, { params: { id }, signal }),
   );
 
   register(
@@ -109,28 +107,3 @@ export function registerInitiativeTools(
     },
   );
 }
-
-export const initiativeTemplates = (client: Client) => [
-  {
-    kind: "outcomes",
-    suffix: "/initiatives",
-    label: "Initiatives of a Project",
-    description:
-      "The first 200 initiatives of a home project, newest first. Withdrawn ones are left out.",
-    id: OutcomeId,
-    read: (id: string, signal: AbortSignal) =>
-      client.request(listInitiativesRoute, {
-        params: { id },
-        query: { limit: 200 },
-        signal,
-      }),
-  },
-  {
-    kind: "initiatives",
-    label: "Initiative",
-    description: "The name, goal, owner and target date of an initiative.",
-    id: InitiativeId,
-    read: (id: string, signal: AbortSignal) =>
-      client.request(getInitiativeRoute, { params: { id }, signal }),
-  },
-];

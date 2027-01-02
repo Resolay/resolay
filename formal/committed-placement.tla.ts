@@ -8,7 +8,7 @@ type Placements = {
 };
 
 const mutation = {};
-const options = { eager: false, original: true, ...mutation };
+const options = { eager: false, ...mutation };
 
 let task: Snapshot = { team: "A", project: "P", linkedQ: true };
 let saved: Placements = { hiddenInitiative: null, excludedMilestone: null };
@@ -27,7 +27,7 @@ function pick(seen: Snapshot[], initiative: boolean, prior: Pair | null) {
 }
 
 function capture(previous: Placements, from: Snapshot, to: Snapshot) {
-  const seen = options.original ? [to, from] : [to];
+  const seen = [to, from];
   return {
     hiddenInitiative: pick(seen, true, previous.hiddenInitiative),
     excludedMilestone: pick(seen, false, previous.excludedMilestone),

@@ -562,6 +562,9 @@ test("closing Find in comments returns to the end of a long discussion", async (
     activity(page).getByRole("button", { name: "Show 28 earlier entries" }),
   ).toBeVisible();
   await expect(activity(page).getByRole("article")).toHaveCount(32);
+  await expect(activity(page).getByRole("article").last()).toContainText(
+    "Confirm heliotrope",
+  );
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   await expect(activity(page).getByRole("article").last()).toBeInViewport();
   const actions = page.getByRole("button", { name: "Task actions" });

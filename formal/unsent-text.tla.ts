@@ -12,9 +12,7 @@ const unsentTextOptions = {
   keepKey: true,
   keepLost: true,
   firstOfTheLine: true,
-  forgetForOthers: true,
   namePerson: true,
-  askAfterADay: true,
   ...mutation,
 };
 
@@ -60,10 +58,7 @@ export const sendText = (at: 0 | 1, place: 0 | 1) => {
   if (!entry || tab.awaited !== null || requests.length === maxRequests) return;
   if (unsentTextOptions.firstOfTheLine && place > 0) return;
   const old = requests.slice(0, forgotten.requests);
-  if (
-    unsentTextOptions.askAfterADay &&
-    old.some(({ key }) => key === entry.key)
-  ) {
+  if (old.some(({ key }) => key === entry.key)) {
     tab.line = tab.line.filter(({ key }) => key !== entry.key);
     undecided.push(entry.text);
     return;
@@ -128,7 +123,7 @@ export const noticeOther = (at: 0 | 1) => {
   if (tab.person === signedIn) return;
   tab.person = signedIn;
   tab.awaited = null;
-  if (unsentTextOptions.forgetForOthers) tab.line = [];
+  tab.line = [];
 };
 
 export const noTextIsSavedTwice = () =>
