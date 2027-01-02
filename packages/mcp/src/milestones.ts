@@ -17,6 +17,7 @@ import { z } from "zod";
 import {
   type Answer,
   plannedWrite,
+  type Read,
   type Register,
   writeInput,
 } from "./planned-writes.ts";
@@ -38,15 +39,16 @@ const NewMilestone = CreateMilestone.extend({
 
 export function registerMilestoneTools(
   register: Register<keyof typeof milestoneToolScopes>,
+  read: Read<keyof typeof milestoneToolScopes>,
   answer: Answer,
   invalid: (error: z.ZodError) => CallToolResult,
   client: Client,
   signal: AbortSignal,
   listTasks: (
     options: RequestOptions<typeof listMilestoneTasksRoute>,
-  ) => Promise<CallToolResult>,
+  ) => Promise<Record<string, unknown>>,
 ): void {
-  register(
+  read(
     "list_milestones",
     {
       description: `List the milestones of a project, newest first. Pass the \`etag\` of the answer to save_milestone.`,
@@ -55,22 +57,18 @@ export function registerMilestoneTools(
         ...listMilestonesRoute.request.query.shape,
       }),
     },
-    ({ outcomeId: id, ...query }) =>
-      answer(() =>
-        client.request(listMilestonesRoute, { params: { id }, query, signal }),
-      ),
+    ({ outcomeId: id, ...query }, signal) =>
+      client.request(listMilestonesRoute, { params: { id }, query, signal }),
   );
 
-  register(
+  read(
     "get_milestone",
     {
       description: "Get a milestone by its ID.",
       inputSchema: z.strictObject({ id: MilestoneId }),
     },
-    ({ id }) =>
-      answer(() =>
-        client.request(getMilestoneRoute, { params: { id }, signal }),
-      ),
+    ({ id }, signal) =>
+      client.request(getMilestoneRoute, { params: { id }, signal }),
   );
 
   register(
@@ -104,7 +102,7 @@ export function registerMilestoneTools(
     },
   );
 
-  register(
+  read(
     "list_milestone_tasks",
     {
       description: `List the tasks that a milestone requires, with the counts of the whole milestone. Pass \`bucket\` to get the tasks behind one count. To see what is left, read both \`remaining\` and \`needsReview\`. ${visibleWorkNotice} ${requiredWorkPagesNotice}`,
@@ -115,43 +113,7 @@ export function registerMilestoneTools(
         ...listMilestoneTasksRoute.request.query.shape,
       }),
     },
-    ({ milestoneId: id, ...query }) => listTasks({ params: { id }, query }),
+    ({ milestoneId: id, ...query }, signal) =>
+      listTasks({ params: { id }, query, signal }),
   );
 }
-
-export const milestoneTemplates = (client: Client) => [
-  {
-    kind: "outcomes",
-    suffix: "/milestones",
-    label: "Milestones of a Project",
-    description: "The first 200 milestones of a project, newest first.",
-    id: OutcomeId,
-    read: (id: string, signal: AbortSignal) =>
-      client.request(listMilestonesRoute, {
-        params: { id },
-        query: { limit: 200 },
-        signal,
-      }),
-  },
-  {
-    kind: "milestones",
-    label: "Milestone",
-    description: "The name and target date of a milestone.",
-    id: MilestoneId,
-    read: (id: string, signal: AbortSignal) =>
-      client.request(getMilestoneRoute, { params: { id }, signal }),
-  },
-  {
-    kind: "milestones",
-    suffix: "/tasks",
-    label: "Tasks of a milestone",
-    description: `The first 200 required tasks. ${visibleWorkNotice} ${requiredWorkPagesNotice}`,
-    id: MilestoneId,
-    read: (id: string, signal: AbortSignal) =>
-      client.request(listMilestoneTasksRoute, {
-        params: { id },
-        query: { limit: 200 },
-        signal,
-      }),
-  },
-];

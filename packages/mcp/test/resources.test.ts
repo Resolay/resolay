@@ -219,7 +219,6 @@ test("a resource URI is checked before any request and reads like a missing one"
     "resolay://views/%2e%2e",
     `resolay://views/../outcomes/${id}`,
     `resolay://views/${id}/`,
-    `resolay://views/${id}?limit=1`,
     `resolay://views/${id}#top`,
     `resolay://projects/${id}`,
     `resolay://teams/${id}`,
@@ -233,7 +232,38 @@ test("a resource URI is checked before any request and reads like a missing one"
     "",
   ])
     expect(await refusalOf(mcp.readResource({ uri })), uri).toEqual(missing);
+  for (const query of ["limit=1", "include=graph"]) {
+    const uri = `resolay://views/${id}?${query}`;
+    expect(await refusalOf(mcp.readResource({ uri }))).toMatchObject({
+      code: -32602,
+      message: expect.stringContaining("This resource takes no query."),
+    });
+  }
   expect(requests()).toHaveLength(1);
+});
+
+test("a query reaches the API as the reading tool sends it", async () => {
+  const { mcp, requests } = await connect({
+    "/api/v1/tasks?limit=200&sort=-updatedAt&archived=false": () => page([]),
+    "/api/v1/tasks?limit=2&statusType=started&statusType=completed&sort=-updatedAt&archived=false&rowContext=false":
+      () => page([]),
+  });
+  for (const uri of [
+    "resolay://tasks",
+    "resolay://tasks?limit=2&statusType=started,completed&rowContext=false",
+  ])
+    await mcp.readResource({ uri });
+  const wrong = [
+    "limit=true",
+    "limit=1&limit=2",
+    "rowContext=yes",
+    "priority=",
+  ];
+  for (const query of wrong)
+    expect(
+      await refusalOf(mcp.readResource({ uri: `resolay://tasks?${query}` })),
+    ).toMatchObject({ code: -32602 });
+  expect(requests()).toHaveLength(2);
 });
 
 test("any other API refusal keeps its problem", async () => {
