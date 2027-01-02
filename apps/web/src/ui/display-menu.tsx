@@ -263,7 +263,10 @@ function OrderingChoices({
   );
 }
 
-export function OrderMenu({ display, onChange }: OrderingProps) {
+export function OrderMenu({
+  display,
+  onChange,
+}: OrderingProps & { display: Display }) {
   const [open, setOpen] = useState(false);
   useShellKeys((key, event) => {
     if (key !== "display") return;
@@ -278,6 +281,12 @@ export function OrderMenu({ display, onChange }: OrderingProps) {
           display={display}
           onChange={onChange}
           choices={displayViews.allTasks.choices.viewOrdering}
+        />
+        <ChoiceGroup
+          label="Completed tasks"
+          value={display.showCompletedTasks}
+          choices={displayViews.myTasks.choices.showCompletedTasks ?? []}
+          onChoose={(showCompletedTasks) => onChange({ showCompletedTasks })}
         />
       </MenuContent>
     </Menu>

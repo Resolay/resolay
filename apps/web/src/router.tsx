@@ -363,6 +363,10 @@ const workspaceViewsRoute = createRoute({
     ...(search.filter !== undefined && { filter: search.filter }),
     ...(search.draft !== undefined && { draft: search.draft }),
     ...(search.order !== undefined && { order: search.order }),
+    completed:
+      search.completed === "all" || search.completed === "none"
+        ? search.completed
+        : undefined,
   }),
   component: lazyRouteComponent(async () => {
     const { WorkspaceViews } = await import("./screens/workspace-views.tsx");
