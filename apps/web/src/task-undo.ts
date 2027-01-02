@@ -42,12 +42,7 @@ export function undoOf(
   const isRelation = field === "related" || field === "removeRelated";
   const relationRef =
     isRelation && typeof change === "object" ? change[field]?.[0] : undefined;
-  const value = (task: ListedTask) =>
-    field === "labelIds"
-      ? [...task.labelIds].sort().join()
-      : isRelation
-        ? ""
-        : task[field];
+  const labels = (task: Task) => [...task.labelIds].sort().join();
   const session = captureSession(client);
   const key = idempotencyKey();
   let left: Written[] = [];
@@ -95,13 +90,13 @@ export function undoOf(
     waiting: "pending",
     onlineOnly: field === "duplicateOf" || isRelation,
     settled: sent.then((written) => {
-      left = written.filter(({ before, saved }) =>
-        isRelation
-          ? Boolean(relationRef)
-          : field === "duplicateOf" && typeof change === "object"
-            ? before.duplicateOf !== change.duplicateOf
-            : value(before) !== value(saved),
-      );
+      left = written.filter(({ before, saved }) => {
+        if (isRelation) return Boolean(relationRef);
+        if (field === "duplicateOf")
+          return typeof change === "object" && before[field] !== change[field];
+        if (field === "labelIds") return labels(before) !== labels(saved);
+        return before[field] !== saved[field];
+      });
       undo.waiting = left[0] ? undefined : "refused";
       undo.task = left[0]?.saved ?? undo.task;
       if (field === archive && !left[1]) undo.archivedTask = left[0]?.saved.id;
