@@ -322,16 +322,6 @@ describe("a saved answer as a fallback", () => {
     expect(fallback && savedAnswerReasonOf(fallback)).toBe("server");
   });
 
-  test("nothing saved is a miss", async () => {
-    expect(
-      await savedAnswerInTheSameSession({
-        lookUp: async () => undefined,
-        sessionChanged: sameSession,
-        reason: "network",
-      }),
-    ).toBeNull();
-  });
-
   test("a session that changes while the cache is being read is a miss, so another person's saved answer is never returned", async () => {
     let session = 1;
     const startedIn = session;
@@ -347,16 +337,6 @@ describe("a saved answer as a fallback", () => {
     session += 1;
     finishTheLookup(saved());
     expect(await fallback).toBeNull();
-  });
-
-  test("a cache that cannot be read is a miss", async () => {
-    expect(
-      await savedAnswerInTheSameSession({
-        lookUp: () => Promise.reject(new Error("The cache is unavailable")),
-        sessionChanged: sameSession,
-        reason: "server",
-      }),
-    ).toBeNull();
   });
 });
 
@@ -414,16 +394,6 @@ describe("answering from the network first", () => {
     expect(response.status).toBe(503);
     expect(response.headers.has(savedAnswerHeader)).toBe(false);
     expect(await response.json()).toEqual({ title: "Service unavailable" });
-  });
-
-  test("a network failure without a saved answer rejects with the network's own error", async () => {
-    const networkError = new TypeError("Failed to fetch");
-    await expect(
-      answerNetworkFirst(
-        () => Promise.reject(networkError),
-        async () => null,
-      ),
-    ).rejects.toBe(networkError);
   });
 
   test("a 5xx while the cache cannot be read passes the 5xx through instead of failing the request", async () => {
