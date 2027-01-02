@@ -369,7 +369,7 @@ const workspaceDisplay = z
       .default("statusType"),
     groupByProject: z.boolean().optional().openapi({
       description:
-        "`true` groups by project when `taskGrouping` is `none`. It has no effect with another `taskGrouping`.",
+        "With `taskGrouping` `none`, `true` groups by project and `false` does not. `none` without this field keeps a grouping by project. Without `taskGrouping`, or as `true` with another one, it returns `400`.",
     }),
     showCompletedTasks: z.enum(["all", "none"]).default("all"),
   })
@@ -394,11 +394,24 @@ export const WorkspaceView = SavedView.omit({ teamId: true })
   .openapi("WorkspaceView");
 export type WorkspaceView = z.infer<typeof WorkspaceView>;
 
+const namesWholeGrouping = (d: {
+  taskGrouping?: string | undefined;
+  groupByProject?: boolean | undefined;
+}) =>
+  d.groupByProject
+    ? d.taskGrouping === "none"
+    : d.groupByProject === undefined || d.taskGrouping !== undefined;
+const partialGrouping = {
+  path: ["groupByProject"],
+  message: "Send it with `taskGrouping`, and `true` only with `none`.",
+};
 const createWorkspace = CreateView.omit({ teamId: true })
   .extend({
     viewType: z.literal("allTasks").default("allTasks"),
     filter: WorkspaceViewFilter.default([]),
-    display: workspaceDisplay.default(workspaceDisplay.parse({})),
+    display: workspaceDisplay
+      .refine(namesWholeGrouping, partialGrouping)
+      .default(workspaceDisplay.parse({})),
   })
   .openapi("CreateWorkspaceView");
 export type CreateWorkspaceView = z.infer<typeof createWorkspace>;
@@ -409,8 +422,12 @@ const updateWorkspace = writable
     removeFields: z
       .array(z.enum([...workspaceFields, "team", "statusType"]))
       .optional(),
-    display: workspaceDisplay.optional(),
-    personalDisplay: personal.optional(),
+    display: workspaceDisplay
+      .refine(namesWholeGrouping, partialGrouping)
+      .optional(),
+    personalDisplay: personal
+      .refine(namesWholeGrouping, partialGrouping)
+      .optional(),
     saveTogether,
   })
   .openapi("UpdateWorkspaceView");

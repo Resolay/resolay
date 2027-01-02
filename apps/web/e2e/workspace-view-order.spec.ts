@@ -430,4 +430,29 @@ test("a grouping adds a second page to its groups and is saved", async ({
     expect("groupByProject" in display).toBe(name === "Project");
     expect(personalDisplay).toEqual({});
   }
+
+  const byProject = { taskGrouping: "none", groupByProject: true } as const;
+  const { version, display } = await stored();
+  await reader.api.request(updateWorkspaceViewRoute, {
+    params: { id },
+    headers: { "if-match": `"${version}"` },
+    body: {
+      display: { ...display, taskGrouping: "none", groupByProject: false },
+      personalDisplay: byProject,
+      saveTogether: true,
+    },
+  });
+  await page.reload();
+  await expect(headings(page)).toHaveText([/^No project/]);
+  await expect(button(page, "Save")).toHaveCount(0);
+  await grouping(page, "Status type").click();
+  await button(page, "Save for me").click();
+  await expect(button(page, "Save for me")).toHaveCount(0);
+  await grouping(page, "Project").click();
+  await button(page, "Save").click();
+  await expect(button(page, "Save")).toHaveCount(0);
+  expect(await stored()).toMatchObject({
+    display: byProject,
+    personalDisplay: {},
+  });
 });

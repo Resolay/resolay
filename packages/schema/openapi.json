@@ -19234,7 +19234,7 @@
               },
               "groupByProject": {
                 "type": "boolean",
-                "description": "`true` groups by project when `taskGrouping` is `none`. It has no effect with another `taskGrouping`."
+                "description": "With `taskGrouping` `none`, `true` groups by project and `false` does not. `none` without this field keeps a grouping by project. Without `taskGrouping`, or as `true` with another one, it returns `400`."
               },
               "showCompletedTasks": {
                 "type": "string",
@@ -19318,7 +19318,7 @@
               },
               "groupByProject": {
                 "type": "boolean",
-                "description": "`true` groups by project when `taskGrouping` is `none`. It has no effect with another `taskGrouping`."
+                "description": "With `taskGrouping` `none`, `true` groups by project and `false` does not. `none` without this field keeps a grouping by project. Without `taskGrouping`, or as `true` with another one, it returns `400`."
               },
               "showCompletedTasks": {
                 "type": "string",
@@ -19468,7 +19468,7 @@
               },
               "groupByProject": {
                 "type": "boolean",
-                "description": "`true` groups by project when `taskGrouping` is `none`. It has no effect with another `taskGrouping`."
+                "description": "With `taskGrouping` `none`, `true` groups by project and `false` does not. `none` without this field keeps a grouping by project. Without `taskGrouping`, or as `true` with another one, it returns `400`."
               },
               "showCompletedTasks": {
                 "type": "string",
@@ -19605,7 +19605,7 @@
               },
               "groupByProject": {
                 "type": "boolean",
-                "description": "`true` groups by project when `taskGrouping` is `none`. It has no effect with another `taskGrouping`."
+                "description": "With `taskGrouping` `none`, `true` groups by project and `false` does not. `none` without this field keeps a grouping by project. Without `taskGrouping`, or as `true` with another one, it returns `400`."
               },
               "showCompletedTasks": {
                 "type": "string",
@@ -19711,7 +19711,7 @@
               },
               "groupByProject": {
                 "type": "boolean",
-                "description": "`true` groups by project when `taskGrouping` is `none`. It has no effect with another `taskGrouping`."
+                "description": "With `taskGrouping` `none`, `true` groups by project and `false` does not. `none` without this field keeps a grouping by project. Without `taskGrouping`, or as `true` with another one, it returns `400`."
               },
               "showCompletedTasks": {
                 "type": "string",

@@ -246,7 +246,7 @@ async function forReader(db: Queryable, caller: Caller, view: View) {
   if (!("teamId" in view))
     return WorkspaceView.parse({
       ...view,
-      personalDisplay: row?.preferences ?? {},
+      personalDisplay: ownChoices(row?.preferences),
     });
   const personalDisplay = acceptedPreferences(view.viewType, row?.preferences);
   return SavedView.parse({ ...view, personalDisplay });
@@ -259,6 +259,18 @@ type Display = View["display"] & {
 };
 const groupsByProject = (d: Pick<Display, "taskGrouping" | "groupByProject">) =>
   d.taskGrouping === "none" && !!d.groupByProject;
+function ownChoices({ groupByProject, ...own }: Display = {}): Display {
+  return own.taskGrouping === "none"
+    ? { ...own, groupByProject: !!groupByProject }
+    : own;
+}
+function keepProject<T extends Display>(choice: T, current: Display): T {
+  const unmarked =
+    choice.taskGrouping === "none" && choice.groupByProject === undefined;
+  return unmarked && groupsByProject(current)
+    ? { ...choice, groupByProject: true }
+    : choice;
+}
 const orderOf = (d: Display) =>
   d.orderManually
     ? "manual"
@@ -485,6 +497,7 @@ export async function updateView(
     patch.filter = [...next.values()];
   }
   if (patch.display) {
+    patch.display = keepProject(patch.display, before.display);
     const display = {
       orderReversed: false,
       ...optionalDefaults,
@@ -497,10 +510,8 @@ export async function updateView(
     const key = ownDisplay(id, userId);
     const [old] = await tx.delete(viewDisplay).where(key).returning();
     const next = { display: patch.display ?? before.display };
-    const own =
-      !row.projectId && personalDisplay?.taskGrouping === "none"
-        ? { groupByProject: false, ...personalDisplay }
-        : personalDisplay;
+    const current = { ...before.display, ...ownChoices(old?.preferences) };
+    const own = personalDisplay && keepProject(personalDisplay, current);
     const preferences = choices(next, own, old?.preferences);
     if (Object.keys(preferences).length)
       await tx.insert(viewDisplay).values({ viewId: id, userId, preferences });

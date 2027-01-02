@@ -284,7 +284,7 @@ test("a grouping by project and every other grouping replace each other as one c
   for (const [version, grouping] of [
     team,
     byProject,
-    { taskGrouping: "none" },
+    noGrouping,
     byProject,
   ].entries()) {
     const saved = await save(grouping, version + 1);
@@ -302,6 +302,102 @@ test("a grouping by project and every other grouping replace each other as one c
   expect(seen).not.toHaveProperty("personalDisplay");
   for (const body of [{ display: byProject }, { personalDisplay: byProject }])
     expect((await agent.edit(id, body, 5)).status).toBe(403);
+});
+
+test("own choices from an older server keep one grouping from one source", async () => {
+  const w = await setUpWorkspace();
+  const user = await addUser(w, "reader");
+  const owner = asReader(w, w.admin);
+  const reader = asReader(w, user.credentials);
+  const extra = { fieldPriority: false };
+  const groupByProject = true;
+  for (const [display, left, answered] of [
+    [byProject, { taskGrouping: "none" }, noGrouping],
+    [byProject, { groupByProject }, {}],
+    [{ taskGrouping: "none" }, { groupByProject }, {}],
+    [
+      byProject,
+      { taskGrouping: "team", groupByProject },
+      { taskGrouping: "team" },
+    ],
+  ] as const) {
+    const { id } = view(await owner.create({ display, shared: true }), 201);
+    await w.pool.query("INSERT INTO view_display VALUES ($1, $2, $3)", [
+      id,
+      user.id,
+      { ...left, ...extra },
+    ]);
+    const mine = { ...answered, ...extra };
+    expect(view(await reader.get(`${path}/${id}`)).personalDisplay).toEqual(
+      mine,
+    );
+    expect(
+      view(await reader.edit(id, { personalDisplay: order })).personalDisplay,
+    ).toEqual({ ...mine, ...order });
+  }
+});
+
+test("a client that does not know the grouping by project keeps it, and false ends it", async () => {
+  const w = await setUpWorkspace();
+  const owner = asReader(w, w.admin);
+  const made = view(
+    await owner.create({ display: byProject, shared: true }),
+    201,
+  );
+  const { id } = made;
+  const { groupByProject: _, ...known } = made.display;
+  const own = { fieldPriority: false, taskGrouping: "team" };
+  const choose = async (personalDisplay: object, version: number) =>
+    view(await owner.edit(id, { personalDisplay }, version)).personalDisplay;
+  await choose(own, 1);
+
+  const same = view(await owner.edit(id, { display: known }));
+  expect(same).toMatchObject({ version: 1, display: byProject });
+  expect(same.personalDisplay).toEqual(own);
+  const ordered = {
+    display: { ...known, ...order, orderReversed: true },
+    personalDisplay: { ...order, orderReversed: true },
+    saveTogether: true,
+  };
+  const saved = view(await owner.edit(id, ordered));
+  expect(saved).toMatchObject({ version: 2, display: byProject });
+  expect(saved.display.viewOrdering).toBe("dateCreated");
+  expect(saved.personalDisplay).toEqual(own);
+
+  const team = { ...known, taskGrouping: "team" };
+  expect(view(await owner.edit(id, { display: team }, 2)).version).toBe(3);
+  await choose(byProject, 3);
+  const echoed = { taskGrouping: "none", ...order };
+  expect(await choose(echoed, 3)).toEqual({ ...byProject, ...order });
+  expect(await choose(noGrouping, 3)).toEqual({ ...noGrouping, ...order });
+  expect(await choose(echoed, 3)).toEqual({ ...noGrouping, ...order });
+
+  await owner.edit(id, { display: { ...known, ...byProject } }, 3);
+  const ended = view(
+    await owner.edit(id, { display: { ...known, ...noGrouping } }, 4),
+  );
+  expect(ended.version).toBe(5);
+  expect(!!ended.display.groupByProject).toBe(false);
+});
+
+test("a grouping by project without its other half is refused and changes nothing", async () => {
+  const w = await setUpWorkspace();
+  const owner = asReader(w, w.admin);
+  const { id } = view(await owner.create(), 201);
+  const own = { taskGrouping: "priority", fieldPriority: false };
+  const before = view(await owner.edit(id, { personalDisplay: own }));
+  expect(before.personalDisplay).toEqual(own);
+  const mixed = { taskGrouping: "team", groupByProject: true };
+  for (const body of [
+    { personalDisplay: { groupByProject: true } },
+    { personalDisplay: { groupByProject: false } },
+    { personalDisplay: mixed },
+    { display: { groupByProject: true } },
+    { display: mixed },
+  ])
+    expect((await owner.edit(id, body)).status).toBe(400);
+  expect((await owner.create({ display: mixed })).status).toBe(400);
+  expect(view(await owner.get(`${path}/${id}`))).toEqual(before);
 });
 
 test("two people who save different groupings at once do not mix them", async () => {
