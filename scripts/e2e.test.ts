@@ -382,6 +382,7 @@ test("a run uses a private network, the available CPUs and its own container ID"
     `run --name resolay-e2e-${id} --label resolay.e2e.run=${id} --network resolay-e2e-${id}`,
   );
   expect(calls).toContain("--cpus 2");
+  expect(calls).toContain("--env E2E_ADD_CHANGED --env E2E_ADDED_SPECS");
   expect(calls).toContain('index .Config.Labels "resolay.e2e.run"');
   expect(calls).toContain(`cp abc:/home/pwuser/results/. test-results/${id}`);
   expect(calls).toContain("rm --force --volumes abc");

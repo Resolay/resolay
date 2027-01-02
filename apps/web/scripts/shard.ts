@@ -64,10 +64,10 @@ export default class Shard implements Reporter {
     const names = new Set(
       suite.allTests().flatMap((test) => [caseLine(test), test.titlePath()[2]]),
     );
-    for (const line of this.listed)
+    const { E2E_ADD_CHANGED, E2E_DELAY_LINES, E2E_DELAY_SEED } = process.env;
+    for (const line of E2E_ADD_CHANGED === "true" ? this.listed : [])
       if (!names.has(line))
         this.problems.push(`No browser test was found for ${line}`);
-    const { E2E_DELAY_LINES, E2E_DELAY_SEED } = process.env;
     if (E2E_DELAY_LINES && E2E_DELAY_SEED) {
       const ranges: [string, number, number][] = JSON.parse(E2E_DELAY_LINES);
       const files = Map.groupBy(suite.allTests(), (test) => test.location.file);

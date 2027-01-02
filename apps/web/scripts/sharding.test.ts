@@ -16,7 +16,11 @@ const pullRequestLines = readFileSync(resolve(web, pullRequestList), "utf8")
   .trim()
   .split("\n");
 
-async function browserCatalog(parts: number, options: string[]) {
+async function browserCatalog(
+  parts: number,
+  options: string[],
+  { projects = ["first run", "workspace"], ci = true } = {},
+) {
   const { stdout } = await promisify(execFile)(
     process.execPath,
     [
@@ -24,8 +28,7 @@ async function browserCatalog(parts: number, options: string[]) {
       resolve(root, "node_modules/@playwright/test/cli.js"),
       "test",
       "--list",
-      "--project=first run",
-      "--project=workspace",
+      ...projects.map((project) => `--project=${project}`),
       "--reporter=./scripts/test-fixtures/shard-catalog.ts",
       `--shard=1/${parts * 2}`,
       ...options,
@@ -33,7 +36,11 @@ async function browserCatalog(parts: number, options: string[]) {
     {
       cwd: web,
       maxBuffer: 16 * 1024 ** 2,
-      env: { ...process.env, E2E_PART: `1/${parts}` },
+      env: {
+        ...process.env,
+        E2E_ADD_CHANGED: String(ci),
+        E2E_PART: `1/${parts}`,
+      },
       timeout: 90_000,
     },
   );
@@ -141,6 +148,28 @@ test.concurrent("a list fails the run when a changed file is joined to its last 
   ]);
   expect(end).toEqual({ status: "failed" });
 }, 100_000);
+
+test.concurrent.each([
+  ["a local run", false, undefined],
+  ["CI", true, { status: "failed" }],
+])(
+  "in %s, the list with only the workspace project ends with %o",
+  async (_, ci, end) => {
+    const run = await browserCatalog(1, [`--test-list=${pullRequestList}`], {
+      projects: ["workspace"],
+      ci,
+    });
+    expect(run.end).toEqual(end);
+    expect(
+      linesOf(
+        run.catalog.filter(({ project }) => project !== "workspace setup"),
+      ),
+    ).toEqual(
+      pullRequestLines.filter((line) => line.startsWith("[workspace]")).sort(),
+    );
+  },
+  100_000,
+);
 
 const reported = (path: string[]) => ({ titlePath: () => ["", ...path] });
 

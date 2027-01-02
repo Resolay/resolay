@@ -192,6 +192,6 @@ else
 fi
 launch network create --internal "$network" >/dev/null
 launch run --name "$container" --label "resolay.e2e.run=$run" --network "$network" --init --shm-size 1g \
-  --cpus "$cpus" --memory "${E2E_MEMORY:-4g}" --env CI --env RESOLAY_RUN_PLACES=0 --env E2E_SHARDS --env E2E_PART --env E2E_ADDED_SPECS --env E2E_DELAY_SEED --env E2E_DELAY_LINES \
+  --cpus "$cpus" --memory "${E2E_MEMORY:-4g}" --env CI --env RESOLAY_RUN_PLACES=0 --env E2E_SHARDS --env E2E_PART --env E2E_ADD_CHANGED --env E2E_ADDED_SPECS --env E2E_DELAY_SEED --env E2E_DELAY_LINES \
   --env "E2E_COMMIT=$(git rev-parse HEAD 2>/dev/null || echo unknown)" --env "E2E_REPORTS=${E2E_REPORT_DIR:+1}" \
   "${runtime[@]}" "$image" /home/pwuser/resolay/docker/e2e.sh "$@"
