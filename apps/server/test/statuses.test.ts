@@ -177,6 +177,58 @@ describe("statuses", () => {
     ).toBe(201);
   });
 
+  test.each([
+    {
+      failure: "a taken name",
+      index: null,
+      expected: {
+        status: 409,
+        body: { type: "urn:resolay:problem:name-taken" },
+      },
+    },
+    {
+      failure: "another unique violation",
+      index: "CREATE UNIQUE INDEX one_color ON status (project_id, color)",
+      expected: {
+        status: 500,
+        body: { type: "urn:resolay:problem:internal" },
+      },
+    },
+  ])(
+    "$failure in a status write leaves the order and the events as they were",
+    async ({ index, expected }) => {
+      const workspace = await setUpWorkspace();
+      await createProject(workspace, workspace.admin, "ENG");
+      await workspace.pool.query(
+        "UPDATE status SET color = '#00000' || position",
+      );
+      if (index) await workspace.pool.query(index);
+      const before = await statuses(workspace, "ENG");
+      const last = await lastSeq(workspace);
+      const todo = await named(workspace, "ENG", "Todo");
+      const done = await named(workspace, "ENG", "Done");
+      const body = {
+        name: index ? "Review" : todo.name,
+        color: todo.color,
+        position: 0,
+      };
+      for (const [method, path, sentBody] of [
+        ["POST", "projects/ENG/statuses", { ...body, type: "started" }],
+        ["POST", "teams/ENG/statuses", { ...body, type: "started" }],
+        ["PATCH", `statuses/${done.id}`, body],
+      ] as const) {
+        expect(
+          await send(workspace.app, method, `/api/v1/${path}`, {
+            as: workspace.admin,
+            body: sentBody,
+          }),
+        ).toMatchObject(expected);
+        expect(await statuses(workspace, "ENG")).toEqual(before);
+        expect(await lastSeq(workspace)).toBe(last);
+      }
+    },
+  );
+
   test("a delete names another status of the same project to receive the tasks", async () => {
     const workspace = await setUpWorkspace();
     await createProject(workspace, workspace.admin, "ENG");
