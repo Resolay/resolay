@@ -628,6 +628,42 @@ test("a grouping by project waits for the names and offers another try", async (
   await expect(headings(page)).toHaveText([/^Beacon/]);
 });
 
+test("project groups keep their names and order when the names cannot be read again", async ({
+  page,
+}) => {
+  const { reader, view, ids } = await seedProjects(
+    ["In beacon", "In anchor", "Loose"],
+    [
+      ["Beacon", [0]],
+      ["Anchor", [1]],
+      ["Retired", []],
+    ],
+  );
+  const [, , retired] = ids;
+  if (!retired) throw new Error("The projects are missing.");
+  const { id, version } = await view({ layout: "list", ...byProject });
+  await reader.api.request(updateWorkspaceViewRoute, {
+    params: { id },
+    headers: { "if-match": `"${version}"` },
+    body: {
+      filter: [{ field: "project", operator: "isNot", values: [retired] }],
+    },
+  });
+  await page.clock.install();
+  await openSignedIn(page, reader.api, `/views/${id}`);
+  const groups = [/^Anchor\s*1$/, /^Beacon\s*1$/, /^No project\s*1$/];
+  await expect(headings(page)).toHaveText(groups);
+  const condition = page.getByRole("main").getByText(/^(Retired|…)$/);
+  await expect(condition).toHaveText("Retired");
+  await page.route("**/api/v1/outcomes?*", (route) =>
+    route.fulfill({ status: 503 }),
+  );
+  await page.clock.fastForward(30_000);
+  await expect(condition).toHaveText("…", { timeout: 15_000 });
+  await expect(headings(page)).toHaveText(groups);
+  await shows(page, "In anchor", "In beacon", "Loose");
+});
+
 test("a grouping by project pages, is saved and copied, and a person returns to it", async ({
   page,
 }) => {

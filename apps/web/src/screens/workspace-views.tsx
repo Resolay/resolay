@@ -905,7 +905,6 @@ function WorkspaceFilters({
         timeZone={timeZone}
         display={display}
         projectLists={projectLists}
-        projectNames={choices.project}
       />
     </>
   );
@@ -1150,14 +1149,12 @@ function WorkspaceTasks({
   teams,
   display,
   projectLists,
-  projectNames,
   ...filtered
 }: {
   search: WorkspaceSearch;
   teams: Project[];
   display: Display;
-  projectLists: UseQueryResult<object>[];
-  projectNames: (readonly [string, string])[];
+  projectLists: UseQueryResult<{ id: string; name: string }[]>[];
   preview?: WorkspaceViewFilter | undefined;
   view?: WorkspaceView | undefined;
   timeZone: string;
@@ -1271,7 +1268,15 @@ function WorkspaceTasks({
           heading: { kind: "text", label: `${key} · ${name}` } as const,
           rows: rows.filter(({ task }) => task.projectId === id),
         }));
-    if (group === "project") return groupByProject(rows, new Map(projectNames));
+    if (group === "project")
+      return groupByProject(
+        rows,
+        new Map(
+          projectLists.flatMap(({ data = [] }) =>
+            data.map(({ id, name }) => [id, name] as const),
+          ),
+        ),
+      );
     return groupRows(rows, group, {
       statuses: [],
       activityDate: localActivityDate,
