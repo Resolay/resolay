@@ -7,7 +7,7 @@ on:
   workflow_call:
     inputs:
       full:
-        description: Also run the other browsers, the acceptance screens, changed browser tests with delayed responses, and every upgrade
+        description: Also run every browser test, the other browsers, the acceptance screens, changed browser tests with delayed responses, and every upgrade
         type: boolean
         default: false
 
@@ -113,8 +113,8 @@ jobs:
       fail-fast: false
       matrix:
         tests: [workspace]
-        part: [1, 2, 3, 4, 5]
-        parts: [5]
+        part: ${{ fromJSON(inputs.full && '[1, 2, 3, 4, 5]' || '[1, 2]') }}
+        parts: ${{ fromJSON(inputs.full && '[5]' || '[2]') }}
         projects: ['--project="first run" --project=workspace']
         include: >-
           ${{ fromJSON(inputs.full && '[
@@ -142,7 +142,7 @@ jobs:
           E2E_SHARDS: "2"
           E2E_DELAY_CHANGED: ${{ inputs.full && matrix.tests == 'workspace' && matrix.part <= 3 }}
           E2E_PART: ${{ matrix.part }}/${{ matrix.parts }}
-        run: exec scripts/e2e.sh ${{ matrix.projects }} ${{ !inputs.full && '--grep-invert=@full' || '' }}
+        run: exec scripts/e2e.sh ${{ matrix.projects }} ${{ !inputs.full && '--test-list=e2e/pull-request.txt' || '' }}
       - uses: actions/upload-artifact@v7
         if: failure() && !cancelled() && steps.e2e.outputs.results != ''
         with:
@@ -166,7 +166,7 @@ jobs:
       - env:
           RESULT: ${{ needs.e2e-parts.result }}
           PASSED: ${{ toJSON(needs.e2e-parts.outputs) }}
-          PARTS: ${{ inputs.full && 8 || 5 }}
+          PARTS: ${{ inputs.full && 8 || 2 }}
         run: test "$RESULT $(jq '[.[] | select(. == "1")] | length' <<< "$PASSED")" = "success $PARTS"
 
   image:

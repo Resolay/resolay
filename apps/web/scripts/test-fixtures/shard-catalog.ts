@@ -8,11 +8,12 @@ export default class Catalog implements Reporter {
   async preprocess({ config, suite, testRun }: Plan) {
     const describe = (test: TestCase) => ({
       id: test.id,
+      name: test.titlePath().slice(2).join(" › "),
       project: test.parent.project()?.name,
     });
     const catalog = suite.allTests().map(describe);
     const lanes = [];
-    const total = 10;
+    const total = config.shard?.total ?? 1;
     const reporter = new Shard();
     for (let current = 1; current <= total; current++) {
       const excluded = new Set<TestCase>();
