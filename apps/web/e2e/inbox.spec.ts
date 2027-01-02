@@ -1610,10 +1610,16 @@ test("Shift+Backspace archives the read notifications and keeps the unread ones"
   await row("Sign the vendor contract").focus();
   await page.keyboard.press("u");
   await expect(row("Sign the vendor contract")).not.toContainText("Unread");
+  const archived = answered(
+    page,
+    "POST",
+    /^\/api\/v1\/notifications\/archive-read$/,
+  );
   await page.keyboard.press("Shift+Backspace");
   await expect(row("Sign the vendor contract")).toHaveCount(0);
   await expect(row("Plan the offsite")).toContainText("Unread");
 
+  expect((await archived).status()).toBe(200);
   await page.reload();
   await expect(row("Plan the offsite")).toContainText("Unread");
   await expect(row("Sign the vendor contract")).toHaveCount(0);
