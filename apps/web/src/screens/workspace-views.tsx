@@ -110,6 +110,7 @@ export type WorkspaceSearch = {
   filter?: unknown;
   draft?: unknown;
   order?: unknown;
+  completed?: Display["showCompletedTasks"] | undefined;
 };
 
 declare module "@tanstack/react-router" {
@@ -122,6 +123,10 @@ const savedFrom = (
   state: { __TSR_key?: string; filterSave?: string },
   entry: string | undefined,
 ) => !!entry && [state.__TSR_key, state.filterSave].includes(entry);
+
+const savingState =
+  (saving: string | undefined) => (state: Parameters<typeof savedFrom>[0]) =>
+    saving && savedFrom(state, saving) ? { filterSave: saving } : {};
 
 const viewChoices =
   "flex min-w-0 flex-wrap items-center gap-1 rounded-md border border-line bg-surface p-0.5";
@@ -150,10 +155,7 @@ function viewLink(
       params={{ id }}
       className={headerLink}
       search={search}
-      state={(state) => {
-        if (chosen) return state;
-        return saving && savedFrom(state, saving) ? { filterSave: saving } : {};
-      }}
+      state={(state) => (chosen ? state : savingState(saving)(state))}
       activeOptions={{ exact: true }}
     >
       {label}
@@ -455,6 +457,8 @@ function WorkspaceFilters({
   const router = useRouter();
   const cache = useQueryClient();
   const id = view?.id;
+  const write = useWorkspaceWrite(id);
+  const saving = write.isPending ? write.variables.entry : undefined;
   const go = (
     search: WorkspaceSearch | ((latest: WorkspaceSearch) => WorkspaceSearch),
     replace = false,
@@ -466,9 +470,9 @@ function WorkspaceFilters({
       search,
       replace,
       resetScroll: false,
+      state: savingState(saving),
     });
   const { data: me } = useQuery(meQuery);
-  const write = useWorkspaceWrite(id);
   const favorite = useFavoriteChange("new-workspace-view");
   const sent = write.variables?.body;
   const refused =
@@ -503,16 +507,28 @@ function WorkspaceFilters({
     ...sharedDisplay,
     ...view?.personalDisplay,
   } as Display;
-  const display = { ...savedDisplay, ...readWorkspaceOrder(search.order) };
+  const display = {
+    ...savedDisplay,
+    ...readWorkspaceOrder(search.order),
+    ...(search.completed && { showCompletedTasks: search.completed }),
+  };
+  const completed = display.showCompletedTasks;
+  const completedChanged = completed !== savedDisplay.showCompletedTasks;
   const ordered = displaySort(display) !== displaySort(savedDisplay);
-  const changed = ordered || regrouped;
-  const chooseOrder = (changes: Partial<Display>) => {
-    if (write.isPending) return;
+  const changed = ordered || regrouped || completedChanged;
+  const chooseDisplay = (changes: Partial<Display>) => {
     const next = { ...display, ...changes };
+    if (write.isPending && displaySort(next) !== displaySort(display)) return;
+    const shown = next.showCompletedTasks;
+    const asSaved = shown === savedDisplay.showCompletedTasks;
     const unchanged = displaySort(next) === displaySort(savedDisplay);
     void go(
-      { ...search, order: unchanged ? undefined : workspaceOrderOf(next) },
-      !!search.order,
+      {
+        ...search,
+        completed: asSaved && !write.isPending ? undefined : shown,
+        order: unchanged ? undefined : workspaceOrderOf(next),
+      },
+      !!search.order && shown === completed,
     );
   };
   const [labelTeams, setLabelTeams] = useState<ProjectKey[]>();
@@ -620,6 +636,7 @@ function WorkspaceFilters({
             display: {
               layout,
               taskGrouping: group,
+              showCompletedTasks: completed,
               ...shownFields(display),
               ...workspaceOrderOf(display),
             },
@@ -656,11 +673,13 @@ function WorkspaceFilters({
       ? {
           ...(ordered && workspaceOrderOf(display)),
           ...(regrouped && { taskGrouping: group }),
+          ...(completedChanged && { showCompletedTasks: completed }),
         }
       : undefined;
     const sharedAlready =
       (!ordered || displaySort(display) === displaySort(sharedDisplay)) &&
-      (!regrouped || group === sharedGroup);
+      (!regrouped || group === sharedGroup) &&
+      (!completedChanged || completed === sharedDisplay.showCompletedTasks);
     const body = {
       ...(draft &&
         filtered && {
@@ -700,11 +719,13 @@ function WorkspaceFilters({
           const dropDraft =
             !!savedDraft && JSON.stringify(kept.data) === savedDraft;
           const dropGroup = regrouped && latest.search.group === search.group;
+          const dropCompleted =
+            completedChanged && latest.search.completed === search.completed;
           if (
             session === currentSession() &&
             latest.pathname === pathname &&
             savedFrom(latest.state, entry) &&
-            (dropDraft || ordered || dropGroup)
+            (dropDraft || ordered || dropGroup || dropCompleted)
           )
             void go(
               (at) => ({
@@ -712,6 +733,7 @@ function WorkspaceFilters({
                 ...(dropDraft && { draft: undefined }),
                 ...(ordered && { order: undefined }),
                 ...(dropGroup && { group: undefined }),
+                ...(dropCompleted && { completed: undefined }),
               }),
               true,
             );
@@ -726,7 +748,7 @@ function WorkspaceFilters({
         search={search}
         id={id}
         {...(view && { view })}
-        saving={write.isPending ? write.variables.entry : undefined}
+        saving={saving}
         titleControl={<WorkspaceViewMenu view={view} />}
         controls={
           <>
@@ -756,7 +778,7 @@ function WorkspaceFilters({
               allowText={!fixed.some(({ field }) => field === "text")}
               saved
             />
-            <OrderMenu display={display} onChange={chooseOrder} />
+            <OrderMenu display={display} onChange={chooseDisplay} />
           </>
         }
       />
@@ -798,6 +820,7 @@ function WorkspaceFilters({
                   draft: undefined,
                   order: undefined,
                   group: undefined,
+                  completed: undefined,
                 })
               }
             >
@@ -1007,6 +1030,10 @@ const unknownAnswer = (error: unknown) =>
   error instanceof SyntaxError ||
   (isProblem(error) && error.status === 422);
 
+const openTypes = statusTypeGroups
+  .map(({ type }) => type)
+  .filter((type) => !isClosed(type));
+
 function useColumn(
   scope: string,
   read: {
@@ -1016,9 +1043,9 @@ function useColumn(
     order: ReturnType<typeof displaySort>;
   },
   enabled: boolean,
-  statusType?: StatusType,
+  statusType?: StatusType | StatusType[],
 ) {
-  const finished = statusType && isClosed(statusType);
+  const finished = typeof statusType === "string" && isClosed(statusType);
   const sort =
     read.order === "priority" && finished ? "-finishedAt" : read.order;
   return useInfiniteQuery({
@@ -1086,16 +1113,20 @@ function WorkspaceTasks({
   const read = { ...filtered, order: displaySort(display) };
   const group = search.group ?? "statusType";
   const split = group !== "statusType";
+  const all = display.showCompletedTasks === "all";
   const columns = {
     triage: useColumn(scope, read, !split, "triage"),
     backlog: useColumn(scope, read, !split, "backlog"),
     unstarted: useColumn(scope, read, !split, "unstarted"),
     started: useColumn(scope, read, !split, "started"),
-    completed: useColumn(scope, read, !split, "completed"),
-    canceled: useColumn(scope, read, !split, "canceled"),
+    completed: useColumn(scope, read, !split && all, "completed"),
+    canceled: useColumn(scope, read, !split && all, "canceled"),
   };
-  const oneStream = useColumn(scope, read, split);
-  const streams = split ? [oneStream] : Object.values(columns);
+  const types = (Object.keys(columns) as StatusType[]).filter(
+    (type) => all || !isClosed(type),
+  );
+  const oneStream = useColumn(scope, read, split, all ? undefined : openTypes);
+  const streams = split ? [oneStream] : types.map((type) => columns[type]);
   const people = useQuery(everyActorQuery);
   const names = group === "assignee" ? [people] : [];
   const { data: me } = useQuery(meQuery);
@@ -1116,7 +1147,7 @@ function WorkspaceTasks({
     ),
     statuses.flatMap(({ data }) => data ?? []),
     me?.id,
-  );
+  ).filter(({ status }) => all || !status || !isClosed(status.type));
   const { announce } = useCommandHost();
   const undo = useContext(UndoNotice);
   const forget = useEffectEvent(() => undo?.forgetScope(scope));
@@ -1210,7 +1241,7 @@ function WorkspaceTasks({
             ? `Loaded ${each.rows.length}`
             : each.rows.length,
         }))
-    : Object.keys(columns)
+    : types
         .flatMap((key) => statusTypeGroups.filter(({ type }) => type === key))
         .toSorted((a, b) => rank(b.type) - rank(a.type))
         .map(({ type, label }) => {
