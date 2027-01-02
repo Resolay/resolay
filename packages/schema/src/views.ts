@@ -405,13 +405,24 @@ const partialGrouping = {
   path: ["groupByProject"],
   message: "Send it with `taskGrouping`, and `true` only with `none`.",
 };
+const defaultGrouping = workspaceDisplay.shape.taskGrouping.parse(undefined);
+const wholeDisplay = workspaceDisplay
+  .extend({
+    taskGrouping: workspaceDisplay.shape.taskGrouping
+      .unwrap()
+      .optional()
+      .meta({ default: defaultGrouping }),
+  })
+  .refine(namesWholeGrouping, partialGrouping)
+  .transform(({ taskGrouping = defaultGrouping, ...choices }) => ({
+    ...choices,
+    taskGrouping,
+  }));
 const createWorkspace = CreateView.omit({ teamId: true })
   .extend({
     viewType: z.literal("allTasks").default("allTasks"),
     filter: WorkspaceViewFilter.default([]),
-    display: workspaceDisplay
-      .refine(namesWholeGrouping, partialGrouping)
-      .default(workspaceDisplay.parse({})),
+    display: wholeDisplay.default(workspaceDisplay.parse({})),
   })
   .openapi("CreateWorkspaceView");
 export type CreateWorkspaceView = z.infer<typeof createWorkspace>;
@@ -422,9 +433,7 @@ const updateWorkspace = writable
     removeFields: z
       .array(z.enum([...workspaceFields, "team", "statusType"]))
       .optional(),
-    display: workspaceDisplay
-      .refine(namesWholeGrouping, partialGrouping)
-      .optional(),
+    display: wholeDisplay.optional(),
     personalDisplay: personal
       .refine(namesWholeGrouping, partialGrouping)
       .optional(),

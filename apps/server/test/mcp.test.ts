@@ -1187,6 +1187,16 @@ describe("the MCP server", () => {
     const workspaceView = { name: "All", filter, display };
     const wide = await save("save_workspace_view", workspaceView);
     expect(wide).toMatchObject(workspaceView);
+    for (const groupByProject of [true, false])
+      for (const part of ["display", "personalDisplay"]) {
+        const refused = await call(mcp, "save_workspace_view", {
+          id: wide.id,
+          version: 1,
+          [part]: { groupByProject },
+        });
+        expect(refused.isError, part).toBe(true);
+        expect(JSON.stringify(refused.content)).toContain("groupByProject");
+      }
     const change = { version: 1, filter: [is("priority", "2")] };
     expect((await save("save_view", { id: own.id, ...change })).filter).toEqual(
       change.filter,

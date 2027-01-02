@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import {
   Favorite,
@@ -380,24 +381,87 @@ test("a client that does not know the grouping by project keeps it, and false en
   expect(!!ended.display.groupByProject).toBe(false);
 });
 
-test("a grouping by project without its other half is refused and changes nothing", async () => {
+const team = { taskGrouping: "team" };
+const unmarked = { taskGrouping: "none" };
+const refusedGroupings = [
+  { groupByProject: true },
+  { groupByProject: false },
+  { ...team, groupByProject: true },
+];
+const wholeGroupings = [
+  [{}, { taskGrouping: "statusType" }, { taskGrouping: "statusType" }],
+  [unmarked, byProject, noGrouping],
+  [byProject, byProject, byProject],
+  [noGrouping, noGrouping, noGrouping],
+  [team, team, team],
+  [{ ...team, groupByProject: false }, team, team],
+] as const;
+
+test("a display is saved only with a whole grouping, and a refusal changes nothing", async () => {
   const w = await setUpWorkspace();
   const owner = asReader(w, w.admin);
-  const { id } = view(await owner.create(), 201);
-  const own = { taskGrouping: "priority", fieldPriority: false };
-  const before = view(await owner.edit(id, { personalDisplay: own }));
-  expect(before.personalDisplay).toEqual(own);
-  const mixed = { taskGrouping: "team", groupByProject: true };
-  for (const body of [
-    { personalDisplay: { groupByProject: true } },
-    { personalDisplay: { groupByProject: false } },
-    { personalDisplay: mixed },
-    { display: { groupByProject: true } },
-    { display: mixed },
-  ])
-    expect((await owner.edit(id, body)).status).toBe(400);
-  expect((await owner.create({ display: mixed })).status).toBe(400);
-  expect(view(await owner.get(`${path}/${id}`))).toEqual(before);
+  const shown = { layout: "list", fieldPriority: false };
+  const own = { taskGrouping: "priority", fieldLabels: false };
+  const marked = (display: { groupByProject?: boolean | undefined }) => ({
+    ...display,
+    groupByProject: !!display.groupByProject,
+  });
+  const start = async (grouping: object) => {
+    const display = { ...shown, ...grouping };
+    const { id } = view(await owner.create({ display }), 201);
+    const before = view(await owner.edit(id, { personalDisplay: own }));
+    expect(before.personalDisplay).toEqual(own);
+    return before;
+  };
+  for (const [at, grouping] of [byProject, team].entries()) {
+    const kept = await start(grouping);
+    const read = async () => (await owner.get(`${path}/${kept.id}`)).body;
+    const before = await read();
+    for (const sent of refusedGroupings)
+      for (const body of [
+        { display: sent },
+        { display: { ...shown, ...sent } },
+        { display: sent, personalDisplay: order, saveTogether: true },
+        { personalDisplay: sent },
+        { personalDisplay: { ...order, ...sent } },
+      ]) {
+        const refused = await owner.edit(kept.id, body);
+        expect(refused.status, JSON.stringify(body)).toBe(400);
+        expect(await read()).toEqual(before);
+      }
+    for (const [sent, ...results] of wholeGroupings) {
+      const { id, display } = await start(grouping);
+      const saved = view(
+        await owner.edit(id, { display: { ...shown, ...sent } }),
+      );
+      const next = marked({
+        ...display,
+        groupByProject: false,
+        ...results[at],
+      });
+      const same = isDeepStrictEqual(next, marked(display));
+      expect(marked(saved.display), JSON.stringify(sent)).toEqual(next);
+      expect(saved.version).toBe(same ? 1 : 2);
+      expect(saved.personalDisplay).toEqual(same ? own : {});
+    }
+  }
+  const all = (await owner.get(path)).body;
+  for (const display of refusedGroupings)
+    expect((await owner.create({ display })).status).toBe(400);
+  expect((await owner.get(path)).body).toEqual(all);
+});
+
+test("a display without a grouping fills in every option that it leaves out", async () => {
+  const w = await setUpWorkspace();
+  const owner = asReader(w, w.admin);
+  const standard = view(await owner.create(), 201).display;
+  const display = { ...byProject, layout: "list", fieldLabels: false };
+  const { id } = view(await owner.create({ display }), 201);
+  view(await owner.edit(id, { personalDisplay: team }));
+  const partial = { fieldPriority: false };
+  const saved = view(await owner.edit(id, { display: partial }));
+  expect(saved.display).toEqual({ ...standard, ...partial });
+  expect(saved.personalDisplay).toEqual({});
 });
 
 test("two people who save different groupings at once do not mix them", async () => {
