@@ -72,10 +72,7 @@ import { loadTask, TaskScreen } from "./screens/task.tsx";
 import { loadProject, loadTeam, ProjectScreen } from "./screens/team.tsx";
 import { TeamsScreen } from "./screens/teams.tsx";
 import { ViewsScreen } from "./screens/views.tsx";
-import {
-  type WorkspaceSearch,
-  WorkspaceViews,
-} from "./screens/workspace-views.tsx";
+import type { WorkspaceSearch } from "./screens/workspace-views.tsx";
 import { settings, settingsScreen } from "./settings-chunk.tsx";
 import { AppShell } from "./shell/app-shell.tsx";
 import {
@@ -367,12 +364,17 @@ const workspaceViewsRoute = createRoute({
     ...(search.draft !== undefined && { draft: search.draft }),
     ...(search.order !== undefined && { order: search.order }),
   }),
-  component: () => (
-    <WorkspaceViews
-      search={workspaceViewsRoute.useSearch()}
-      id={workspaceViewsRoute.useParams().id}
-    />
-  ),
+  component: lazyRouteComponent(async () => {
+    const { WorkspaceViews } = await import("./screens/workspace-views.tsx");
+    return {
+      default: () => (
+        <WorkspaceViews
+          search={workspaceViewsRoute.useSearch()}
+          id={workspaceViewsRoute.useParams().id}
+        />
+      ),
+    };
+  }),
 });
 
 const outcomesRoute = createRoute({
