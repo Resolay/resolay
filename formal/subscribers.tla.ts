@@ -8,7 +8,6 @@ type Subscribe = {
 const mutation = {};
 const subscribeOptions = {
   trustAccountBeforeWait: false,
-  decideByFreeRead: false,
   ...mutation,
 };
 
@@ -47,8 +46,10 @@ export const decide = () => {
   if (!subscribe || subscribe.member === null || subscribe.admitted !== null) {
     return;
   }
-  const member = subscribeOptions.decideByFreeRead ? joined : subscribe.member;
-  subscribe = { ...subscribe, admitted: subscribe.active && member };
+  subscribe = {
+    ...subscribe,
+    admitted: subscribe.active && subscribe.member,
+  };
 };
 
 export const commitSubscribe = () => {

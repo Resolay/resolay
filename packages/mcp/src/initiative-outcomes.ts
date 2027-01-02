@@ -11,6 +11,7 @@ import { z } from "zod";
 import {
   type Answer,
   plannedWrite,
+  type Read,
   type Register,
   writeInput,
 } from "./planned-writes.ts";
@@ -31,11 +32,12 @@ const target = {
 
 export function registerInitiativeOutcomeTools(
   register: Register<keyof typeof initiativeOutcomeToolScopes>,
+  read: Read<keyof typeof initiativeOutcomeToolScopes>,
   answer: Answer,
   client: Client,
   signal: AbortSignal,
 ): void {
-  register(
+  read(
     "list_initiative_outcomes",
     {
       description:
@@ -45,23 +47,26 @@ export function registerInitiativeOutcomeTools(
         ...listInitiativeOutcomesRoute.request.query.shape,
       }),
     },
-    ({ initiativeId: id, ...query }) => {
-      const options = { params: { id }, query, signal };
-      return answer(() => client.request(listInitiativeOutcomesRoute, options));
-    },
+    ({ initiativeId: id, ...query }, signal) =>
+      client.request(listInitiativeOutcomesRoute, {
+        params: { id },
+        query,
+        signal,
+      }),
   );
 
-  register(
+  read(
     "get_initiative_outcome",
     {
       description:
         "Get a project and whether it is linked to an initiative, also before it is linked. Pass the `etag` of the answer to save_initiative_outcome.",
       inputSchema: z.strictObject(target),
     },
-    ({ initiativeId: id, outcomeId }) => {
-      const options = { params: { id, outcomeId }, signal };
-      return answer(() => client.request(getInitiativeOutcomeRoute, options));
-    },
+    ({ initiativeId: id, outcomeId }, signal) =>
+      client.request(getInitiativeOutcomeRoute, {
+        params: { id, outcomeId },
+        signal,
+      }),
   );
 
   register(
@@ -85,18 +90,3 @@ export function registerInitiativeOutcomeTools(
     },
   );
 }
-
-export const initiativeOutcomesTemplate = (client: Client) => ({
-  kind: "initiatives",
-  suffix: "/outcomes",
-  label: "Projects of an initiative",
-  description:
-    "The first 200 projects linked to an initiative that you can open, newest first.",
-  id: InitiativeId,
-  read: (id: string, signal: AbortSignal) =>
-    client.request(listInitiativeOutcomesRoute, {
-      params: { id },
-      query: { limit: 200 },
-      signal,
-    }),
-});

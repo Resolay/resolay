@@ -9,6 +9,7 @@ import { z } from "zod";
 import {
   type Answer,
   plannedWrite,
+  type Read,
   type Register,
   writeInput,
 } from "./planned-writes.ts";
@@ -26,20 +27,19 @@ const target = {
 
 export function registerMilestoneTaskTools(
   register: Register<keyof typeof milestoneTaskToolScopes>,
+  read: Read<keyof typeof milestoneTaskToolScopes>,
   answer: Answer,
   client: Client,
   signal: AbortSignal,
 ): void {
-  register(
+  read(
     "get_milestone_task",
     {
       description: `Get a task and its place in a milestone, also before the milestone requires it. Pass the \`etag\` of the answer to save_milestone_task.`,
       inputSchema: z.strictObject(target),
     },
-    ({ milestoneId: id, taskId }) => {
-      const options = { params: { id, taskId }, signal };
-      return answer(() => client.request(getMilestoneTaskRoute, options));
-    },
+    ({ milestoneId: id, taskId }, signal) =>
+      client.request(getMilestoneTaskRoute, { params: { id, taskId }, signal }),
   );
 
   register(

@@ -6,7 +6,7 @@ export default defineProject({
   ssr: { resolve: { conditions: ["@resolay/source"] } },
   test: {
     globalSetup: ["test/postgres.global.ts"],
-    setupFiles: ["test/database.setup.ts"],
+    setupFiles: ["test/database.setup.ts", "test/password-cost.setup.ts"],
     include: ["test/**/*.test.ts"],
   },
 });

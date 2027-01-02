@@ -11,7 +11,6 @@ const mutation = {};
 const grantOptions = {
   lockAgent: true,
   endOnDemotion: true,
-  restoreOnPromotion: false,
   issueForSubject: true,
   refuseUnavailableAgent: true,
   ...mutation,
@@ -23,7 +22,6 @@ let clientEnabled = true;
 let approval: Approval | null = null;
 const grants: (Grant | null)[] = [];
 const endedSlots = [false, false];
-const demotedGrants: (Grant | null)[] = [];
 let usedAsAnother = false;
 
 function isEntitled(subject: Actor): boolean {
@@ -112,9 +110,6 @@ export const deactivateApprover = () => {
 export const demoteApprover = () => {
   if (approval || approver !== "admin") return;
   approver = "member";
-  if (grantOptions.restoreOnPromotion) {
-    for (const grant of grants) demotedGrants.push(grant);
-  }
   endGrants(
     (grant) => grant.subject !== "approver",
     grantOptions.endOnDemotion,
@@ -124,7 +119,6 @@ export const demoteApprover = () => {
 export const restoreApprover = () => {
   if (approval) return;
   approver = "admin";
-  for (const [slot, grant] of demotedGrants.entries()) grants[slot] = grant;
 };
 
 export const disableClient = () => {

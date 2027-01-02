@@ -9,7 +9,6 @@ const mutation = {};
 const visibilityOptions = {
   readBeforeHeadLock: false,
   matchCurrentVisibility: false,
-  storeNewVisibilityOnChange: false,
   ...mutation,
 };
 
@@ -66,8 +65,7 @@ export const commitChange = () => {
   log.push({
     by: "change",
     to: change.to,
-    teamPublic:
-      !visibilityOptions.storeNewVisibilityOnChange || change.to === "public",
+    teamPublic: true,
   });
   headHolder = null;
   change = null;

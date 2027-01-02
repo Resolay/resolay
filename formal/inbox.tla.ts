@@ -31,9 +31,6 @@ const search = "all" as Search;
 const nextTasks = search === "all" ? [] : search.split("-");
 const mutation = {};
 const inboxOptions = {
-  boundReadAll: true,
-  boundVisit: true,
-  keepSnoozedMention: true,
   lookupLatest: false,
   ignoreRead: false,
   boundSnooze: true,
@@ -41,7 +38,6 @@ const inboxOptions = {
   readHidden: false,
   omitBadge: false,
   oldestGroup: false,
-  showHidden: false,
   hideExpired: false,
   keepLateReturnUnread: false,
   ...mutation,
@@ -124,9 +120,7 @@ function expectedAwake(row: Row, time: number): boolean {
 function inboxGroups(includeSnoozed: boolean, unreadOnly: boolean): Group[] {
   return groups.filter(
     (group) =>
-      (includeSnoozed ||
-        !group.snoozed ||
-        (inboxOptions.showHidden && !unreadOnly)) &&
+      (includeSnoozed || !group.snoozed) &&
       (!unreadOnly || group.unread) &&
       (includeSnoozed ||
         unreadOnly ||
@@ -224,8 +218,7 @@ export const viewInbox = (
       change,
       id,
       viewed: viewed.seq,
-      published:
-        !inboxOptions.boundReadAll || inboxOptions.lookupLatest ? fanoutSeq : 0,
+      published: inboxOptions.lookupLatest ? fanoutSeq : 0,
       task: bulk ? null : task,
       named: null,
     };
@@ -239,7 +232,7 @@ export const visitTask = (task: Task) => {
     change: "visit",
     id: String(viewed) as NotificationId,
     viewed,
-    published: !inboxOptions.boundVisit ? fanoutSeq : 0,
+    published: 0,
     task,
     named: { seq: viewed, task },
   };
@@ -264,19 +257,14 @@ export const resolveNotificationId = () => {
 
 export const applyInboxChange = () => {
   if (!request?.named) return;
-  const { change, viewed, published, task, named } = request;
+  const { change, viewed, task, named } = request;
   const awakeTasks = new Set(rows.filter(awake).map((row) => row.task));
   const bulk = change === "read-all";
   const visit = change === "visit";
   const isSnooze = change === "snooze" || change === "unsnooze";
   const original = rows.map((row) => ({ ...row }));
   for (const row of rows) {
-    const inArrivalRace = fanoutSeq > published;
-    const bounded = isSnooze
-      ? inboxOptions.boundSnooze
-      : visit
-        ? inboxOptions.boundVisit
-        : !bulk || inboxOptions.boundReadAll || !inArrivalRace;
+    const bounded = !isSnooze || inboxOptions.boundSnooze;
     if (bounded && row.seq > named.seq) continue;
     if (bulk) {
       if (awakeTasks.has(row.task) || inboxOptions.readHidden) row.read = true;
@@ -284,7 +272,7 @@ export const applyInboxChange = () => {
       if (
         row.task === named.task &&
         awakeTasks.has(row.task) &&
-        (!row.mention || awake(row) || !inboxOptions.keepSnoozedMention)
+        (!row.mention || awake(row))
       )
         row.read = true;
     } else if (row.task === named.task) {

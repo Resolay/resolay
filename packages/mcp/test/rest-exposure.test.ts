@@ -4,6 +4,7 @@ import { ActorId, contractRoutes } from "@resolay/schema";
 import { createClient } from "@resolay/sdk";
 import { beforeAll, expect, test } from "vitest";
 import { createMcpServer } from "../src/index.ts";
+import { resourceTemplates } from "../src/resources.ts";
 import { operationsNoStepRequests } from "./operations-no-step-requests.ts";
 
 type Step = [operationId: string, input: Record<string, unknown>];
@@ -224,4 +225,30 @@ test("every contract operation is requested by a step or named as not requested"
       .map(({ operationId }) => operationId)
       .filter((operationId) => !requested.has(operationId)),
   ).toEqual(operationsNoStepRequests);
+});
+
+test("every reading tool has a resource template", async () => {
+  const [serverSide, clientSide] = InMemoryTransport.createLinkedPair();
+  await createMcpServer(createClient(), { readOnly: true }).connect(serverSide);
+  const client = new Client({ name: "inventory", version: "1" });
+  await client.connect(clientSide);
+  const { tools } = await client.listTools();
+  await client.close();
+  const read = new Set(resourceTemplates.map(([, tool]) => tool));
+  const sameReadAs: Record<string, string> = {
+    list_projects: "list_teams",
+    get_project: "get_team",
+  };
+  const ownStateOrComposed = [
+    "whoami",
+    "get_notifications",
+    "list_events",
+    "get_task_report",
+  ];
+  expect(
+    tools
+      .map(({ name }) => name)
+      .filter((name) => !ownStateOrComposed.includes(name))
+      .filter((name) => !read.has(sameReadAs[name] ?? name)),
+  ).toEqual([]);
 });

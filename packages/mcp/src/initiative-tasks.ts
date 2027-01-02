@@ -9,6 +9,7 @@ import { z } from "zod";
 import {
   type Answer,
   plannedWrite,
+  type Read,
   type Register,
   writeInput,
 } from "./planned-writes.ts";
@@ -28,20 +29,22 @@ const target = {
 
 export function registerInitiativeTaskTools(
   register: Register<keyof typeof initiativeTaskToolScopes>,
+  read: Read<keyof typeof initiativeTaskToolScopes>,
   answer: Answer,
   client: Client,
   signal: AbortSignal,
 ): void {
-  register(
+  read(
     "get_initiative_task",
     {
       description: `Get a task and its place in an initiative, also before the initiative requires it. Pass the \`etag\` of the answer to save_initiative_task.`,
       inputSchema: z.strictObject(target),
     },
-    ({ initiativeId: id, taskId }) => {
-      const options = { params: { id, taskId }, signal };
-      return answer(() => client.request(getInitiativeTaskRoute, options));
-    },
+    ({ initiativeId: id, taskId }, signal) =>
+      client.request(getInitiativeTaskRoute, {
+        params: { id, taskId },
+        signal,
+      }),
   );
 
   register(

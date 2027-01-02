@@ -92,6 +92,8 @@ export type AppDependencies = {
   now: Clock;
 };
 
+let servedDocument: ReturnType<typeof openApiDocument> | undefined;
+
 export function createApp(dependencies: AppDependencies) {
   const { pool, db, publicUrl, trustedProxies, now } = dependencies;
   const app = new OpenAPIHono<AppEnv>({ defaultHook: validationHook });
@@ -172,8 +174,10 @@ export function createApp(dependencies: AppDependencies) {
     refuseUnknownCredentials,
     refuseAnotherPerson,
   );
-  const document = openApiDocument();
-  app.openapi(openApiDocumentRoute, (c) => c.json(document, 200));
+  app.openapi(openApiDocumentRoute, (c) => {
+    servedDocument ??= openApiDocument();
+    return c.json(servedDocument, 200);
+  });
   registerAuthRoutes(app, dependencies);
   registerTokenRoutes(app, dependencies);
   registerTotpRoutes(app, dependencies);
