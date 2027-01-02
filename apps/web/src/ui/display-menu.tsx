@@ -3,6 +3,8 @@ import { DropdownMenu } from "radix-ui";
 import { type ReactNode, type Ref, useState } from "react";
 import {
   boardGrouping,
+  type Display,
+  type DisplayOrder,
   displayViews,
   emptyGroupsKey,
   layoutChange,
@@ -197,8 +199,21 @@ export function DisplayTrigger() {
   );
 }
 
-export function DisplayMenu({ options }: { options: DisplayOptions }) {
-  const { display, change } = options;
+type OrderingProps = {
+  display: DisplayOrder &
+    Partial<Pick<Display, "orderManually" | "showCompletedTasks">>;
+  onChange: (changes: Partial<Display>) => void;
+};
+
+function OrderingChoices({
+  display,
+  onChange,
+  choices,
+  manual = false,
+}: OrderingProps & {
+  choices: readonly { value: Ordering; label: string }[];
+  manual?: boolean;
+}) {
   const { viewOrdering } = display;
   const ordering = display.orderManually
     ? "manual"
@@ -207,6 +222,70 @@ export function DisplayMenu({ options }: { options: DisplayOptions }) {
       : display.orderByTimeInStatus
         ? timeInStatus
         : viewOrdering;
+  return (
+    <>
+      <ChoiceGroup
+        label="Ordering"
+        value={ordering}
+        choices={[
+          ...choices,
+          ...(manual ? [{ value: "manual" as const, label: "Manual" }] : []),
+          { value: timeInStatus, label: "Time in status" },
+          { value: recentlyFinished, label: "Recently finished" },
+        ]}
+        onChoose={(chosen) =>
+          onChange({
+            viewOrdering:
+              chosen === timeInStatus ||
+              chosen === recentlyFinished ||
+              chosen === "manual"
+                ? viewOrdering
+                : chosen,
+            orderManually: chosen === "manual",
+            ...(display.orderReversed && { orderReversed: false }),
+            orderByTimeInStatus: chosen === timeInStatus,
+            orderByRecentlyFinished: chosen === recentlyFinished,
+            ...(chosen === recentlyFinished &&
+              display.showCompletedTasks === "none" && {
+                showCompletedTasks: "all",
+              }),
+          })
+        }
+      />
+      {ordering !== "manual" && (
+        <MenuItem
+          onSelect={() => onChange({ orderReversed: !display.orderReversed })}
+        >
+          {directionLabel(ordering, display.orderReversed)}
+        </MenuItem>
+      )}
+    </>
+  );
+}
+
+export function OrderMenu({ display, onChange }: OrderingProps) {
+  const [open, setOpen] = useState(false);
+  useShellKeys((key, event) => {
+    if (key !== "display") return;
+    setOpen(true);
+    event.preventDefault();
+  });
+  return (
+    <Menu modal={false} open={open} onOpenChange={setOpen}>
+      <DisplayTrigger />
+      <MenuContent align="end" className="w-60">
+        <OrderingChoices
+          display={display}
+          onChange={onChange}
+          choices={displayViews.allTasks.choices.viewOrdering}
+        />
+      </MenuContent>
+    </Menu>
+  );
+}
+
+export function DisplayMenu({ options }: { options: DisplayOptions }) {
+  const { display, change } = options;
   const shape = viewPreferencesOf[options.view.viewType].shape;
   const choices = displayViews[options.view.viewType].choices;
   const layout = shownLayout(display);
@@ -252,43 +331,12 @@ export function DisplayMenu({ options }: { options: DisplayOptions }) {
             choices={groupings}
             onChoose={(grouping) => change({ taskGrouping: grouping })}
           />
-          <ChoiceGroup
-            label="Ordering"
-            value={ordering}
-            choices={[
-              ...choices.viewOrdering,
-              ...("orderManually" in shape
-                ? [{ value: "manual" as const, label: "Manual" }]
-                : []),
-              { value: timeInStatus, label: "Time in status" },
-              { value: recentlyFinished, label: "Recently finished" },
-            ]}
-            onChoose={(chosen) =>
-              change({
-                viewOrdering:
-                  chosen === timeInStatus ||
-                  chosen === recentlyFinished ||
-                  chosen === "manual"
-                    ? viewOrdering
-                    : chosen,
-                orderManually: chosen === "manual",
-                ...(display.orderReversed && { orderReversed: false }),
-                orderByTimeInStatus: chosen === timeInStatus,
-                orderByRecentlyFinished: chosen === recentlyFinished,
-                ...(chosen === recentlyFinished &&
-                  display.showCompletedTasks === "none" && {
-                    showCompletedTasks: "all",
-                  }),
-              })
-            }
+          <OrderingChoices
+            display={display}
+            onChange={change}
+            choices={choices.viewOrdering}
+            manual={"orderManually" in shape}
           />
-          {ordering !== "manual" && (
-            <MenuItem
-              onSelect={() => change({ orderReversed: !display.orderReversed })}
-            >
-              {directionLabel(ordering, display.orderReversed)}
-            </MenuItem>
-          )}
           {display.orderManually && (
             <p className="px-2 py-1 text-xs text-ink-muted">
               Moving a task changes the order for everyone on this team.
