@@ -11,12 +11,34 @@ concurrency:
   group: main-${{ startsWith(github.event.head_commit.message, 'Release ') && github.run_id || github.ref }}
 
 jobs:
-  ci:
+  merge-group-ci:
     if: ${{ !startsWith(github.event.head_commit.message, 'Release ') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      verified: ${{ steps.verify.outputs.verified }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: verify
+        name: Skip CI only when it passed for this commit in the merge queue
+        run: bash scripts/verify-merge-group-ci.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  ci:
+    if: ${{ !startsWith(github.event.head_commit.message, 'Release ') && needs.merge-group-ci.outputs.verified != 'true' }}
+    needs: merge-group-ci
     uses: ./.github/workflows/ci.yml
     permissions:
       contents: read
       packages: read
+      pull-requests: read
 
   full:
     if: startsWith(github.event.head_commit.message, 'Release ')
@@ -24,10 +46,11 @@ jobs:
     permissions:
       contents: read
       packages: read
+      pull-requests: read
 
   publish:
-    if: ${{ !cancelled() && (needs.ci.result == 'success' || needs.full.result == 'success') }}
-    needs: [ci, full]
+    if: ${{ !cancelled() && (needs.full.result == 'success' || needs.ci.result == 'success' || (needs.merge-group-ci.result == 'success' && needs.merge-group-ci.outputs.verified == 'true' && needs.ci.result == 'skipped')) }}
+    needs: [merge-group-ci, ci, full]
     runs-on: ${{ vars.CI_RUNNER_DOCKER || 'ubuntu-latest' }}
     permissions:
       contents: read
@@ -64,3 +87,4 @@ jobs:
           labels: ${{ steps.metadata.outputs.labels }}
           push: true
           cache-from: type=gha
+          cache-to: type=gha,mode=max

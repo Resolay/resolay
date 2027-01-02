@@ -1,17 +1,22 @@
 import type { Page } from "@playwright/test";
 import {
+  type ActorId,
   createAgentRoute,
   createStatusRoute,
   createTeamRoute,
   deleteStatusRoute,
   listProjectMembersRoute,
   listStatusesRoute,
+  type ProjectRole,
+  removeProjectMemberRoute,
   setProjectMemberRoute,
   type TeamVisibility,
   updateAgentRoute,
   updateTeamRoute,
   updateUserRoute,
 } from "@resolay/schema";
+import { returnToWindow, watchReads } from "./api.ts";
+import { expectFocusOn } from "./focus.ts";
 import { admin, uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
@@ -409,6 +414,64 @@ for (const width of [1280, 390]) {
     });
   });
 }
+
+test("the role control keeps the focus, or hands it on, when another manager changes the team", async ({
+  page,
+}) => {
+  const { api, team, people, members, path } = await memberPicker();
+  const setRole = (actorId: ActorId, role: ProjectRole) =>
+    api.request(setProjectMemberRoute, {
+      params: { key: team.key, actorId },
+      body: { role },
+    });
+  for (const { user } of people) await setRole(user.id, "member");
+  const [, first, second, third] = (await members()).map(({ actor }) => actor);
+  const viewer = people.find(({ user }) => user.id === first?.id);
+  if (!viewer || !second || !third) throw new Error("Expected four members");
+  await setRole(viewer.user.id, "admin");
+  await page.clock.install();
+  const reads = watchReads(page, (request) =>
+    request.url().includes("/api/v1/projects"),
+  );
+  await openSignedIn(page, viewer.api, path);
+  const { section, person } = memberFields(page);
+  const roleOf = ({ displayName }: { displayName: string }) =>
+    section.getByLabel(`Role of ${displayName}`);
+  const readAfter = async (write: () => Promise<unknown>) => {
+    await reads.settled();
+    await write();
+    await page.clock.fastForward(31_000);
+    await returnToWindow(page);
+  };
+  const remove = ({ id }: { id: ActorId }) =>
+    readAfter(() =>
+      api.request(removeProjectMemberRoute, {
+        params: { key: team.key, actorId: id },
+      }),
+    );
+
+  await roleOf(second).focus();
+  await readAfter(() => setRole(second.id, "admin"));
+  await expect(roleOf(second)).toHaveValue("admin");
+  await expectFocusOn(roleOf(second));
+  await remove(second);
+  await expectFocusOn(roleOf(third));
+  await remove(third);
+  await expectFocusOn(roleOf(viewer.user));
+
+  await readAfter(() => setRole(second.id, "member"));
+  await roleOf(second).focus();
+  await person.focus();
+  await remove(second);
+  await expect(roleOf(second)).toHaveCount(0);
+  await expectFocusOn(person);
+
+  await roleOf(viewer.user).focus();
+  await readAfter(() => setRole(viewer.user.id, "member"));
+  await expectFocusOn(
+    page.getByRole("main").getByRole("heading", { name: "Members", level: 1 }),
+  );
+});
 
 test("at 390 pixels team settings show both long names and handles in full", async ({
   page,

@@ -131,7 +131,7 @@ export const checks: Record<CheckId, Check> = {
       `pnpm test --maxWorkers=4 --shard=\${{ matrix.part }}/2 \${TAGS:+"--tags-filter=$TAGS"}`,
     ],
     local: [["pnpm", "test", ...vitestOptions]],
-    inputs: [],
+    inputs: ["scripts/check-co-authored-by.ts"],
   },
   docs: {
     cost: "fast",
@@ -303,6 +303,7 @@ export const ciCommandsPreflightLeavesToCi: readonly string[] = [
   `test "$RESULT $(jq '[.[] | select(. == "1")] | length' <<< "$PASSED")" = "success 3"`,
   `test "$RESULT $(jq '[.[] | select(. == "1")] | length' <<< "$PASSED")" = "success 2"`,
   `echo "part-\${{ matrix.part }}=1" >> "$GITHUB_OUTPUT"`,
+  "node scripts/check-co-authored-by.ts",
   ...runnerSetup,
   ...upgradeRegistrySignInKeptInTheJob,
   ...runnerImageCleanup,

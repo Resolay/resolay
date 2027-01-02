@@ -1485,8 +1485,12 @@ test.each(["public", "private"] as const)(
       `/api/v1/notifications/${notice.id}`,
       { snoozedUntilAt: new Date(Date.now() + 86400000).toISOString() },
     );
-    for (let n = 2; n < 300; n++)
-      await newTask(workspace, admin, { teamId: id, title: `Bed ${n}` });
+    await pool.query(
+      `with place as (insert into task_alias (project_id, number, task_id) select $1, 1000 + n, uuidv7() from generate_series(1, 298) n returning *)
+       insert into task (id, project_id, number, creator_id, status_id, title)
+       select task_id, place.project_id, place.number, creator_id, status_id, 'Bed' from place, task where id = $2`,
+      [id, held.id],
+    );
     await post("views", { name: "Garden", teamId: id, shared: true });
     const { url } = await startReceiver();
     await post("webhooks", { resource: "team", teamId: id, url });
