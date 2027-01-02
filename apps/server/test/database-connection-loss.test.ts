@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { Agent, createServer, request } from "node:http";
-import type { AddressInfo } from "node:net";
+import { type AddressInfo, connect } from "node:net";
 import { text } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
 import { sql } from "drizzle-orm";
@@ -114,6 +114,18 @@ function onOneConnection(port: number) {
       });
     },
   } as TestApp;
+}
+
+async function partOfARequest({
+  app,
+  port,
+}: Awaited<ReturnType<typeof startServer>>) {
+  const socket = connect(port, "127.0.0.1");
+  onTestFinished(() => void socket.destroy());
+  await once(socket, "connect");
+  await new Promise((sent) => socket.write("GET /readyz HTTP/1.1\r\n", sent));
+  await app.request("/readyz", {});
+  return socket;
 }
 
 async function lockTable(workspace: Workspace, table: string) {
@@ -295,6 +307,37 @@ describe("a running server", { timeout: 40_000 }, () => {
 
     expect((await small).status).toBe(201);
     expect(await unread.json()).toHaveProperty("data.length", 200);
+  });
+
+  test("a stop ends a connection whose first request never arrives whole", async () => {
+    const workspace = await setUpWorkspace();
+    const server = await startServer(workspace);
+    const labels = await lockTable(workspace, "label");
+    const inProgress = createLabel(server.app, workspace, "Last");
+    await labels.holds(inProgress);
+    const unfinished = await partOfARequest(server);
+    const ended = once(unfinished, "close");
+
+    await beginStop(server);
+    await ended;
+    await labels.release();
+
+    expect((await inProgress).status).toBe(201);
+    await expect.poll(server.exitCode, { timeout: 15_000 }).toBe(0);
+  });
+
+  test("a stop answers a request that was arriving when it began", async () => {
+    const workspace = await setUpWorkspace();
+    const server = await startServer(workspace);
+    const arriving = await partOfARequest(server);
+
+    const { exited } = await beginStop(server);
+    arriving.write("Host: localhost\r\n\r\n");
+
+    const answer = await text(arriving);
+    expect(answer).toMatch(/^HTTP\/1\.1 200 /);
+    expect(answer).toMatch(/^connection: close\r$/im);
+    expect(await exited).toEqual([0, null]);
   });
 });
 
