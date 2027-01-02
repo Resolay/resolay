@@ -108,7 +108,10 @@ export async function effectsAfter(
   const effects: Effects[] = [];
   for (const migration of migrations) {
     await pool.query(watch);
-    await db.transaction((tx) => tx.execute(sql.raw(migration)));
+    await db.transaction(async (tx) => {
+      for (const statement of migration.split("--> statement-breakpoint"))
+        await tx.execute(sql.raw(statement));
+    });
     effects.push({
       data: (await pool.query(dataEffects)).rows,
       rewrites: await tables(rewrites),

@@ -76,8 +76,7 @@ const fixtures: {
   },
   { sql: "ALTER TABLE task ALTER COLUMN fixture TYPE text;", right: none },
   {
-    sql: `ALTER TABLE label ADD COLUMN fixture text;
-      UPDATE label SET fixture = name;`,
+    sql: "ALTER TABLE label ADD COLUMN fixture text;--> statement-breakpoint UPDATE label SET fixture = name;",
     right: { data: "backfill", rewrites: [] },
     wrong: none,
     problems: ["data is none, but label has a backfill"],
