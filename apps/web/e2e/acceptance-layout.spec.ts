@@ -1216,6 +1216,11 @@ const settingsPages: {
   },
 ];
 
+const namedButtons = new Map([
+  [screen("project-board"), /New task in/],
+  [screen("settings-project-statuses"), /Move .* (up|down)/],
+]);
+
 for (const size of sizes.filter(
   ({ deviceScaleFactor }) => deviceScaleFactor === 1,
 )) {
@@ -1248,9 +1253,22 @@ for (const size of sizes.filter(
 
     for (const each of screens) {
       if (!appliesTo(each, size)) continue;
-      await showScreen(browser, look, each, world, (page) =>
-        check(page, each.id),
-      );
+      await showScreen(browser, look, each, world, async (page) => {
+        const name = namedButtons.get(each);
+        if (name !== undefined && size.id === "narrow") {
+          const buttons = page.getByRole("button", { name });
+          await expect(async () => {
+            expect(await buttons.count()).toBeGreaterThan(0);
+            for (const button of await buttons.all()) {
+              const box = await button.boundingBox();
+              if (box === null) throw new Error("Missing button box");
+              expect(box.width).toBeGreaterThanOrEqual(smallestHitArea);
+              expect(box.height).toBeGreaterThanOrEqual(smallestHitArea);
+            }
+          }).toPass();
+        }
+        await check(page, each.id);
+      });
     }
 
     const admin = await openPageAs(browser, look, "viewer");

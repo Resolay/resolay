@@ -367,9 +367,9 @@ for (const [how, change] of [
   ["closed", "Done"],
   ["archived", null],
 ] as const)
-  test(`a task that is ${how} while the note is written cannot be given back, and the dialog says that the note goes`, {
-    tag: how === "archived" ? "@full" : [],
-  }, async ({ page }) => {
+  test(`a task that is ${how} while the note is written cannot be given back, and the dialog says that the note goes`, async ({
+    page,
+  }) => {
     const seeded = await seed();
     const { agent, api, newTask, status } = seeded;
     const task = await newTask();
@@ -397,9 +397,9 @@ for (const [name, press] of [
   ["Delegate to…", "Delegate"],
   ["Take back", "Take back"],
 ] as const)
-  test(`the note of ${name} cannot be changed while it is sent`, {
-    tag: press === "Give back" ? [] : "@full",
-  }, async ({ page }) => {
+  test(`the note of ${name} cannot be changed while it is sent`, async ({
+    page,
+  }) => {
     const seeded = await seed();
     const { agent, newTask } = seeded;
     const task = await newTask();

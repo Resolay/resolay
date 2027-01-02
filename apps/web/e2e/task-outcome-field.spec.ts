@@ -949,9 +949,9 @@ test("compose clears a refused project even when it remains eligible", async ({
 });
 
 for (const slug of ["team-not-in-outcome", "outcome-archived"] as const) {
-  test(`compose clears a refused project and keeps the draft after ${slug}`, {
-    tag: slug === "team-not-in-outcome" ? "@full" : [],
-  }, async ({ page }) => {
+  test(`compose clears a refused project and keeps the draft after ${slug}`, async ({
+    page,
+  }) => {
     const { api, team, other, shared, elsewhere } = await setup();
     await signIn(page, admin);
     await page.goto(`/teams/${other.key}`);

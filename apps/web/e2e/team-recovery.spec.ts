@@ -264,9 +264,9 @@ test.describe("Recently deleted", () => {
   });
 
   for (const status of [403, 404]) {
-    test(`the Teams page works when the deleted teams list answers ${status}`, {
-      tag: status === 403 ? "@full" : [],
-    }, async ({ page }) => {
+    test(`the Teams page works when the deleted teams list answers ${status}`, async ({
+      page,
+    }) => {
       const { api, team } = await personalTeam();
       await page.route(
         (url) => url.pathname === listPath,
@@ -1066,35 +1066,44 @@ test.describe("Delete team", () => {
     }
   });
 
-  test("a replay after restoration announces no restore deadline", async ({
-    page,
-    context,
-  }) => {
-    const { api, team } = await personalTeam();
-    await openSignedIn(page, api, settings(team));
-    await enterKey(page, team);
-    await page.route(
-      `**/teams/${team.key}/delete`,
-      async (route) => {
-        const receipt = await fetchFromItsOwnAddress(route, context);
-        await restore(api, team, (await receipt.json()).generation);
-        await route.abort("connectionreset");
+  for (const restored of [true, false]) {
+    test(
+      restored
+        ? "a replay after restoration announces no restore deadline"
+        : "a retry after a lost answer shows the team that is still deleted",
+      async ({ page, context }) => {
+        const { api, team } = await personalTeam();
+        await openSignedIn(page, api, settings(team));
+        await enterKey(page, team);
+        await page.route(
+          `**/teams/${team.key}/delete`,
+          async (route) => {
+            const receipt = await fetchFromItsOwnAddress(route, context);
+            if (restored)
+              await restore(api, team, (await receipt.json()).generation);
+            await route.abort("connectionreset");
+          },
+          { times: 1 },
+        );
+        await submit(page).click();
+        await expect(deletion(page).getByRole("alert")).toBeVisible();
+        const replay = page.waitForResponse((response) =>
+          response.url().endsWith("/delete"),
+        );
+        await submit(page).click();
+        expect((await replay).headers()["idempotency-replayed"]).toBe("true");
+        await expect(teamsHeading(page)).toBeFocused();
+        if (restored) {
+          await expect(
+            mine(page).getByRole("link", { name: team.name, exact: true }),
+          ).toBeVisible();
+          await expect(notice(page, "Restore before")).toHaveCount(0);
+        } else {
+          await expect(reopen(page, team)).toBeVisible();
+        }
       },
-      { times: 1 },
     );
-    await submit(page).click();
-    await expect(deletion(page).getByRole("alert")).toBeVisible();
-    const replay = page.waitForResponse((response) =>
-      response.url().endsWith("/delete"),
-    );
-    await submit(page).click();
-    expect((await replay).headers()["idempotency-replayed"]).toBe("true");
-    await expect(teamsHeading(page)).toBeFocused();
-    await expect(
-      mine(page).getByRole("link", { name: team.name, exact: true }),
-    ).toBeVisible();
-    await expect(notice(page, "Restore before")).toHaveCount(0);
-  });
+  }
 
   test("a dropped preview can be retried in the dialog or after closing it", async ({
     page,
