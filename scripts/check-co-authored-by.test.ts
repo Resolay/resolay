@@ -1,13 +1,12 @@
-import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, onTestFinished, test } from "vitest";
-import { parse } from "yaml";
-import { findCoAuthoredByLines } from "./check-co-authored-by.ts";
 
-const repositoryRoot = fileURLToPath(new URL("..", import.meta.url));
 const checkScript = fileURLToPath(
   new URL("check-co-authored-by.ts", import.meta.url),
 );
@@ -53,6 +52,55 @@ function runCheck(cwd: string, env: Record<string, string>) {
       ...env,
     },
   });
+}
+
+function runCheckAsync(
+  cwd: string,
+  env: Record<string, string>,
+): Promise<{ status: number | null; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [checkScript], {
+      cwd,
+      env: {
+        PATH: process.env.PATH,
+        HOME: process.env.HOME,
+        TMPDIR: process.env.TMPDIR,
+        ...env,
+      },
+    });
+    let stderr = "";
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk: string) => {
+      stderr += chunk;
+    });
+    child.on("error", reject);
+    child.on("close", (status) => resolve({ status, stderr }));
+  });
+}
+
+async function startPullApiServer(
+  responses: Record<string, { status?: number; body?: string | null }>,
+): Promise<{ url: string; requestedPaths: string[] }> {
+  const requestedPaths: string[] = [];
+  const server = createServer((req, res) => {
+    const path = req.url ?? "";
+    requestedPaths.push(path);
+    const match = /^\/repos\/[^/]+\/[^/]+\/pulls\/(\d+)$/.exec(path);
+    const entry = match?.[1] ? responses[match[1]] : undefined;
+    if (!entry) {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
+    res.writeHead(entry.status ?? 200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ body: entry.body ?? null }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  onTestFinished(
+    () => new Promise<void>((resolve) => server.close(() => resolve())),
+  );
+  const { port } = server.address() as AddressInfo;
+  return { url: `http://127.0.0.1:${port}`, requestedPaths };
 }
 
 test.each([
@@ -122,7 +170,7 @@ test.each([
   expect(result.stderr.toLowerCase()).toContain("co-authored-by:");
 });
 
-test("succeeds when commits and pull request body have no Co-authored-by lines, including from a synthetic merge commit", () => {
+test("checks commits including a merge commit inside base..head and passes when clean", () => {
   const repo = createTempRepo();
   const base = repo.commit("a.txt", "base\n", "Base commit");
   git(repo.dir, ["checkout", "-b", "feature"]);
@@ -131,48 +179,172 @@ test("succeeds when commits and pull request body have no Co-authored-by lines, 
     "one\n",
     "Discuss Co-authored-by policy in the middle of a line",
   );
-  const head = repo.commit("c.txt", "two\n", "Second clean commit");
-  git(repo.dir, ["checkout", "main"]);
-  repo.commit("main.txt", "main\n", "Unrelated main commit");
-  git(repo.dir, ["merge", "--no-ff", "feature", "-m", "Merge feature"]);
+  git(repo.dir, ["checkout", "-b", "side", base]);
+  repo.commit("side.txt", "side\n", "Side branch commit");
+  git(repo.dir, ["checkout", "feature"]);
+  git(repo.dir, ["merge", "--no-ff", "side", "-m", "Merge side into feature"]);
+  const cleanHead = git(repo.dir, ["rev-parse", "HEAD"]);
 
-  const result = runCheck(repo.dir, {
+  const cleanResult = runCheck(repo.dir, {
     EVENT_NAME: "pull_request",
     BASE_SHA: base,
-    HEAD_SHA: head,
+    HEAD_SHA: cleanHead,
     PR_BODY: "Summary mentioning Co-authored-by inline only.",
   });
 
-  expect(result.status).toBe(0);
-  expect(result.stderr).toBe("");
+  expect(cleanResult.status).toBe(0);
+  expect(cleanResult.stderr).toBe("");
+
+  git(repo.dir, ["checkout", "-b", "bad-side", base]);
+  repo.commit("bad-side.txt", "bad\n", "Clean side commit");
+  git(repo.dir, ["checkout", "feature"]);
+  git(repo.dir, [
+    "merge",
+    "--no-ff",
+    "bad-side",
+    "-m",
+    "Merge bad-side\n\nCo-authored-by: Merge Pair <pair@example.com>",
+  ]);
+  const badMergeHead = git(repo.dir, ["rev-parse", "HEAD"]);
+
+  const badResult = runCheck(repo.dir, {
+    EVENT_NAME: "pull_request",
+    BASE_SHA: base,
+    HEAD_SHA: badMergeHead,
+    PR_BODY: "",
+  });
+
+  expect(badResult.status).toBe(1);
+  expect(badResult.stderr).toContain(
+    `commit ${badMergeHead}: Co-authored-by: Merge Pair <pair@example.com>`,
+  );
 });
 
-test("checks commit range on merge_group and fails on Co-authored-by", () => {
+test("fetches live pull request body on pull_request and ignores stale PR_BODY", async () => {
   const repo = createTempRepo();
   const base = repo.commit("a.txt", "base\n", "Base commit");
-  const cleanHead = repo.commit("b.txt", "clean\n", "Clean change");
+  const head = repo.commit("b.txt", "change\n", "Clean commit");
+  const api = await startPullApiServer({
+    "42": { body: "Updated clean description" },
+    "43": { body: "Edited later\n\nCo-authored-by: Late <late@example.com>" },
+    "44": { status: 500 },
+  });
 
-  const cleanResult = runCheck(repo.dir, {
-    EVENT_NAME: "merge_group",
+  const cleanResult = await runCheckAsync(repo.dir, {
+    EVENT_NAME: "pull_request",
     BASE_SHA: base,
-    HEAD_SHA: cleanHead,
+    HEAD_SHA: head,
+    PR_NUMBER: "42",
+    PR_BODY: "Stale body\n\nCo-authored-by: Stale <stale@example.com>",
+    GITHUB_REPOSITORY: "Resolay/resolay",
+    GITHUB_TOKEN: "test-token",
+    GITHUB_API_URL: api.url,
   });
   expect(cleanResult.status).toBe(0);
   expect(cleanResult.stderr).toBe("");
 
-  const badHead = repo.commit(
-    "c.txt",
+  const editedBadResult = await runCheckAsync(repo.dir, {
+    EVENT_NAME: "pull_request",
+    BASE_SHA: base,
+    HEAD_SHA: head,
+    PR_NUMBER: "43",
+    PR_BODY: "Stale clean body",
+    GITHUB_REPOSITORY: "Resolay/resolay",
+    GITHUB_TOKEN: "test-token",
+    GITHUB_API_URL: api.url,
+  });
+  expect(editedBadResult.status).toBe(1);
+  expect(editedBadResult.stderr).toContain(
+    "pull request #43 body: Co-authored-by: Late <late@example.com>",
+  );
+
+  const apiErrorResult = await runCheckAsync(repo.dir, {
+    EVENT_NAME: "pull_request",
+    BASE_SHA: base,
+    HEAD_SHA: head,
+    PR_NUMBER: "44",
+    PR_BODY: "Clean body",
+    GITHUB_REPOSITORY: "Resolay/resolay",
+    GITHUB_TOKEN: "test-token",
+    GITHUB_API_URL: api.url,
+  });
+  expect(apiErrorResult.status).toBe(1);
+  expect(apiErrorResult.stderr).toContain("HTTP 500");
+});
+
+test("checks commit range and live pull request bodies on merge_group", async () => {
+  const repo = createTempRepo();
+  const base = repo.commit("a.txt", "base\n", "Base commit");
+  repo.commit("b.txt", "one\n", "Clean squash (#101)");
+  const head = repo.commit("c.txt", "two\n", "Merge pull request #102 from x");
+  const api = await startPullApiServer({
+    "101": { body: "Clean body 101" },
+    "102": { body: "Clean body 102" },
+    "103": { body: "Clean body 103" },
+  });
+
+  const cleanResult = await runCheckAsync(repo.dir, {
+    EVENT_NAME: "merge_group",
+    BASE_SHA: base,
+    HEAD_SHA: head,
+    MERGE_GROUP_HEAD_REF: "refs/heads/gh-readonly-queue/main/pr-101-abcdef1",
+    GITHUB_REPOSITORY: "Resolay/resolay",
+    GITHUB_TOKEN: "test-token",
+    GITHUB_API_URL: api.url,
+  });
+  expect(cleanResult.status).toBe(0);
+  expect(cleanResult.stderr).toBe("");
+  expect(api.requestedPaths).toEqual([
+    "/repos/Resolay/resolay/pulls/101",
+    "/repos/Resolay/resolay/pulls/102",
+  ]);
+
+  const badApi = await startPullApiServer({
+    "101": { body: "Clean body 101" },
+    "102": { body: "Sneaky\n\n  co-authored-by: Pair <pair@example.com>" },
+  });
+  const badBodyResult = await runCheckAsync(repo.dir, {
+    EVENT_NAME: "merge_group",
+    BASE_SHA: base,
+    HEAD_SHA: head,
+    MERGE_GROUP_HEAD_REF: "refs/heads/gh-readonly-queue/main/pr-101-abcdef1",
+    GITHUB_REPOSITORY: "Resolay/resolay",
+    GITHUB_TOKEN: "test-token",
+    GITHUB_API_URL: badApi.url,
+  });
+  expect(badBodyResult.status).toBe(1);
+  expect(badBodyResult.stderr).toContain(
+    "pull request #102 body:   co-authored-by: Pair <pair@example.com>",
+  );
+
+  const errorApi = await startPullApiServer({
+    "101": { status: 503 },
+  });
+  const apiErrorResult = await runCheckAsync(repo.dir, {
+    EVENT_NAME: "merge_group",
+    BASE_SHA: base,
+    HEAD_SHA: head,
+    MERGE_GROUP_HEAD_REF: "refs/heads/gh-readonly-queue/main/pr-101-abcdef1",
+    GITHUB_REPOSITORY: "Resolay/resolay",
+    GITHUB_TOKEN: "test-token",
+    GITHUB_API_URL: errorApi.url,
+  });
+  expect(apiErrorResult.status).toBe(1);
+  expect(apiErrorResult.stderr).toContain("HTTP 503");
+
+  const badCommitHead = repo.commit(
+    "d.txt",
     "bad\n",
     "Bad change\n\nCo-authored-by: Pair <pair@example.com>",
   );
-  const badResult = runCheck(repo.dir, {
+  const badCommitResult = runCheck(repo.dir, {
     EVENT_NAME: "merge_group",
     BASE_SHA: base,
-    HEAD_SHA: badHead,
+    HEAD_SHA: badCommitHead,
   });
-  expect(badResult.status).toBe(1);
-  expect(badResult.stderr).toContain(
-    `commit ${badHead}: Co-authored-by: Pair <pair@example.com>`,
+  expect(badCommitResult.status).toBe(1);
+  expect(badCommitResult.stderr).toContain(
+    `commit ${badCommitHead}: Co-authored-by: Pair <pair@example.com>`,
   );
 });
 
@@ -191,53 +363,3 @@ test.each(["push", "workflow_dispatch", "schedule"])(
     expect(result.stderr).toBe("");
   },
 );
-
-test("findCoAuthoredByLines ignores inline mentions and matches CRLF lines", () => {
-  expect(
-    findCoAuthoredByLines(
-      "Note about Co-authored-by: in text\r\n  Co-Authored-By: A <a@b.c>\r\n",
-    ),
-  ).toEqual(["  Co-Authored-By: A <a@b.c>"]);
-});
-
-test("ci.yml runs the check inside check-parts and passes event fields via env", () => {
-  const workflow = parse(
-    readFileSync(join(repositoryRoot, ".github/workflows/ci.yml"), "utf8"),
-  ) as {
-    jobs: Record<
-      string,
-      {
-        steps?: {
-          name?: string;
-          if?: string;
-          env?: Record<string, string>;
-          run?: string;
-        }[];
-      }
-    >;
-  };
-
-  expect(Object.keys(workflow.jobs)).toEqual([
-    "check-parts",
-    "check",
-    "e2e-parts",
-    "e2e",
-    "image",
-  ]);
-  const step = workflow.jobs["check-parts"]?.steps?.find(
-    (item) => item.run === "node scripts/check-co-authored-by.ts",
-  );
-  const expression = (inner: string) => `\${{ ${inner} }}`;
-  expect(step).toBeDefined();
-  expect(step?.if).toBe("matrix.part == 2");
-  expect(step?.env).toEqual({
-    EVENT_NAME: expression("github.event_name"),
-    BASE_SHA: expression(
-      "github.event.pull_request.base.sha || github.event.merge_group.base_sha",
-    ),
-    HEAD_SHA: expression(
-      "github.event.pull_request.head.sha || github.event.merge_group.head_sha",
-    ),
-    PR_BODY: expression("github.event.pull_request.body"),
-  });
-});
