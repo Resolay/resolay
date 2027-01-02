@@ -330,7 +330,7 @@ An initiative is a goal with an owner, a target date and the tasks it requires. 
 
 | Request under `/api/v1`                      | Result                                                                                                                                                                                                                                                    |
 | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /outcomes/{id}/initiatives`             | A page of the project's initiatives, newest first, and an `etag` that covers all of them. Withdrawn ones are left out, and `withdrawn=true` lists only those.                                                                                             |
+| `GET /outcomes/{id}/initiatives`             | A page of the project's initiatives, newest first, and an `etag` that covers those that start in the project. `withdrawn=true` lists only the withdrawn ones, which are left out otherwise, and `linked=true` [those of other projects](#link-projects).  |
 | `POST /outcomes/{id}/initiatives`            | Creates an initiative from `name`, `goal` (Markdown), `ownerId`, `targetOn` and `taskIds`, with status `201`. Name 1 to 1,000 unarchived tasks by their UUIDs. `linkedOutcomeIds` links up to 100 more projects, and the tasks can come from any of them. |
 | `GET /initiatives/{id}`                      | One initiative.                                                                                                                                                                                                                                           |
 | `PATCH /initiatives/{id}`                    | Changes any of `name`, `goal`, `ownerId` and `targetOn`, or only `withdrawn`. An edit equal to the stored values changes nothing and keeps the `etag`.                                                                                                    |
@@ -353,6 +353,8 @@ Send `withdrawn: true` on its own to withdraw an initiative that is not wanted, 
 #### Link projects
 
 Link another project to add its tasks to an initiative. Linking gives nobody access to anything. Everyone sees only the linked projects, tasks and counts that they can open themselves.
+
+`GET /outcomes/{id}/initiatives?linked=true` lists the initiatives that start in another project and link this one, newest first. `homeOutcomeId` tells where each starts. Only those whose home project you can open are listed. The `etag` of this answer is still that of the initiatives that start in this project, for a creation here, and does not cover the linked ones.
 
 Get the project with `GET /initiatives/{id}/outcomes/{outcomeId}`. Then send `{ "linked": true }` or `{ "linked": false }` to the same path with `PUT`, with a new `Idempotency-Key` and the `etag` of that answer as `If-Match`. You must be able to edit both the home project and the other one. A request that changes nothing keeps the `etag`.
 

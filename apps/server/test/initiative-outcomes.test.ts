@@ -10,12 +10,24 @@ import {
 } from "@resolay/schema";
 import { expect, test, vi } from "vitest";
 import { type Credentials, listen, type Sent, send } from "./client.ts";
-import { personalToken } from "./fixtures.ts";
+import {
+  addAgentCreatedBy,
+  agentToken,
+  createProject,
+  personalToken,
+  setMember,
+} from "./fixtures.ts";
 import { heldTransaction, runInLockOrder } from "./held-locks.ts";
 import { initiativeOf, planningWorld } from "./initiative-fixtures.ts";
 import { result } from "./outcome-fixtures.ts";
 import { clientsOf, resourceAnswer, toolAnswer } from "./planning-clients.ts";
-import { newTask, patchTask, refused, written } from "./task-fixtures.ts";
+import {
+  newTask,
+  patchTask,
+  person,
+  refused,
+  written,
+} from "./task-fixtures.ts";
 
 vi.setConfig({ testTimeout: 20_000 });
 
@@ -348,4 +360,94 @@ test("REST, the CLI and MCP link and show the same projects", {
   const created = await toolAnswer(http, "save_initiative", creation);
   const { id } = Object(created);
   expect(await w.linked(w.mia, id)).toEqual([w.docs, w.home]);
+  const path = `${w.path(w.docs)}?linked=true`;
+  const { body: list } = await send(w.workspace.app, "GET", path, { as });
+  expect(InitiativeList.parse(list).data).toEqual([created]);
+  expect(await cli(["list", "--project", w.docs, "--linked"])).toEqual(list);
+  for (const mcp of [stdio, http]) {
+    const args = { outcomeId: w.docs, linked: true };
+    expect(await toolAnswer(mcp, "list_initiatives", args)).toEqual(list);
+    const uri = `resolay://outcomes/${w.docs}/initiatives?linked=true`;
+    expect(await resourceAnswer(mcp, uri)).toEqual(list);
+  }
+});
+
+test("a project lists the linked initiatives whose home the reader can open, and no sign of the others", async () => {
+  const w = await linkedWorld();
+  const { app } = w.workspace;
+  const pat = await person(w.workspace, "pat");
+  const ann = await person(w.workspace, "ann");
+  const bot = await addAgentCreatedBy(w.workspace, pat, "bot");
+  const ops = await createProject(w.workspace, w.lou, "OPS");
+  await setMember(w.workspace, "OPS", pat.id, "member", w.lou);
+  await setMember(w.workspace, "HID", ann.id, "member", w.lou);
+  const fields = { name: "Shared", leadTeamId: ops.id, teamIds: [w.eng.id] };
+  const shared = result(await w.projects.create(fields), 201).id;
+  const outside = await agentToken(w.workspace, bot);
+  const readers = [w.lou, w.mia, pat.credentials, ann.credentials, outside];
+  const read = (as: Credentials, query = "", of: string = shared) =>
+    send(app, "GET", `${w.path(of)}?linked=true${query}`, { as });
+  const pages = async (as: Credentials, query = "") => {
+    const ids: string[][] = [];
+    let next: string | null = "";
+    while (next !== null) {
+      const sent = await read(as, `&limit=1${query}${next}`);
+      if (sent.status === 404) return refused(sent, "not-found").title;
+      const { data, nextCursor } = InitiativeList.parse(sent.body);
+      ids.push(data.map(({ id }) => id));
+      next = nextCursor && `&cursor=${nextCursor}`;
+    }
+    return ids;
+  };
+  const seen = (query?: string) =>
+    Promise.all(readers.map((as) => pages(as, query)));
+  const before = await read(pat.credentials);
+  const add = async (of: string, taskId: string) => {
+    const { etag } = InitiativeList.parse((await w.list(w.lou, of)).body);
+    const scope = { taskIds: [taskId], linkedOutcomeIds: [shared] };
+    const change = { ...scope, ownerId: w.louId };
+    const sent = await w.create(w.lou, etag, randomUUID(), change, of);
+    return initiativeOf(sent, 201);
+  };
+  const plan = { title: "Plan", teamId: w.hid.id, outcomeId: w.secret };
+  const first = await add(w.home, w.tasks.sign);
+  const secret = await add(
+    w.secret,
+    (await newTask(w.workspace, w.lou, plan)).id,
+  );
+  const last = await add(w.home, w.tasks.sign);
+
+  const unknown = refused(await read(w.mia, "", randomUUID()), "not-found");
+  const none = unknown.title;
+  const all = [[last.id], [secret.id], [first.id]];
+  expect(await seen()).toEqual([
+    all,
+    [[last.id], [first.id]],
+    [[]],
+    none,
+    none,
+  ]);
+  expect((await read(pat.credentials)).text).toBe(before.text);
+  for (const as of [ann.credentials, outside])
+    expect(refused(await read(as), "not-found")).toEqual(unknown);
+  for (const { body } of [
+    await w.list(w.lou, shared),
+    await read(w.lou, "", w.home),
+  ])
+    expect(InitiativeList.parse(body).data).toEqual([]);
+
+  await w.pool.query(
+    "update initiative_outcome set linked = false where initiative_id = $1 and outcome_id = $2",
+    [first.id, shared],
+  );
+  initiativeOf(await w.edit(w.mia, last, { withdrawn: true }), 200);
+  expect(await seen()).toEqual([[[secret.id]], [[]], [[]], none, none]);
+  const withdrawn = [[last.id]];
+  expect(await seen("&withdrawn=true")).toEqual([
+    withdrawn,
+    withdrawn,
+    [[]],
+    none,
+    none,
+  ]);
 });

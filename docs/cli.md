@@ -44,7 +44,7 @@ These commands call the API with the same variables as [`resolay mcp`](mcp.md#ov
 | `resolay project get ID`                    | Prints one project.                                                                      |
 | `resolay team list`                         | Lists the teams you have joined.                                                         |
 | `resolay team get KEY`                      | Prints one team. A key it used before also works.                                        |
-| `resolay initiative list --project ID`      | Lists a project's initiatives. Add `--withdrawn` for the withdrawn ones.                 |
+| `resolay initiative list --project ID`      | Lists a project's initiatives. `--withdrawn` and `--linked` list other ones.             |
 | `resolay initiative get ID`                 | Prints one initiative.                                                                   |
 | `resolay initiative tasks ID`               | Prints the counts and a page of the tasks that an initiative requires.                   |
 | `resolay initiative task ID TASK_ID`        | Prints a task and its place in an initiative.                                            |
@@ -121,6 +121,8 @@ Add `--workspace` to a `view` command for [workspace views](api.md#workspace-vie
 `initiative create` and `initiative update` need `--idempotency-key KEY` and `--if-match ETAG`, quotes included: the `etag` of the whole `initiative list` answer to create, and of the initiative to update. The JSON has the fields of an [initiative](api.md#initiatives), which everyone who can open the project sees. A `notice` in the answer means that an earlier request with the same key saved it, and it may have changed since.
 
 `initiative tasks` takes `--bucket` with the name of a count, and `--team` and `--project` with IDs. [Remaining work](api.md#remaining-work) explains the counts and when a list is complete.
+
+See [linked projects](api.md#link-projects) for what `initiative list --linked` lists.
 
 To withdraw an initiative, pass `{"withdrawn": true}` to `initiative update`, and `{"withdrawn": false}` to reinstate it.
 

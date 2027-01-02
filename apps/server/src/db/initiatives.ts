@@ -16,6 +16,7 @@ import {
   isNotNull,
   isNull,
   lt,
+  ne,
   or,
   type SQL,
   sql,
@@ -150,27 +151,39 @@ export function findInitiative(
 export function listInitiatives(
   db: Database,
   authenticated: Caller,
-  home: OutcomeId,
-  withdrawn: boolean,
+  id: OutcomeId,
+  { withdrawn, linked }: { withdrawn: boolean; linked: boolean },
   after: string | null,
   limit: number,
 ): Promise<InitiativeList | null> {
   return db.transaction(async (tx) => {
     const caller = await callerInSnapshot(tx, authenticated);
-    if (!caller || !(await participatingTeams(tx, caller, home)).size)
+    if (!caller || !(await participatingTeams(tx, caller, id)).size)
       return null;
+    const links = tx
+      .select({ id: initiativeOutcome.initiativeId })
+      .from(initiativeOutcome)
+      .where(
+        and(
+          eq(initiativeOutcome.initiativeId, initiative.id),
+          eq(initiativeOutcome.outcomeId, id),
+          initiativeOutcome.linked,
+        ),
+      );
     const rows = await shown(
       tx,
       caller,
       and(
-        eq(initiative.homeOutcomeId, home),
+        linked
+          ? and(ne(initiative.homeOutcomeId, id), exists(links))
+          : eq(initiative.homeOutcomeId, id),
         eq(initiative.withdrawn, withdrawn),
         after ? lt(initiative.id, after) : undefined,
       ),
       limit + 1,
     );
     const page = pageOf(rows, limit, (row) => row);
-    return { ...page, etag: await setTag(tx, home) };
+    return { ...page, etag: await setTag(tx, id) };
   }, readSnapshot);
 }
 

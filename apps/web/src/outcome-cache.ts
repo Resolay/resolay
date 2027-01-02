@@ -1,4 +1,4 @@
-import type { ActorId, Outcome, OutcomeId } from "@resolay/schema";
+import type { ActorId, Initiative, Outcome, OutcomeId } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import type { Query, QueryClient, QueryKey } from "@tanstack/react-query";
 import { type Session, savedReads } from "./api.ts";
@@ -28,6 +28,11 @@ function listFilter(userId: ActorId) {
   return { queryKey: outcomeListsKey(userId) };
 }
 
+const linkedLists = (userId: ActorId) => ({
+  queryKey: ["initiatives", userId, "list"],
+  predicate: ({ queryKey }: Query) => queryKey[4] === "linked",
+});
+
 function evictRows(
   client: QueryClient,
   userId: ActorId,
@@ -54,6 +59,17 @@ function forgetTasksAndRows(
   void client.cancelQueries(tasks);
   client.removeQueries(tasks);
   evictRows(client, userId, (row) => row.id === id);
+  const linked = linkedLists(userId);
+  void client.cancelQueries(linked);
+  client.setQueriesData<{ rows: Initiative[] } | null>(
+    linked,
+    (shown) =>
+      shown && {
+        ...shown,
+        rows: shown.rows.filter((row) => row.homeOutcomeId !== id),
+      },
+  );
+  void client.invalidateQueries(linked);
 }
 
 function forgetOutcome(client: QueryClient, userId: ActorId, id: OutcomeId) {
@@ -129,6 +145,7 @@ export async function readOutcomes(
       .filter(({ id }) => !kept.has(id))
       .map(({ id }) => ({ id, teams: [] }));
     readAgainAfterLoss(client, userId, query, [...rows, ...gone]);
+    if (gone.length) void client.invalidateQueries(linkedLists(userId));
   }
   return rows;
 }
