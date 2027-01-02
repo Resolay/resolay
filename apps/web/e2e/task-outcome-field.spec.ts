@@ -1092,11 +1092,11 @@ test.describe("Requests held during task edits", () => {
     expect(await detail).toMatchObject(totals(first, 0));
     await expect(page.getByText("0 of 0 tasks done").first()).toBeVisible();
     await expect(page.getByText("No tasks yet", { exact: true })).toBeVisible();
+    const initial = projectsAnswered(page, team.key);
     await page.getByRole("button", { name: "Create new task" }).click();
     const dialog = page.getByRole("dialog", { name: "New task" });
     const teamSelect = dialog.getByRole("combobox", { name: "Team" });
     const projectSelect = dialog.getByRole("combobox", { name: "Project" });
-    const initial = projectsAnswered(page, team.key);
     await teamSelect.selectOption(team.id);
     const choices = await projectRows(initial);
     expect(choices.find(({ id }) => id === first.id)).toMatchObject(
