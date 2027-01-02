@@ -397,6 +397,19 @@ export async function participatingTeams(
   return new Set(rows.map((row) => row.id));
 }
 
+export function readInOutcome<Found>(
+  db: Database,
+  authenticated: Caller,
+  id: OutcomeId,
+  read: (tx: Transaction, caller: Caller) => Promise<Found | null>,
+): Promise<Found | null> {
+  return db.transaction(async (tx) => {
+    const caller = await callerInSnapshot(tx, authenticated);
+    const teams = caller && (await participatingTeams(tx, caller, id));
+    return caller && teams?.size ? read(tx, caller) : null;
+  }, readSnapshot);
+}
+
 export async function canReplayOutcome(
   db: Database,
   authenticated: Caller,

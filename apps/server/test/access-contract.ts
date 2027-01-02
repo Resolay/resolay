@@ -3,6 +3,8 @@ import {
   type authorizationServerMetadataRoute,
   ChatIntegration,
   ChatTarget,
+  Commitment,
+  CommitmentList,
   CreatedAdminOAuthClient,
   CreatedInvite,
   CreatedPersonalAccessToken,
@@ -476,6 +478,19 @@ export const accessContract = defineAccessContract({
   ),
   saveMilestoneTask: operation(
     "put /api/v1/milestones/{id}/tasks/{taskId}",
+    writeTasks,
+  ),
+  listCommitments: operation("get /api/v1/outcomes/{id}/commitments", read),
+  createCommitment: operation(
+    "post /api/v1/outcomes/{id}/commitments",
+    writeTasks,
+  ),
+  getCommitment: operation(
+    "get /api/v1/outcomes/{id}/commitments/{commitmentId}",
+    read,
+  ),
+  settleCommitment: operation(
+    "post /api/v1/outcomes/{id}/commitments/{commitmentId}/settle",
     writeTasks,
   ),
   getOutcome: operation("get /api/v1/outcomes/{id}", read),
@@ -1185,6 +1200,31 @@ async function seedAccessResources(
     },
     body: { ...ahead, taskIds: [free.id] },
   };
+  const commitments = `/api/v1/outcomes/${outcome.id}/commitments`;
+  const commitmentsTag = async () =>
+    CommitmentList.parse(
+      (await send(app, "GET", commitments, { as: admin })).body,
+    ).etag;
+  const promise = { text: "Keep access open" };
+  const commitment = Commitment.parse(
+    (
+      await send(app, "POST", commitments, {
+        as: admin,
+        body: promise,
+        headers: {
+          "Idempotency-Key": "seed commitment",
+          "If-Match": await commitmentsTag(),
+        },
+      })
+    ).body,
+  );
+  const newCommitment = {
+    headers: {
+      "idempotency-key": "probe commitment",
+      "if-match": await commitmentsTag(),
+    },
+    body: promise,
+  };
   const existingBlocker = await newTask(workspace, admin, {
     projectId: project.id,
     title: "Existing blocker",
@@ -1514,6 +1554,8 @@ async function seedAccessResources(
     newMilestone,
     inMilestone,
     inMilestoneTag,
+    commitment,
+    newCommitment,
     comment,
     commentToDelete,
     inbox,
@@ -1765,6 +1807,8 @@ export async function accessWorkspace(
       createMilestone: planner,
       updateMilestone: planner,
       saveMilestoneTask: planner,
+      createCommitment: planner,
+      settleCommitment: planner,
       readAllNotifications: resources.readAllNotification.credentials,
       archiveReadNotifications: resources.archiveReadNotification.credentials,
     } as Partial<Record<OperationId, Credentials>>,
@@ -2060,6 +2104,19 @@ function requestFixtures(
         "if-match": r.inMilestoneTag,
       },
       body: { included: false },
+    },
+    listCommitments: { params: { id: r.outcome.id }, query: {} },
+    createCommitment: { params: { id: r.outcome.id }, ...r.newCommitment },
+    getCommitment: {
+      params: { id: r.outcome.id, commitmentId: r.commitment.id },
+    },
+    settleCommitment: {
+      params: { id: r.outcome.id, commitmentId: r.commitment.id },
+      headers: {
+        "idempotency-key": "probe settlement",
+        "if-match": r.commitment.etag,
+      },
+      body: { settlement: "Done" },
     },
     getOutcome: { params: { id: r.outcome.id }, query: {} },
     createOutcome: {
