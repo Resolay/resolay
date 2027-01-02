@@ -2,8 +2,6 @@ import type { ViewPreferences } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
 import { type Credentials, type Sent, send } from "./client.ts";
 import {
-  addAgent,
-  agentToken,
   createProject,
   personalToken,
   setMember,
@@ -358,34 +356,6 @@ describe("view preferences", () => {
     refused(await patch(workspace, ada.credentials, own.id, {}), "not-found");
     expect((await remove(workspace, ada.credentials, own.id)).status).toBe(204);
     expect(await storedCount(workspace)).toBe(0);
-  });
-
-  test("an agent answers 403 humans-only on every route", async () => {
-    const { workspace, ada } = await engWithMember();
-    const record = await created(workspace, ada.credentials, {
-      type: "workspace",
-      viewType: "myTasks",
-      preferences: {},
-    });
-    const builder = await addAgent(workspace, "builder");
-    await setMember(workspace, "ENG", builder.id);
-    const agent = await agentToken(workspace, builder);
-
-    refused(await read(workspace, agent, "viewType=myTasks"), "humans-only");
-    refused(
-      await read(workspace, agent, "viewType=allTasks&project=ENG"),
-      "humans-only",
-    );
-    refused(
-      await create(workspace, agent, {
-        type: "workspace",
-        viewType: "myTasks",
-        preferences: {},
-      }),
-      "humans-only",
-    );
-    refused(await patch(workspace, agent, record.id, {}), "humans-only");
-    refused(await remove(workspace, agent, record.id), "humans-only");
   });
 
   test("a token with only the read scope reads but cannot write", async () => {

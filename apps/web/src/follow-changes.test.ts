@@ -21,6 +21,7 @@ import { displayViews } from "./display-options.ts";
 import {
   changesQuery,
   readAfterReconnect,
+  readAgainUnderControl,
   rememberRead,
 } from "./follow-changes.ts";
 import type { MyTasksView } from "./my-tasks.ts";
@@ -713,3 +714,68 @@ test("a page that opens in the settings reads once more after it left them", asy
   expect(asked).toEqual([start, "7"]);
   expect(teams).toHaveBeenCalledTimes(2);
 });
+
+test("a page that comes under control reads the person first, then all it holds, also what was under way and what is no longer shown", async () => {
+  await followAndSettle();
+  const reads: string[] = [];
+  const reading = (name: string) =>
+    defaultRead().mockImplementation(async () => {
+      reads.push(name);
+      return name;
+    });
+  shown("tasks", reading("tasks"));
+  shown("me", reading("me"), meQuery.queryKey);
+  await client.fetchQuery({ queryKey: ["left"], queryFn: reading("left") });
+  const underWay = Promise.withResolvers<string>();
+  const instance = defaultRead().mockReturnValueOnce(underWay.promise);
+  shown("instance", instance);
+  await pass(0);
+  const again = readAgainUnderControl(client);
+  await pass(0);
+  expect(reads).toEqual(["tasks", "me", "left"]);
+
+  underWay.resolve("read");
+  await again;
+  expect(reads[3]).toBe("me");
+  expect(reads.slice(4)).toEqual(expect.arrayContaining(["tasks", "left"]));
+  expect(instance).toHaveBeenCalledTimes(2);
+});
+
+test("a page that comes under control reads again what started before the person was read again", async () => {
+  await followAndSettle();
+  const me = shown("me", undefined, meQuery.queryKey);
+  await pass(0);
+  const person = Promise.withResolvers<string>();
+  const underWay = Promise.withResolvers<string>();
+  me.mockReturnValueOnce(person.promise);
+  const again = readAgainUnderControl(client);
+  await pass(0);
+  const instance = defaultRead().mockReturnValueOnce(underWay.promise);
+  shown("instance", instance);
+  await pass(0);
+
+  person.resolve("read");
+  await pass(0);
+  underWay.resolve("read");
+  await again;
+  expect(instance).toHaveBeenCalledTimes(2);
+});
+
+test.each(["me", "instance"] as const)(
+  "a page that comes under control shows no change while and after reading %s again fails",
+  async (failing) => {
+    await followAndSettle();
+    const instance = shown("instance");
+    const reads = { me: shown("me", undefined, meQuery.queryKey), instance };
+    await pass(0);
+    const before = client.getQueryState([failing]);
+    reads[failing].mockRejectedValue(new Error("No"));
+    const again = readAgainUnderControl(client).catch(() => {});
+    await pass(0);
+    expect(client.getQueryState([failing])).toEqual(before);
+    await again;
+
+    expect(client.getQueryState([failing])).toEqual(before);
+    expect(instance).toHaveBeenCalledTimes(failing === "me" ? 1 : 2);
+  },
+);

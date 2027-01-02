@@ -1,9 +1,10 @@
 import { createTaskRoute } from "@resolay/schema";
+import { apiCacheName, offlineRuleFor } from "../src/offline.ts";
 import { authMarkThemes, expectAuthMark } from "./auth-mark.ts";
 import { admin } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
-import { openSignedIn, signIn } from "./sign-in.ts";
-import { expect, type Page, test } from "./test.ts";
+import { installApiSession, openSignedIn, signIn } from "./sign-in.ts";
+import { type BrowserContext, expect, type Page, test } from "./test.ts";
 import { setWorkerOffline } from "./worker-network.ts";
 
 const settings = "/settings/account/preferences";
@@ -44,6 +45,12 @@ function store(page: Page, choice: Scheme) {
     (value) => localStorage.setItem("resolay.appearance", value),
     choice,
   );
+}
+
+function untilControlled(page: Page) {
+  return expect
+    .poll(() => page.evaluate("navigator.serviceWorker.controller !== null"))
+    .toBe(true);
 }
 
 for (const choice of ["dark", "light", "system"] as const) {
@@ -176,15 +183,122 @@ test("offline, the page that the service worker keeps has the chosen colors", as
   page,
   context,
 }) => {
+  await page.goto("/sign-in");
+  await untilControlled(page);
   await signIn(page, admin);
-  await expect
-    .poll(() => page.evaluate("navigator.serviceWorker.controller !== null"))
-    .toBe(true);
   await store(page, "dark");
   await setWorkerOffline(context, true);
   await page.reload();
   await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
   await expectLook(page, "dark");
+});
+
+async function holdTheWorker(page: Page, context: BrowserContext) {
+  const held = Promise.withResolvers<void>();
+  const starting = Promise.withResolvers<void>();
+  await page.addInitScript(
+    "window.controlledAtStart = navigator.serviceWorker.controller !== null",
+  );
+  await context.route("**/assets/index-*.css", async (route) => {
+    if (route.request().serviceWorker()) {
+      held.resolve();
+      await starting.promise;
+    }
+    await route.fallback();
+  });
+  return {
+    start: async () => {
+      await held.promise;
+      starting.resolve();
+    },
+    untilLateControl: async () => {
+      await starting.promise;
+      expect(await page.evaluate("window.controlledAtStart")).toBe(false);
+      await untilControlled(page);
+    },
+  };
+}
+
+test("the service worker controls the page that sign-in opens, also when it starts while that page loads", async ({
+  page,
+  context,
+}) => {
+  const { start, untilLateControl } = await holdTheWorker(page, context);
+  const opening = Promise.withResolvers<void>();
+  await page.route("/", async (route) => {
+    await start();
+    const worker =
+      context.serviceWorkers()[0] ??
+      (await context.waitForEvent("serviceworker"));
+    await expect
+      .poll(() => worker.evaluate("self.registration.active?.state"))
+      .toBe("activated");
+    opening.resolve();
+    await route.fallback();
+  });
+  await signIn(page, admin);
+  await opening.promise;
+  await untilLateControl();
+});
+
+test.describe("a page that reads again under control", () => {
+  test.use({ readsAgainUnderControl: true });
+
+  test("a page that came under control after it showed its tasks shows them after a reload offline", async ({
+    page,
+    context,
+  }) => {
+    const { api, project } = await workspace();
+    const reader = await newReader(api, project);
+    const { task } = await api.request(createTaskRoute, {
+      body: {
+        projectId: project.id,
+        title: "Oil the chain",
+        assigneeId: reader.user.id,
+      },
+    });
+    const savable = new Set<string>();
+    page.on("response", (response) => {
+      const request = response.request();
+      const rule = offlineRuleFor({
+        method: request.method(),
+        url: response.url(),
+        headers: new Headers(request.headers()),
+      });
+      if (response.ok() && rule && rule.kind !== "team")
+        savable.add(response.url());
+    });
+    const { start, untilLateControl } = await holdTheWorker(page, context);
+    await installApiSession(page, reader.api);
+    await page.goto("/");
+    const shown = page.getByRole("link", { name: new RegExp(task.identifier) });
+    await expect(shown).toBeVisible();
+    await page.keyboard.press("c");
+    const title = page
+      .getByRole("dialog", { name: "New task" })
+      .getByRole("textbox", { name: "Title" });
+    await title.fill("Unsaved words");
+    await start();
+    await untilLateControl();
+    await expect(title).toBeFocused();
+    await expect(title).toHaveValue("Unsaved words");
+    await page.keyboard.press("Escape");
+    await expect
+      .poll(
+        async () => {
+          const saved = await page.evaluate<string[]>(
+            `caches.open("${apiCacheName}").then((cache) => cache.keys())
+            .then((requests) => requests.map(({ url }) => url))`,
+          );
+          return [...savable].filter((url) => !saved.includes(url));
+        },
+        { timeout: 15_000 },
+      )
+      .toEqual([]);
+    await setWorkerOffline(context, true);
+    await page.reload();
+    await expect(shown).toBeVisible();
+  });
 });
 
 test("without storage the app opens and follows the system", async ({

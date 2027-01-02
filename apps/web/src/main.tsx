@@ -24,7 +24,12 @@ import { serviceWorkerOn } from "./browser-push.ts";
 import { forgetCommentDrafts } from "./comment-draft.ts";
 import { forgetComposeDraft } from "./compose-draft.ts";
 import { connectivity } from "./connectivity.ts";
-import { readAfterReconnect, rememberRead } from "./follow-changes.ts";
+import {
+  readAfterReconnect,
+  readAgainUnderControl,
+  rememberRead,
+} from "./follow-changes.ts";
+import { takeControl } from "./offline.ts";
 import { createAppRouter } from "./router.tsx";
 import { startOverWhenTold } from "./session-tabs.ts";
 import { forgetUnsent } from "./unsent.ts";
@@ -84,7 +89,25 @@ window.addEventListener("online", () =>
   connectivity.observe({ kind: "browser-online" }),
 );
 
-if (serviceWorkerOn) void navigator.serviceWorker.register("/sw.js");
+if (serviceWorkerOn) {
+  const { serviceWorker } = navigator;
+  void serviceWorker.register("/sw.js");
+  if (!serviceWorker.controller) {
+    const [visit] = performance.getEntriesByType("navigation");
+    const reloaded =
+      visit instanceof PerformanceNavigationTiming && visit.type === "reload";
+    if (!reloaded) {
+      serviceWorker.addEventListener(
+        "controllerchange",
+        () => void readAgainUnderControl(queryClient).catch(() => {}),
+        { once: true },
+      );
+      void serviceWorker.ready.then(({ active }) => {
+        if (!serviceWorker.controller) active?.postMessage(takeControl);
+      });
+    }
+  }
+}
 
 const reload = document.getElementById("reload");
 if (reload) reload.onclick = () => location.reload();

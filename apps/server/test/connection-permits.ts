@@ -24,14 +24,6 @@ export class ConnectionPermits {
     this.#limit = positiveSafeInteger(limit, "Test connection permit limit");
   }
 
-  get held() {
-    return this.#held;
-  }
-
-  get waiting() {
-    return this.#waiters.size;
-  }
-
   poison(cause: unknown) {
     if (this.#failure) return;
     this.#failure = new Error(
@@ -266,10 +258,6 @@ function workerBudget() {
   const budget = clientPrototype[workerBudgetKey];
   if (!budget) throw new Error("Test connection permits were not installed");
   return budget;
-}
-
-export function workerConnectionPermits() {
-  return workerBudget().permits;
 }
 
 export function retainPermitUntilBackendExit(
