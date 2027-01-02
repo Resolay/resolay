@@ -872,13 +872,20 @@ test("creates an initiative for a project without tasks", async ({ page }) => {
   const home = await api.request(createOutcomeRoute, {
     body: { name: "Empty home", leadTeamId: tasks[0].task.projectId },
   });
-  const { project } = await secondProject(fixture);
+  const unticked = await secondProject(fixture);
+  const { project, task } = await secondProject(fixture);
   await openSignedIn(page, api, `/project/${home.id}`);
   await fillFields(page);
   const dialog = dialogOf(page);
   await expect(dialog).toContainText("No tasks yet.");
-  await dialog.getByRole("checkbox", { name: project.name }).press("Space");
-  await dialog.getByRole("checkbox", { name: "Write copy" }).press("Space");
+  const tick = (name: string, exact = true) =>
+    dialog.getByRole("checkbox", { name, exact }).press("Space");
+  await tick(unticked.project.name);
+  await tick(project.name);
+  await tick(unticked.task.identifier, false);
+  await tick(task.identifier, false);
+  await tick(unticked.project.name);
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
   await save(page).press("Enter");
   await expect(count(page, "Remaining 1")).toBeVisible();
   await expect(projectsOf(page).getByRole("link")).toHaveText([

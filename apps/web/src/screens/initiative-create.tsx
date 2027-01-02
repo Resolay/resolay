@@ -292,9 +292,12 @@ export function PlanDialog({
   );
   const [told, setTold] = useState("");
   const [names] = useState(() => new Map<string, string>());
+  const [projectOf] = useState(() => new Map<string, OutcomeId | null>());
   for (const { id, name } of linkable ?? []) names.set(id, name);
-  for (const { id, identifier, title } of tasks.choices ?? [])
+  for (const { id, identifier, title, outcomeId } of tasks.choices ?? []) {
     names.set(id, `${identifier} ${title}`);
+    projectOf.set(id, outcomeId);
+  }
   const gone = [
     ...(linkable ? values.linkedOutcomeIds : []),
     ...(tasks.choices ? values.taskIds : []),
@@ -302,6 +305,7 @@ export function PlanDialog({
     (id) =>
       !draft.sent && ![...linked, ...picked].some((pick) => pick.id === id),
   );
+  if (told && tasks.choices && !draft.sent && !gone.length) setTold("");
 
   const save = useMutation({
     mutationFn: async ({ sent: { key, body }, tag }: Ready) => {
@@ -515,7 +519,12 @@ export function PlanDialog({
                     list={values.linkedOutcomeIds}
                     id={other.id}
                     onChange={(ids) =>
-                      change({ linkedOutcomeIds: ids as OutcomeId[] })
+                      change({
+                        linkedOutcomeIds: ids as OutcomeId[],
+                        taskIds: values.taskIds.filter(
+                          (task) => projectOf.get(task) !== other.id,
+                        ),
+                      })
                     }
                   >
                     {other.name}
@@ -621,7 +630,8 @@ export function PlanDialog({
               variant="primary"
               type="submit"
               disabled={
-                (owned && !values.goal.trim()) || (!id && !picked.length)
+                (owned && !values.goal.trim()) ||
+                (!id && !draft.sent && !picked.length)
               }
             >
               {id ? "Save" : `Create ${kind}`}
