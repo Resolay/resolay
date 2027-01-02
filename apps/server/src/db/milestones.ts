@@ -21,7 +21,7 @@ import { canReadOutcome } from "./outcome-visibility.ts";
 import {
   callerInSnapshot,
   lockOutcomeWrite,
-  participatingTeams,
+  readInOutcome,
 } from "./outcomes.ts";
 import { planningTags } from "./planning-tag.ts";
 import { milestone, requiredTask } from "./schema.ts";
@@ -96,16 +96,13 @@ export function listMilestones(
   after: string | null,
   limit: number,
 ): Promise<MilestoneList | null> {
-  return db.transaction(async (tx) => {
-    const caller = await callerInSnapshot(tx, authenticated);
-    if (!caller || !(await participatingTeams(tx, caller, outcomeId)).size)
-      return null;
+  return readInOutcome(db, authenticated, outcomeId, async (tx, caller) => {
     const ofProject = eq(milestone.outcomeId, outcomeId);
     const older = after ? lt(milestone.id, after) : undefined;
     const rows = await shown(tx, caller, and(ofProject, older), limit + 1);
     const page = pageOf(rows, limit, (row) => row);
     return { ...page, etag: await setTag(tx, outcomeId) };
-  }, readSnapshot);
+  });
 }
 
 export async function createMilestone(
