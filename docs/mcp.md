@@ -164,30 +164,55 @@ A [commitment](api.md#commitments) is what one Project itself promises. To write
 
 ## Resources
 
-Saved views, Projects, Teams, initiatives, milestones, and the commitments of a Project are also MCP resources:
+What the reading tools read is also available as MCP resources:
 
-| URI                                   | API call                                           |
-| ------------------------------------- | -------------------------------------------------- |
-| `resolay://views/{id}`                | `GET /api/v1/views/{id}`.                          |
-| `resolay://workspace-views/{id}`      | `GET /api/v1/workspace-views/{id}`.                |
-| `resolay://outcomes/{id}`             | `GET /api/v1/outcomes/{id}`.                       |
-| `resolay://outcomes/{id}/initiatives` | `GET /api/v1/outcomes/{id}/initiatives?limit=200`. |
-| `resolay://initiatives/{id}`          | `GET /api/v1/initiatives/{id}`.                    |
-| `resolay://initiatives/{id}/tasks`    | `GET /api/v1/initiatives/{id}/tasks?limit=200`.    |
-| `resolay://initiatives/{id}/outcomes` | `GET /api/v1/initiatives/{id}/outcomes?limit=200`. |
-| `resolay://outcomes/{id}/milestones`  | `GET /api/v1/outcomes/{id}/milestones?limit=200`.  |
-| `resolay://milestones/{id}`           | `GET /api/v1/milestones/{id}`.                     |
-| `resolay://milestones/{id}/tasks`     | `GET /api/v1/milestones/{id}/tasks?limit=200`.     |
-| `resolay://outcomes/{id}/commitments` | `GET /api/v1/outcomes/{id}/commitments?limit=200`. |
-| `resolay://teams/{key}`               | `GET /api/v1/teams/{key}`.                         |
+| URI                                                  | Reading tool                             |
+| ---------------------------------------------------- | ---------------------------------------- |
+| `resolay://tasks`                                    | `list_tasks`                             |
+| `resolay://tasks/{id}`                               | `get_task`                               |
+| `resolay://tasks/{id}/comments`                      | `list_comments`                          |
+| `resolay://outcomes`                                 | `list_outcomes`                          |
+| `resolay://outcomes/{id}`                            | `get_outcome`                            |
+| `resolay://outcomes/{id}/updates`                    | `list_outcome_updates`                   |
+| `resolay://outcomes/{id}/initiatives`                | `list_initiatives`                       |
+| `resolay://outcomes/{id}/milestones`                 | `list_milestones`                        |
+| `resolay://outcomes/{id}/commitments`                | `list_commitments`                       |
+| `resolay://outcomes/{id}/commitments/{commitmentId}` | `get_commitment`                         |
+| `resolay://initiatives/{id}`                         | `get_initiative`                         |
+| `resolay://initiatives/{id}/tasks`                   | `list_initiative_tasks`                  |
+| `resolay://initiatives/{id}/tasks/{taskId}`          | `get_initiative_task`                    |
+| `resolay://initiatives/{id}/outcomes`                | `list_initiative_outcomes`               |
+| `resolay://initiatives/{id}/outcomes/{outcomeId}`    | `get_initiative_outcome`                 |
+| `resolay://milestones/{id}`                          | `get_milestone`                          |
+| `resolay://milestones/{id}/tasks`                    | `list_milestone_tasks`                   |
+| `resolay://milestones/{id}/tasks/{taskId}`           | `get_milestone_task`                     |
+| `resolay://teams`                                    | `list_teams`                             |
+| `resolay://teams/{key}`                              | `get_team`                               |
+| `resolay://teams/{key}/templates`                    | `list_templates`                         |
+| `resolay://teams/{key}/statuses`                     | `list_task_statuses`                     |
+| `resolay://teams/{key}/statuses/{statusId}`          | `get_task_status`                        |
+| `resolay://labels`                                   | `list_task_labels`                       |
+| `resolay://users`                                    | `list_users`                             |
+| `resolay://users/{id}`                               | `get_user`                               |
+| `resolay://views`                                    | `list_views`                             |
+| `resolay://views/{id}`                               | none: `GET /api/v1/views/{id}`           |
+| `resolay://workspace-views/{id}`                     | none: `GET /api/v1/workspace-views/{id}` |
+| `resolay://workspace`                                | `get_workspace`                          |
 
-Projects use `outcomes`, their name in API version 1. The older tools `list_projects` and `get_project` return Teams. A key the Team used before still reads the Team, and the answer carries the current `key`. The Team's `id` never changes.
+A resource answers with the JSON of its tool, as text, and needs the same rights. `whoami`, `get_notifications`, `list_events` and `get_task_report` have no resource. Projects use `outcomes`, their name in API version 1. The older tools `list_projects` and `get_project` return Teams. A key the Team used before still reads the Team, and the answer carries the current `key`. The Team's `id` never changes.
 
-`resources/templates/list` returns these URIs. `resources/list` lists team views, then workspace views, then Projects, then Teams, with up to 50 on a page. Pass each `nextCursor` as the next `cursor` until an answer has none. A page can be empty and still have a `nextCursor`. Items that the MCP server cannot read are left out, and `_meta["resolay/unreadableCount"]` counts those on the page.
+A URI takes the other arguments of its tool as a query, and the description of each template in `resources/templates/list` names them. Separate several values with commas and percent-encode special characters. A list holds up to 200 items unless `limit` says otherwise. While the answer has a `nextCursor`, pass it as `cursor` to get the next page:
 
-`resources/read` returns the API's JSON as text. The `overdueCount` of a Project uses UTC; for another time zone, call `get_outcome` with `timeZone`. Archived Projects, initiatives, and milestones are not listed, but you can read one by its ID.
+```text
+resolay://tasks?team=ENG&statusType=unstarted,started
+resolay://tasks?team=ENG&statusType=unstarted,started&cursor=<nextCursor>
+```
 
-Resources work on `/mcp`, `/mcp/readonly`, and stdio. They need the `read` scope and show only what the caller can see through the tools. Each page and each read makes one API call. A resource that does not exist, one hidden from the caller, and a malformed URI all return the JSON-RPC error `-32002`. An invalid cursor returns `-32602`. Any other API problem, such as a missing scope, returns `-32603` with the problem document in `data`.
+`resources/list` lists team views, then workspace views, then Projects, then Teams, with up to 50 on a page. Pass each `nextCursor` as the next `cursor` until an answer has none. A page can be empty and still have a `nextCursor`. Items that the MCP server cannot read are left out, and `_meta["resolay/unreadableCount"]` counts those on the page.
+
+The `overdueCount` of a Project uses UTC unless the URI names a `timeZone`. Archived Projects, initiatives, and milestones are not listed by `resources/list`, but you can read one by its ID.
+
+Resources work on `/mcp`, `/mcp/readonly`, and stdio. They need the `read` scope and show only what the caller can see through the tools. Each page and each read makes one API call. A resource that does not exist, one hidden from the caller, and a malformed URI all return the JSON-RPC error `-32002`. An unknown query name, a name given twice, a wrong value and an invalid cursor return `-32602`. Any other API problem, such as a missing scope, returns `-32603` with the problem document in `data`.
 
 ## Administrative access
 

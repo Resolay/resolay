@@ -7,28 +7,32 @@ import {
   ReadResourceRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import {
-  getOutcomeRoute,
-  getTeamRoute,
   getViewRoute,
   getWorkspaceViewRoute,
   listOutcomesRoute,
   listTeamsRoute,
   listViewsRoute,
   listWorkspaceViewsRoute,
-  OutcomeId,
-  TeamKey,
+  requiredWorkPagesNotice,
   ViewId,
+  visibleWorkNotice,
 } from "@resolay/schema";
 import { type Client, isProblem, ProblemError } from "@resolay/sdk";
-import type { z } from "zod";
-import { commitmentTemplate } from "./commitments.ts";
-import { initiativeOutcomesTemplate } from "./initiative-outcomes.ts";
-import { initiativeTemplates } from "./initiatives.ts";
-import { milestoneTemplates } from "./milestones.ts";
-import { requiredWorkTemplate } from "./required-work.ts";
+import { z } from "zod";
 
 const mimeType = "application/json";
 const resourceNotFound = -32002;
+const formerTeamArgument = "project";
+const variable = /\{(\w+)(?:=(\w+))?\}/g;
+const requiredWork = `The first 200 required tasks. ${visibleWorkNotice} ${requiredWorkPagesNotice}`;
+
+export type Reads = Map<
+  string,
+  {
+    input?: z.ZodObject | undefined;
+    run: (args: never, signal: AbortSignal) => Promise<object | undefined>;
+  }
+>;
 
 type ListOptions = {
   query: { cursor?: string };
@@ -36,102 +40,271 @@ type ListOptions = {
   onUnreadable: () => void;
 };
 
-type Template = {
+type Source = {
   kind: string;
-  suffix?: string;
   label: string;
-  description?: string;
-  variable?: "key";
-  id: z.ZodType<string>;
-  read: (id: string, signal: AbortSignal) => Promise<object>;
-};
-
-type Source = Template & {
   list: (options: ListOptions) => Promise<{
     data: { id: string; name: string }[];
     nextCursor: string | null;
   }>;
 };
 
+export const resourceTemplates: [
+  path: string,
+  read: string,
+  name: string,
+  description?: string,
+][] = [
+  ["views/{id}", "view", "Team view"],
+  ["workspace-views/{id}", "workspace_view", "Workspace view"],
+  ["outcomes/{id}", "get_outcome", "Project"],
+  ["teams/{key=query}", "get_team", "Team"],
+  [
+    "outcomes/{id=outcomeId}/initiatives",
+    "list_initiatives",
+    "Initiatives of a Project",
+    "The first 200 initiatives of a home project, newest first. Withdrawn ones are left out.",
+  ],
+  [
+    "initiatives/{id}",
+    "get_initiative",
+    "Initiative",
+    "The name, goal, owner and target date of an initiative.",
+  ],
+  [
+    "initiatives/{id=initiativeId}/tasks",
+    "list_initiative_tasks",
+    "Tasks of an initiative",
+    requiredWork,
+  ],
+  [
+    "initiatives/{id=initiativeId}/outcomes",
+    "list_initiative_outcomes",
+    "Projects of an initiative",
+    "The first 200 projects linked to an initiative that you can open, newest first.",
+  ],
+  [
+    "outcomes/{id=outcomeId}/milestones",
+    "list_milestones",
+    "Milestones of a Project",
+    "The first 200 milestones of a project, newest first.",
+  ],
+  [
+    "milestones/{id}",
+    "get_milestone",
+    "Milestone",
+    "The name and target date of a milestone.",
+  ],
+  [
+    "milestones/{id=milestoneId}/tasks",
+    "list_milestone_tasks",
+    "Tasks of a milestone",
+    requiredWork,
+  ],
+  [
+    "outcomes/{id=outcomeId}/commitments",
+    "list_commitments",
+    "Commitments of a Project",
+    "The first 200 commitments of a project, newest first, open and settled.",
+  ],
+  ["tasks", "list_tasks", "Tasks"],
+  ["tasks/{id}", "get_task", "Task"],
+  ["tasks/{id=taskId}/comments", "list_comments", "Comments of a task"],
+  ["teams", "list_teams", "Teams"],
+  ["teams/{key=team}/templates", "list_templates", "Task templates of a team"],
+  [
+    "teams/{key=team}/statuses",
+    "list_task_statuses",
+    "Task statuses of a team",
+  ],
+  ["teams/{key=team}/statuses/{statusId}", "get_task_status", "Task status"],
+  ["outcomes", "list_outcomes", "Projects"],
+  [
+    "outcomes/{id=outcomeId}/updates",
+    "list_outcome_updates",
+    "Updates of a Project",
+  ],
+  [
+    "outcomes/{id=outcomeId}/commitments/{commitmentId}",
+    "get_commitment",
+    "Commitment of a Project",
+  ],
+  [
+    "initiatives/{id=initiativeId}/tasks/{taskId}",
+    "get_initiative_task",
+    "Task of an initiative",
+  ],
+  [
+    "initiatives/{id=initiativeId}/outcomes/{outcomeId}",
+    "get_initiative_outcome",
+    "Project of an initiative",
+  ],
+  [
+    "milestones/{id=milestoneId}/tasks/{taskId}",
+    "get_milestone_task",
+    "Task of a milestone",
+  ],
+  ["views", "list_views", "Views"],
+  ["labels", "list_task_labels", "Task labels"],
+  ["users", "list_users", "People and agents"],
+  ["users/{id=query}", "get_user", "Person or agent"],
+  ["workspace", "get_workspace", "Workspace"],
+];
+
 function sourcesOf(client: Client): Source[] {
   return [
     {
       kind: "views",
       label: "Team view",
-      id: ViewId,
       list: (options) => client.request(listViewsRoute, options),
-      read: (id, signal) =>
-        client.request(getViewRoute, { params: { id }, signal }),
     },
     {
       kind: "workspace-views",
       label: "Workspace view",
-      id: ViewId,
       list: (options) => client.request(listWorkspaceViewsRoute, options),
-      read: (id, signal) =>
-        client.request(getWorkspaceViewRoute, { params: { id }, signal }),
     },
     {
       kind: "outcomes",
       label: "Project",
-      id: OutcomeId,
       list: (options) => client.request(listOutcomesRoute, options),
-      read: (id, signal) =>
-        client.request(getOutcomeRoute, { params: { id }, query: {}, signal }),
     },
     {
       kind: "teams",
       label: "Team",
-      variable: "key",
-      id: TeamKey,
       list: async (options) => {
         const page = await client.request(listTeamsRoute, options);
         const data = page.data.map(({ key, name }) => ({ id: key, name }));
         return { ...page, data };
       },
-      read: (key, signal) =>
-        client.request(getTeamRoute, { params: { key }, signal }),
     },
   ];
 }
 
-const unknownCursor = () =>
-  new McpError(ErrorCode.InvalidParams, "Unknown cursor.");
+function viewReads(client: Client): Reads {
+  const input = z.object({ id: ViewId });
+  type Args = z.output<typeof input>;
+  return new Map([
+    [
+      "view",
+      {
+        input,
+        run: ({ id }: Args, signal) =>
+          client.request(getViewRoute, { params: { id }, signal }),
+      },
+    ],
+    [
+      "workspace_view",
+      {
+        input,
+        run: ({ id }: Args, signal) =>
+          client.request(getWorkspaceViewRoute, { params: { id }, signal }),
+      },
+    ],
+  ]);
+}
+
+function templatesOf(reads: Reads) {
+  return resourceTemplates.map(([path, read, name, about]) => {
+    const found = reads.get(read);
+    if (!found) throw new Error(`Nothing reads resolay://${path}.`);
+    const args = Array.from(
+      path.matchAll(variable),
+      ([, shown, argument = shown]) => argument as string,
+    );
+    const filters = Object.keys(found.input?.shape ?? {}).filter(
+      (key) => key !== formerTeamArgument && !args.includes(key),
+    );
+    const description = [
+      about,
+      filters.length && `Optional query: ${filters.join(", ")}.`,
+      filters.includes("cursor") && "Go on with the nextCursor of the answer.",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    return {
+      ...found,
+      name,
+      description,
+      args,
+      filters,
+      uriTemplate: `resolay://${path.replace(/=\w+/g, "")}`,
+      pattern: new RegExp(`^resolay://${path.replace(variable, "([^/#]+)")}$`),
+    };
+  });
+}
+
+const refused = (message: string) =>
+  new McpError(ErrorCode.InvalidParams, message);
+const unknownCursor = () => refused("Unknown cursor.");
 const notFound = () => new McpError(resourceNotFound, "Resource not found");
 
 function refusalOf(error: unknown): unknown {
-  return error instanceof ProblemError
-    ? new McpError(ErrorCode.InternalError, error.message, error.problem)
-    : error;
+  if (!(error instanceof ProblemError)) return error;
+  const code =
+    error.slug === "validation"
+      ? ErrorCode.InvalidParams
+      : ErrorCode.InternalError;
+  return new McpError(code, error.message, error.problem);
+}
+
+function typedValue(field: z.ZodType, text: string): unknown {
+  if (field.safeParse(text).success) return text;
+  const flag = text === "true";
+  if ((flag || text === "false") && field.safeParse(flag).data === flag)
+    return flag;
+  const several = text.split(",");
+  return field.safeParse(several).success ? several : text;
+}
+
+function argumentsOf(
+  { input, args, filters }: ReturnType<typeof templatesOf>[number],
+  values: string[],
+  search: string,
+): unknown {
+  const query = new URLSearchParams(search.replaceAll("+", "%2B"));
+  const given: Record<string, unknown> = {
+    ...(input?.shape.limit && { limit: 200 }),
+  };
+  for (const [name, text] of query) {
+    if (!input || !filters.includes(name)) {
+      const accepted = filters.length
+        ? `Accepted: ${filters.join(", ")}.`
+        : "This resource takes no query.";
+      throw refused(`Unknown query name ${name}. ${accepted}`);
+    }
+    if (query.getAll(name).length > 1) throw refused(`Give ${name} once.`);
+    given[name] = typedValue(input.shape[name], text);
+  }
+  args.forEach((name, at) => {
+    given[name] = values[at];
+  });
+  const parsed = input?.safeParse(given);
+  if (!parsed) return given;
+  if (parsed.success) return parsed.data;
+  if (parsed.error.issues.some(({ path }) => args.includes(String(path[0]))))
+    throw notFound();
+  throw refused(z.prettifyError(parsed.error));
 }
 
 export function registerResources(
   { server }: McpServer,
   client: Client,
   signal: AbortSignal,
+  reads: Reads,
 ): void {
   const sources = sourcesOf(client);
-  const templates: Template[] = [
-    ...sources,
-    ...initiativeTemplates(client),
-    requiredWorkTemplate(client),
-    initiativeOutcomesTemplate(client),
-    ...milestoneTemplates(client),
-    commitmentTemplate(client),
-  ];
+  const readable = templatesOf(new Map([...reads, ...viewReads(client)]));
   server.registerCapabilities({ resources: {} });
 
   server.setRequestHandler(ListResourceTemplatesRequestSchema, (request) => {
     if (request.params?.cursor !== undefined) throw unknownCursor();
     return {
-      resourceTemplates: templates.map(
-        ({ kind, suffix = "", label, description, variable = "id" }) => ({
-          name: label,
-          ...(description && { description }),
-          uriTemplate: `resolay://${kind}/{${variable}}${suffix}`,
-          mimeType,
-        }),
-      ),
+      resourceTemplates: readable.map(({ name, description, uriTemplate }) => ({
+        name,
+        ...(description && { description }),
+        uriTemplate,
+        mimeType,
+      })),
     };
   });
 
@@ -175,18 +348,17 @@ export function registerResources(
   server.setRequestHandler(
     ReadResourceRequestSchema,
     async ({ params: { uri } }, call) => {
-      const [, kind, name, path = ""] =
-        /^resolay:\/\/([a-z-]+)\/([^/]+)(\/[a-z-]+)?$/.exec(uri) ?? [];
-      const template = templates.find(
-        ({ kind: known, suffix = "" }) => known === kind && suffix === path,
-      );
-      const id = template?.id.safeParse(name).data;
-      if (!template || !id) throw notFound();
+      const [, path = "", search = ""] = /^([^?]*)\??(.*)$/s.exec(uri) ?? [];
+      const template = readable.find(({ pattern }) => pattern.test(path));
+      if (!template) throw notFound();
+      const values = template.pattern.exec(path)?.slice(1) ?? [];
+      const args = argumentsOf(template, values, search) as never;
       const body = await template
-        .read(id, AbortSignal.any([signal, call.signal]))
+        .run(args, AbortSignal.any([signal, call.signal]))
         .catch((error) => {
           throw isProblem(error, "not-found") ? notFound() : refusalOf(error);
         });
+      if (body === undefined) throw notFound();
       return { contents: [{ uri, mimeType, text: JSON.stringify(body) }] };
     },
   );

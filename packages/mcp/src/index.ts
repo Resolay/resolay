@@ -66,6 +66,7 @@ import {
   setOutcomeUpdateReactionRoute,
   TaskId,
   TaskListInput,
+  type TeamKey,
   teamAlias,
   UpdateComment,
   UpdateLabel,
@@ -109,7 +110,7 @@ import {
 } from "./milestone-tasks.ts";
 import { milestoneToolScopes, registerMilestoneTools } from "./milestones.ts";
 import { registerRequiredWorkTool } from "./required-work.ts";
-import { registerResources } from "./resources.ts";
+import { type Reads, registerResources } from "./resources.ts";
 import {
   scopesOfTaskUpdates,
   TaskUpdates,
@@ -496,7 +497,7 @@ export function createMcpServer(
   } = {},
 ): McpServer {
   const server = new McpServer({ name: "resolay", version });
-  registerResources(server, client, signal);
+  const reads: Reads = new Map();
   const isAgent = agent || actor?.kind === "agent";
   let resolvedActorId: Promise<ActorId> | undefined = actor
     ? Promise.resolve(actor.id)
@@ -542,7 +543,20 @@ export function createMcpServer(
     );
   }
 
-  register(
+  function read<Input extends z.ZodObject | undefined = undefined>(
+    name: ToolName,
+    definition: ToolDefinition<Input>,
+    run: (
+      args: z.output<NonNullable<Input>>,
+      signal: AbortSignal,
+    ) => Promise<Record<string, unknown>>,
+  ): void {
+    reads.set(name, { input: definition.inputSchema, run });
+    register(name, definition, ((args: Parameters<typeof run>[0]) =>
+      answer(() => run(args, signal))) as ToolCallback<Input>);
+  }
+
+  read(
     "get_task",
     {
       description:
@@ -552,18 +566,18 @@ export function createMcpServer(
         ...getTaskRoute.request.query.shape,
       }),
     },
-    ({ id, include }) =>
-      answer(async () => {
-        const task = await client.request(getTaskRoute, {
-          params: { ref: id },
-          query: { include: include.join(",") },
-        });
-        return {
-          ...withTeamId(task),
-          ...(task.related ? { related: task.related.map(withTeamId) } : {}),
-          ...(task.graph ? { graph: withGraphTeamIds(task.graph) } : {}),
-        };
-      }),
+    async ({ id, include }, signal) => {
+      const task = await client.request(getTaskRoute, {
+        params: { ref: id },
+        query: { include: include.join(",") },
+        signal,
+      });
+      return {
+        ...withTeamId(task),
+        ...(task.related ? { related: task.related.map(withTeamId) } : {}),
+        ...(task.graph ? { graph: withGraphTeamIds(task.graph) } : {}),
+      };
+    },
   );
 
   const compactTask = ({
@@ -646,7 +660,7 @@ export function createMcpServer(
     },
   );
 
-  register(
+  read(
     "list_tasks",
     {
       description:
@@ -661,63 +675,66 @@ export function createMcpServer(
         ),
       }),
     },
-    ({
-      open,
-      blocked,
-      waiting,
-      archived,
-      compact,
-      rowContext,
-      holderActivity,
-      handoffLine,
-      comments,
-      ...query
-    }) =>
-      answer(async () => {
-        const page = await list(listTasksRoute, {
-          query: {
-            ...query,
-            open: flag(open),
-            blocked: flag(blocked),
-            waiting: flag(waiting),
-            archived: flag(archived),
-            rowContext: flag(rowContext),
-            holderActivity: flag(holderActivity),
-            handoffLine: flag(handoffLine),
-            comments: flag(comments),
-          },
-        });
-        return {
-          ...page,
-          data: compact
-            ? page.data.map((task) => {
-                const row = compactTask(task);
-                if (!handoffLine) return row;
-                const {
-                  id,
-                  version,
-                  holderId,
-                  assigneeId,
+    async (
+      {
+        open,
+        blocked,
+        waiting,
+        archived,
+        compact,
+        rowContext,
+        holderActivity,
+        handoffLine,
+        comments,
+        ...query
+      },
+      signal,
+    ) => {
+      const page = await list(listTasksRoute, {
+        query: {
+          ...query,
+          open: flag(open),
+          blocked: flag(blocked),
+          waiting: flag(waiting),
+          archived: flag(archived),
+          rowContext: flag(rowContext),
+          holderActivity: flag(holderActivity),
+          handoffLine: flag(handoffLine),
+          comments: flag(comments),
+        },
+        signal,
+      });
+      return {
+        ...page,
+        data: compact
+          ? page.data.map((task) => {
+              const row = compactTask(task);
+              if (!handoffLine) return row;
+              const {
+                id,
+                version,
+                holderId,
+                assigneeId,
+                lastHandoff,
+                statusName,
+                statusType,
+              } = task;
+              return {
+                ...row,
+                id,
+                version,
+                holderId,
+                assigneeId,
+                ...(lastHandoff !== undefined && {
                   lastHandoff,
                   statusName,
                   statusType,
-                } = task;
-                return {
-                  ...row,
-                  id,
-                  version,
-                  holderId,
-                  assigneeId,
-                  ...(lastHandoff !== undefined && {
-                    lastHandoff,
-                    statusName,
-                    statusType,
-                  }),
-                };
-              })
-            : page.data.map(withTeamId),
-        };
-      }),
+                }),
+              };
+            })
+          : page.data.map(withTeamId),
+      };
+    },
   );
 
   register(
@@ -809,7 +826,7 @@ export function createMcpServer(
       ),
   );
 
-  register(
+  read(
     "list_comments",
     {
       description:
@@ -819,8 +836,8 @@ export function createMcpServer(
         ...listCommentsRoute.request.query.shape,
       }),
     },
-    ({ taskId, ...query }) =>
-      answer(() => list(listCommentsRoute, { params: { ref: taskId }, query })),
+    ({ taskId, ...query }, signal) =>
+      list(listCommentsRoute, { params: { ref: taskId }, query, signal }),
   );
 
   register(
@@ -1011,26 +1028,26 @@ export function createMcpServer(
       answer(() => client.request(getProjectRoute, { params: { key: query } })),
   );
 
-  register(
+  read(
     "list_teams",
     {
       description: "List the teams you can see, with their descriptions.",
       inputSchema: listTeamsRoute.request.query,
     },
-    (query) => answer(() => list(listTeamsRoute, { query })),
+    (query, signal) => list(listTeamsRoute, { query, signal }),
   );
 
-  register(
+  read(
     "get_team",
     {
       description: "Get a team by its key, with its description.",
       inputSchema: z.object({ query: getTeamRoute.request.params.shape.key }),
     },
-    ({ query }) =>
-      answer(() => client.request(getTeamRoute, { params: { key: query } })),
+    ({ query }, signal) =>
+      client.request(getTeamRoute, { params: { key: query }, signal }),
   );
 
-  register(
+  read(
     "list_outcomes",
     {
       description:
@@ -1040,15 +1057,14 @@ export function createMcpServer(
         archived: z.boolean().optional(),
       }).strict(),
     },
-    ({ archived, ...query }) =>
-      answer(() =>
-        list(listOutcomesRoute, {
-          query: { ...query, archived: flag(archived) },
-        }),
-      ),
+    ({ archived, ...query }, signal) =>
+      list(listOutcomesRoute, {
+        query: { ...query, archived: flag(archived) },
+        signal,
+      }),
   );
 
-  register(
+  read(
     "get_outcome",
     {
       description:
@@ -1057,13 +1073,12 @@ export function createMcpServer(
         .extend(getOutcomeRoute.request.query.shape)
         .strict(),
     },
-    ({ id, timeZone }) =>
-      answer(() =>
-        client.request(getOutcomeRoute, {
-          params: { id },
-          query: timeZone ? { timeZone } : {},
-        }),
-      ),
+    ({ id, timeZone }, signal) =>
+      client.request(getOutcomeRoute, {
+        params: { id },
+        query: timeZone ? { timeZone } : {},
+        signal,
+      }),
   );
 
   register(
@@ -1118,7 +1133,7 @@ export function createMcpServer(
     },
   );
 
-  register(
+  read(
     "list_outcome_updates",
     {
       description: "List a project's updates, newest first.",
@@ -1127,10 +1142,12 @@ export function createMcpServer(
         ...listOutcomeUpdatesRoute.request.query.shape,
       }),
     },
-    ({ outcomeId, ...query }) =>
-      answer(() =>
-        list(listOutcomeUpdatesRoute, { params: { id: outcomeId }, query }),
-      ),
+    ({ outcomeId, ...query }, signal) =>
+      list(listOutcomeUpdatesRoute, {
+        params: { id: outcomeId },
+        query,
+        signal,
+      }),
   );
 
   register(
@@ -1223,29 +1240,35 @@ export function createMcpServer(
     },
   );
 
-  registerInitiativeTools(register, answer, invalid, client, signal);
-  registerRequiredWorkTool(register, (options) =>
-    answer(() => list(listInitiativeTasksRoute, { ...options, signal })),
+  registerInitiativeTools(register, read, answer, invalid, client, signal);
+  registerRequiredWorkTool(read, (options) =>
+    list(listInitiativeTasksRoute, options),
   );
-  registerInitiativeTaskTools(register, answer, client, signal);
-  registerInitiativeOutcomeTools(register, answer, client, signal);
-  registerMilestoneTools(register, answer, invalid, client, signal, (options) =>
-    answer(() => list(listMilestoneTasksRoute, { ...options, signal })),
+  registerInitiativeTaskTools(register, read, answer, client, signal);
+  registerInitiativeOutcomeTools(register, read, answer, client, signal);
+  registerMilestoneTools(
+    register,
+    read,
+    answer,
+    invalid,
+    client,
+    signal,
+    (options) => list(listMilestoneTasksRoute, options),
   );
-  registerMilestoneTaskTools(register, answer, client, signal);
-  registerCommitmentTools(register, answer, client, signal);
+  registerMilestoneTaskTools(register, read, answer, client, signal);
+  registerCommitmentTools(register, read, answer, client, signal);
 
-  register(
+  read(
     "list_templates",
     {
       description:
         "List a team's task templates by team key. Copy the title and description into save_task and fill in any missing title.",
       inputSchema: listTemplatesRoute.request.query.strict(),
     },
-    (query) => answer(() => list(listTemplatesRoute, { query })),
+    (query, signal) => list(listTemplatesRoute, { query, signal }),
   );
 
-  register(
+  read(
     "list_views",
     {
       description:
@@ -1254,12 +1277,10 @@ export function createMcpServer(
         .extend({ scope: z.literal("workspace").optional() })
         .strict(),
     },
-    ({ scope, ...query }) =>
-      answer(() =>
-        scope
-          ? list(listWorkspaceViewsRoute, { query })
-          : list(listViewsRoute, { query }),
-      ),
+    ({ scope, ...query }, signal) =>
+      scope
+        ? list(listWorkspaceViewsRoute, { query, signal })
+        : list(listViewsRoute, { query, signal }),
   );
 
   register(
@@ -1325,6 +1346,34 @@ export function createMcpServer(
     "team",
   );
 
+  const statusesOf = async (key: TeamKey, signal: AbortSignal) => {
+    const page = await list(listStatusesRoute, { params: { key }, signal });
+    return { ...page, data: page.data.map(withTeamId) };
+  };
+
+  async function statusOf(
+    key: TeamKey,
+    matches: (status: { id: string; name: string }) => boolean,
+    signal: AbortSignal,
+  ) {
+    const { data } = await client.request(listStatusesRoute, {
+      params: { key },
+      signal,
+    });
+    const status = data.find(matches);
+    return status && withTeamId(status);
+  }
+
+  reads.set("list_task_statuses", {
+    input: z.object({ team: teamKey }),
+    run: ({ team }: { team: TeamKey }, signal) => statusesOf(team, signal),
+  });
+  reads.set("get_task_status", {
+    input: z.object({ team: teamKey, statusId: StatusId }),
+    run: ({ team, statusId }: { team: TeamKey; statusId: StatusId }, signal) =>
+      statusOf(team, (status) => status.id === statusId, signal),
+  });
+
   register(
     "list_task_statuses",
     {
@@ -1334,12 +1383,7 @@ export function createMcpServer(
     (scope) => {
       const key = StatusScope.safeParse(scope);
       if (!key.success) return invalid(key.error);
-      return answer(async () => {
-        const page = await list(listStatusesRoute, {
-          params: { key: key.data.project },
-        });
-        return { ...page, data: page.data.map(withTeamId) };
-      });
+      return answer(() => statusesOf(key.data.project, signal));
     },
   );
 
@@ -1356,33 +1400,29 @@ export function createMcpServer(
       const key = StatusScope.safeParse(scope);
       if (!key.success) return invalid(key.error);
       try {
-        const { data } = await client.request(listStatusesRoute, {
-          params: { key: key.data.project },
-        });
-        const status = data.find(
+        const status = await statusOf(
+          key.data.project,
           (each) => each.id === id || each.name === name,
+          signal,
         );
-        return status === undefined
-          ? noMatchingStatus
-          : resultOf(withTeamId(status));
+        return status === undefined ? noMatchingStatus : resultOf(status);
       } catch (error) {
         return refused(error);
       }
     },
   );
 
-  register(
+  read(
     "list_task_labels",
     {
       description:
         "List workspace-wide labels, and a team's labels when `team` or `project` is set.",
       inputSchema: LabelScopeInput,
     },
-    (query) =>
-      answer(async () => {
-        const page = await list(listLabelsRoute, { query });
-        return { ...page, data: page.data.map(withTeamId) };
-      }),
+    async (query, signal) => {
+      const page = await list(listLabelsRoute, { query, signal });
+      return { ...page, data: page.data.map(withTeamId) };
+    },
   );
 
   register(
@@ -1418,7 +1458,7 @@ export function createMcpServer(
     },
   );
 
-  register(
+  read(
     "list_users",
     {
       description:
@@ -1427,17 +1467,17 @@ export function createMcpServer(
         includeDeactivated: true,
       }),
     },
-    (query) => answer(() => list(listActorsRoute, { query })),
+    (query, signal) => list(listActorsRoute, { query, signal }),
   );
 
-  register(
+  read(
     "get_user",
     {
       description: "Get a person or agent by ID.",
       inputSchema: z.object({ query: getActorRoute.request.params.shape.id }),
     },
-    ({ query }) =>
-      answer(() => client.request(getActorRoute, { params: { id: query } })),
+    ({ query }, signal) =>
+      client.request(getActorRoute, { params: { id: query }, signal }),
   );
 
   register("whoami", { description: "Get the calling person or agent." }, () =>
@@ -1447,8 +1487,8 @@ export function createMcpServer(
     }),
   );
 
-  register("get_workspace", { description: "Get the workspace." }, () =>
-    answer(() => client.request(getWorkspaceRoute)),
+  read("get_workspace", { description: "Get the workspace." }, (_, signal) =>
+    client.request(getWorkspaceRoute, { signal }),
   );
 
   register(
@@ -1497,5 +1537,6 @@ export function createMcpServer(
       }),
   );
 
+  registerResources(server, client, signal, reads);
   return server;
 }

@@ -1481,19 +1481,17 @@ test("every operation that MCP requests has a command or is named without one", 
   const { resourceTemplates } = await client.listResourceTemplates();
   const kinds = new Set<string>();
   for (const { uriTemplate } of resourceTemplates) {
-    const uri = uriTemplate.replace("{id}", someId).replace("{key}", "ENG");
+    const uri = uriTemplate.replace("{key}", "ENG").replace(/\{\w+\}/g, someId);
     kinds.add(new URL(uri).host);
     await expect(client.readResource({ uri })).rejects.toThrow();
   }
   expect(sent).toHaveLength(resourceTemplates.length);
-  const readOnly = ["initiatives", "milestones"];
+  const listed = ["views", "workspace-views", "outcomes", "teams"];
   for (const kind of kinds)
     await expect(
       client.listResources({ cursor: `${kind}.` }),
     ).rejects.toThrow();
-  expect(sent).toHaveLength(
-    resourceTemplates.length + kinds.size - readOnly.length,
-  );
+  expect(sent).toHaveLength(resourceTemplates.length + listed.length);
   const withCommand = new Set(commandSteps.map(([id]) => id));
   const withoutCommand = contractRoutes
     .map(({ operationId }) => operationId)
