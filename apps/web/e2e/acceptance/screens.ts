@@ -163,7 +163,10 @@ export async function showScreen(
   use: (page: Page) => Promise<void>,
 ) {
   const { context, page } = await openPageAs(browser, look, screen.viewer);
-  try {
+  const failures: unknown[] = [];
+  const attempt = (step: () => Promise<void>) =>
+    step().catch((error: unknown) => failures.push(error));
+  await attempt(async () => {
     await page.clock.setFixedTime(frozenNow);
     await page.route("**/notifications/read", (route) =>
       route.fulfill({ status: 204 }),
@@ -171,10 +174,10 @@ export async function showScreen(
     await screen.open(page, world);
     await settle(page, world, screen.viewer);
     await use(page);
-  } finally {
-    await context.unrouteAll({ behavior: "ignoreErrors" });
-    await context.close();
-  }
+  });
+  await attempt(() => context.unrouteAll({ behavior: "ignoreErrors" }));
+  await attempt(() => context.close());
+  if (failures.length) throw failures[0];
 }
 
 export async function openPageAs(
