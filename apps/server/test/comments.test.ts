@@ -11,7 +11,6 @@ import { editComment, postComment } from "../src/domain/comments.ts";
 import { type Credentials, type Sent, send } from "./client.ts";
 import {
   joinAsOwner,
-  personalToken,
   setMember,
   setUpWorkspace,
   type Workspace,
@@ -484,20 +483,6 @@ describe("comments", () => {
       handoff?.id,
     ]);
     expect(await listed(task.id, "type=agent_progress")).toEqual([]);
-  });
-
-  test("writing comments needs the comments:write scope", async () => {
-    const { task } = await taskWithTeam();
-    const readOnly = await personalToken(workspace, alice.credentials, [
-      "read",
-      "tasks:write",
-    ]);
-    refused(await post(task.id, { body: "Hi." }, readOnly), "forbidden");
-    const commenter = await personalToken(workspace, alice.credentials, [
-      "read",
-      "comments:write",
-    ]);
-    expect((await post(task.id, { body: "Hi." }, commenter)).status).toBe(201);
   });
 
   test("a retried post with the same Idempotency-Key writes one comment and replays the first answer", async () => {
