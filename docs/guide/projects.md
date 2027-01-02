@@ -4,7 +4,7 @@ Projects bring work from several teams together. Each Project has a lead team, a
 
 ## Find a Project
 
-Choose **Projects** in the sidebar to see Projects available to you. Search by name, filter by team or state, order by target date or name, or choose **Show archived** to see archived Projects. A team page also links to its Projects. Search, filters, and order are part of the page address, so you can share that view with another person. Each row also shows how many open tasks are overdue or blocked when either count is above zero.
+Choose **Projects** in the sidebar to see Projects available to you. Search by name, filter by team or state, order by target date or name, or choose **Show archived** to see archived Projects instead. Until you choose another **State**, the list leaves out completed and canceled Projects, also among archived ones. Choose **All states** to see every Project. A team page also links to its Projects. Search, filters, and order are part of the page address, so you can share that view with another person. Each row also shows how many open tasks are overdue or blocked when either count is above zero.
 
 Press **Ctrl+K** or **⌘K** and type a Project name to open it directly. Project results appear alongside matching tasks.
 
