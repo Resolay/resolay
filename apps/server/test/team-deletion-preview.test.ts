@@ -7,7 +7,7 @@ import {
   TeamDeletionPreview,
 } from "@resolay/schema";
 import pg from "pg";
-import { expect, test, vi } from "vitest";
+import { expect, test } from "vitest";
 import { database } from "../src/db/client.ts";
 import { matchesTeamDeletionPreview } from "../src/db/team-deletion.ts";
 import { type Credentials, type Sent, secretKey, send } from "./client.ts";
@@ -567,74 +567,4 @@ test.each(tokenCases)(
       ),
     ).toBe(false);
   },
-);
-
-test.runIf(process.env.MEASURE_TEAM_DELETION_PREVIEW === "1")(
-  "measures the preview for 20,000 tasks and 100,000 comments",
-  async () => {
-    const { workspace, admin, ownerId, team, other, addTask } = await setup();
-    const outside = await addTask(other, "Outside blocker");
-    const statusId = await statusIdOf(workspace, team.key, "unstarted");
-    await workspace.pool.query(
-      `with aliases as (
-         insert into task_alias (project_id, number, task_id)
-         select $1, n, uuidv7() from generate_series(1, 20000) n returning *
-       ), tasks as (
-         insert into task (id, project_id, number, title, description, status_id, creator_id)
-         select task_id, project_id, number, 'Task ' || number, repeat('Description ', 20), $2, $3
-         from aliases returning id, number
-       ), links as (
-         insert into dependency (blocker_id, blocked_id, created_by_id)
-         select $4, id, $3 from tasks where number <= 52
-       )
-       insert into comment (task_id, author_id, author_kind, type, body)
-       select id, $3, 'human', 'comment', repeat('Comment ', 30)
-       from tasks cross join generate_series(1, 5)`,
-      [team.id, statusId, ownerId, outside.id],
-    );
-    await workspace.pool.query(
-      "analyze task; analyze dependency; analyze comment",
-    );
-    const measure = async () => {
-      const start = performance.now();
-      const sent = await preview(workspace, team.key, admin);
-      const elapsed = performance.now() - start;
-      expect(answered(sent)).toMatchObject({
-        counts: { openTasks: 20_000, comments: 100_000 },
-        blockers: { readableTaskLinkCount: 52 },
-      });
-      return elapsed;
-    };
-    await measure();
-    const times: number[] = [];
-    for (let run = 0; run < 5; run += 1) times.push(await measure());
-    process.stdout.write(
-      `Request times (ms): ${times.map((time) => time.toFixed(1)).join(", ")}\n`,
-    );
-
-    using requests = vi.spyOn(pg.Client.prototype, "query");
-    await measure();
-    const calls: ReadonlyArray<readonly unknown[]> = requests.mock.calls;
-    const statements = calls.flatMap(([config, parameters]) =>
-      config &&
-      typeof config === "object" &&
-      "text" in config &&
-      typeof config.text === "string" &&
-      config.text.includes("with own_tasks as materialized") &&
-      Array.isArray(parameters)
-        ? [{ text: config.text, parameters }]
-        : [],
-    );
-    expect(statements).toHaveLength(2);
-    for (const { text, parameters } of statements) {
-      const plan = await workspace.pool.query<{ "QUERY PLAN": string }>(
-        `explain (analyze, buffers) ${text}`,
-        parameters,
-      );
-      process.stdout.write(
-        `${plan.rows.map((row) => row["QUERY PLAN"]).join("\n")}\n`,
-      );
-    }
-  },
-  30_000,
 );

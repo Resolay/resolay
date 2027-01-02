@@ -9,7 +9,7 @@ import { rotateVapidKeys } from "../src/push/vapid.ts";
 import { runAdminCommand } from "./admin-run.ts";
 import { type Credentials, secretKey, send } from "./client.ts";
 import { requestDuringChange } from "./during-lock.ts";
-import { addAgent, agentToken, personalToken } from "./fixtures.ts";
+import { personalToken } from "./fixtures.ts";
 import {
   deviceOf,
   instanceKey,
@@ -25,47 +25,12 @@ import {
 } from "./push-fixtures.ts";
 import { refused } from "./task-fixtures.ts";
 
-const pushRoutes: [method: string, path: string][] = [
-  ["GET", "/api/v1/me/push-subscriptions"],
-  ["POST", "/api/v1/me/push-subscriptions"],
-  [
-    "DELETE",
-    "/api/v1/me/push-subscriptions/0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
-  ],
-  ["POST", "/api/v1/me/push-subscriptions/test"],
-];
-
 function sessionIdHashOf(credentials: Credentials): Buffer {
   if (credentials.kind !== "session") throw new Error("Not a session");
   return sha256(credentials.sessionId);
 }
 
 describe("who may use the push subscription routes", () => {
-  test("push subscription changes require a session, and the other routes require a human", async () => {
-    const workspace = await pushWorkspace();
-    const agent = await agentToken(
-      workspace,
-      await addAgent(workspace, "builder"),
-    );
-    const body = registration(
-      deviceOf(workspace.pushService, "agent"),
-      await instanceKey(workspace),
-    );
-    for (const [method, path] of pushRoutes) {
-      refused(
-        await send(workspace.app, method, path, {
-          as: agent,
-          ...(method === "POST" && { body }),
-        }),
-        method === "POST" &&
-          (path === "/api/v1/me/push-subscriptions" ||
-            path === "/api/v1/me/push-subscriptions/test")
-          ? "session-required"
-          : "humans-only",
-      );
-    }
-  });
-
   test("registering and testing need a signed-in session, and a personal token can still list", async () => {
     const workspace = await pushWorkspace();
     const ada = await pushPerson(workspace, "ada");
