@@ -61,7 +61,6 @@ function pushed(commits: Files[] = [parent, change]) {
   mkdirSync(clone);
   mkdirSync(bin);
   writeFileSync(join(bin, "gh"), fakeGh, { mode: 0o755 });
-  writeFileSync(output, "");
   const git = (...args: string[]) => {
     const result = spawnSync("git", args, { cwd: clone, encoding: "utf8" });
     if (result.status !== 0) throw new Error(result.stderr);
@@ -113,6 +112,8 @@ function pushed(commits: Files[] = [parent, change]) {
     jobPages?: Changes[][];
     env?: Record<string, string>;
   } = {}) => {
+    writeFileSync(output, "");
+    rmSync(calls, { force: true });
     const result = spawnSync(
       "bash",
       [join(scripts, "verify-merge-group-ci.sh")],
@@ -230,8 +231,7 @@ test.each([
       [run({ ...changes, run_attempt: 2 }), run()],
     ]) {
       const result = verify({ runs: [runs] });
-      expect(result.status).toBe(0);
-      expect(result.output).not.toContain("true");
+      expect(result).toMatchObject(runsCI);
       expect(result.text).toContain(`is ${reason}`);
     }
   },
