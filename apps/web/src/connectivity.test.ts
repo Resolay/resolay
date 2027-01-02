@@ -122,6 +122,14 @@ describe("server not responding", () => {
 });
 
 describe("evidence from a request sent before a recovery", () => {
+  test("a saved answer after a network failure that arrives after a later request got a network answer does not make the app offline", () => {
+    const connectivity = browserOnlineConnectivity();
+    const slow = connectivity.requestSent();
+    connectivity.observe(answered(200, connectivity.requestSent()));
+    connectivity.observe(savedAfterNetworkFailure(slow));
+    expect(connectivity.current()).toBe("online");
+  });
+
   test.each([
     ["a network failure", networkFailure],
     ["a saved answer after a network failure", savedAfterNetworkFailure],
@@ -137,6 +145,14 @@ describe("evidence from a request sent before a recovery", () => {
     },
   );
 
+  test("a saved answer after a 5xx that arrives after a later request got a non-5xx answer does not start server-not-responding", () => {
+    const connectivity = browserOnlineConnectivity();
+    const slow = connectivity.requestSent();
+    connectivity.observe(answered(200, connectivity.requestSent()));
+    connectivity.observe(savedAfterServerError(slow));
+    expect(connectivity.current()).toBe("online");
+  });
+
   test("a saved answer after a 5xx still counts after the online event or a 5xx answer, because neither shows the server recovered", () => {
     const connectivity = browserOnlineConnectivity();
     const slow = connectivity.requestSent();
@@ -144,6 +160,13 @@ describe("evidence from a request sent before a recovery", () => {
     connectivity.observe(answered(503, connectivity.requestSent()));
     connectivity.observe(savedAfterServerError(slow));
     expect(connectivity.current()).toBe("server-not-responding");
+  });
+
+  test("a failure of a request sent after the recovery counts", () => {
+    const connectivity = browserOnlineConnectivity();
+    connectivity.observe(answered(200, connectivity.requestSent()));
+    connectivity.observe(networkFailure(connectivity.requestSent()));
+    expect(connectivity.current()).toBe("offline");
   });
 });
 
