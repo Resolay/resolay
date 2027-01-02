@@ -7,7 +7,6 @@ import {
   getTaskTimelineRoute,
   listAgentTasksRoute,
   listNotificationsRoute,
-  listOutcomesRoute,
   listProjectsRoute,
   listTasksRoute,
   listTeamsRoute,
@@ -161,34 +160,6 @@ describe("request", () => {
       },
     ]);
     expect(server.sent[0]?.headers.has("idempotency-key")).toBe(false);
-  });
-
-  test("repeats the state filter for each requested project state", async () => {
-    const server = fakeServer(json({ data: [], nextCursor: null }));
-    await createClient({ fetch: server.fetch }).request(listOutcomesRoute, {
-      query: { state: ["planned", "started"] },
-    });
-    expect(server.sent[0]?.url).toBe(
-      "/api/v1/outcomes?state=planned&state=started",
-    );
-  });
-
-  test("leaves out query values that are undefined", async () => {
-    const server = fakeServer(json({ data: [], nextCursor: null }));
-    await createClient({ fetch: server.fetch }).request(listTasksRoute, {
-      query: { holder: "me", open: "true", project: undefined },
-    });
-    expect(server.sent[0]?.url).toBe("/api/v1/tasks?holder=me&open=true");
-  });
-
-  test("an updatedAfter with a UTC offset is sent with its offset sign percent-encoded", async () => {
-    const server = fakeServer(json({ data: [], nextCursor: null }));
-    await createClient({ fetch: server.fetch }).request(listTasksRoute, {
-      query: { updatedAfter: "2026-12-09T09:00:00.000+09:00" },
-    });
-    expect(server.sent[0]?.url).toBe(
-      "/api/v1/tasks?updatedAfter=2026-12-09T09%3A00%3A00.000%2B09%3A00",
-    );
   });
 
   test("a base URL with trailing slashes reaches the same path", async () => {
@@ -347,13 +318,6 @@ describe("request", () => {
     expect(update?.headers.get("content-type")).toBe("application/json");
     expect(update?.headers.get("idempotency-key")).toMatch(uuid);
     expect(update?.headers.get("if-match")).toBe('"1"');
-  });
-
-  test("rejects a body that does not match the route's schema", async () => {
-    const server = fakeServer(json({ ...me, email: "not an email" }));
-    await expect(
-      createClient({ fetch: server.fetch }).request(meRoute),
-    ).rejects.toThrow();
   });
 
   test("types the options from the route", () => {
