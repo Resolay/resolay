@@ -9,6 +9,8 @@ import {
   getMilestoneRoute,
   getMilestoneTaskRoute,
   type Initiative,
+  type InitiativeId,
+  listInitiativeOutcomesRoute,
   listInitiativesRoute,
   listInitiativeTasksRoute,
   listMilestonesRoute,
@@ -65,6 +67,7 @@ export type PlanDraft = {
   ownerId: ActorId | "";
   targetOn: string;
   taskIds: TaskId[];
+  linkedOutcomeIds: OutcomeId[];
   tag?: string | undefined;
   unclear?: boolean | undefined;
   sent?:
@@ -81,6 +84,7 @@ export const emptyDraft: PlanDraft = {
   ownerId: "",
   targetOn: "",
   taskIds: [],
+  linkedOutcomeIds: [],
 };
 
 const slot = (kind: PlanKind, form: OutcomeId | PlanId) => `${kind}/${form}`;
@@ -120,12 +124,17 @@ function nullWhenSuspended(error: unknown): null {
 async function readPlans(
   kind: PlanKind,
   home: OutcomeId,
+  withdrawn: boolean,
   signal: AbortSignal,
 ): Promise<ShownPlans> {
   const read = (cursor?: string) =>
     api.request(planKinds[kind].list, {
       params: { id: home },
-      query: { limit: 200, cursor },
+      query: {
+        limit: 200,
+        cursor,
+        ...(withdrawn && { withdrawn: "true" as const }),
+      },
       signal,
     });
   let page = await read();
@@ -138,13 +147,18 @@ async function readPlans(
   return { rows, etag };
 }
 
-export const plansQuery = (person: ActorId, kind: PlanKind, home: OutcomeId) =>
+export const plansQuery = (
+  person: ActorId,
+  kind: PlanKind,
+  home: OutcomeId,
+  withdrawn = false,
+) =>
   queryOptions({
-    queryKey: [`${kind}s`, person, "list", home],
+    queryKey: [`${kind}s`, person, "list", home, withdrawn],
     staleTime: 0,
     refetchOnWindowFocus: "always",
     queryFn: async ({ client, signal }) => {
-      const shown = await readPlans(kind, home, signal).catch(
+      const shown = await readPlans(kind, home, withdrawn, signal).catch(
         nullWhenSuspended,
       );
       if (shown === null)
@@ -162,4 +176,17 @@ export const planQuery = (person: ActorId, kind: PlanKind, id: PlanId) =>
       api
         .request(planKinds[kind].get, { params: { id }, signal })
         .catch(nullWhenSuspended),
+  });
+
+export const linkedQuery = (person: ActorId, id: InitiativeId) =>
+  queryOptions({
+    queryKey: ["initiatives", person, "linked", id],
+    staleTime: 0,
+    refetchOnWindowFocus: "always",
+    queryFn: ({ signal }) =>
+      api.requestAll(listInitiativeOutcomesRoute, {
+        params: { id },
+        query: { limit: 200 },
+        signal,
+      }),
   });

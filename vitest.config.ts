@@ -18,6 +18,7 @@ const fileSeconds = new Map([
   ["mcp.test.ts", 24],
   ["oauth-authorization.test.ts", 70],
   ["preflight.test.ts", 34],
+  ["rehearsal-smoke.test.ts", 56],
   ["resolay-cli.test.ts", 164],
   ["role-recheck-writes.test.ts", 132],
   ["sharding.test.ts", 28],

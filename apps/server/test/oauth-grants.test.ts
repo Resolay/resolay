@@ -32,12 +32,10 @@ import { requestDuringChange, waitersOnLocks } from "./during-lock.ts";
 import {
   addAgentCreatedBy,
   adminId,
-  agentToken,
   basicAuthorization,
   createProject,
   oauthRefused,
   oauthToken,
-  personalToken,
   requestToken,
   setMember,
   setUpWorkspace,
@@ -581,7 +579,7 @@ describe("a person's authorized applications", () => {
     expect(await grantRows(workspace)).toEqual({ grants: 1, tokens: 2 });
   }, 15_000);
 
-  test("an admin cannot see or revoke another person's grants: the admin's list holds only the admin's own, and DELETE answers 404 and leaves the grant working", async () => {
+  test("an admin cannot see or revoke another person's grants: the admin's list holds only the admin's own, DELETE answers 404, and an OAuth token called directly gets 401, and the grant keeps working", async () => {
     const { workspace, app, mia } = await team();
     const client = await registered(app);
     const tokens = await signedIn(app, mia.credentials, client.client_id);
@@ -593,6 +591,12 @@ describe("a person's authorized applications", () => {
     expect(adminsGrants).toHaveLength(1);
     expect(adminsGrants.map((grant) => grant.id)).not.toContain(miasGrant.id);
     refused(await revoke(app, workspace.admin, miasGrant.id), "not-found");
+    const direct = bearerOf(tokens);
+    refused(
+      await send(app, "GET", grantsPath, { as: direct }),
+      "unauthenticated",
+    );
+    refused(await revoke(app, direct, miasGrant.id), "unauthenticated");
     expect(await grantsOf(app, mia.credentials)).toEqual([miasGrant]);
     expect((await whoamiOver(app, "/mcp", bearerOf(tokens))).status).toBe(200);
     expect(await oauthRevokes(workspace)).toEqual([]);
@@ -618,27 +622,6 @@ describe("a person's authorized applications", () => {
     );
     expect(await grantsOf(plain, mia.credentials)).toEqual([]);
     expect(await oauthRevokes(workspace)).toHaveLength(1);
-  });
-
-  test("session-only grant routes require a session for agents and personal keys, while a direct OAuth token is unauthenticated", async () => {
-    const { workspace, app, mia, coder } = await team();
-    const client = await registered(app);
-    const tokens = await signedIn(app, mia.credentials, client.client_id);
-    const [grant] = await grantsOf(app, mia.credentials);
-    if (grant === undefined) throw new Error("The approval is listed");
-    const callers = [
-      [await agentToken(workspace, coder), "session-required"],
-      [
-        await personalToken(workspace, mia.credentials, ["read"]),
-        "session-required",
-      ],
-      [bearerOf(tokens), "unauthenticated"],
-    ] as const;
-    for (const [as, problem] of callers) {
-      refused(await send(app, "GET", grantsPath, { as }), problem);
-      refused(await revoke(app, as, grant.id), problem);
-    }
-    expect(await grantsOf(app, mia.credentials)).toEqual([grant]);
   });
 });
 

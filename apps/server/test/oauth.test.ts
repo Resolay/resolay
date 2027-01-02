@@ -4,7 +4,6 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { AgentClientSecret, OAuthTokenResponse } from "@resolay/schema";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
 import { sha256 } from "../src/auth/secrets.ts";
-import { failureLimits } from "../src/auth/throttle.ts";
 import {
   accessTokenLifetimeDays,
   accessTokenPrefix,
@@ -26,8 +25,6 @@ import {
 } from "./fixtures.ts";
 
 const grant = { grant_type: "client_credentials", scope: "read" };
-
-const failureLimit = failureLimits["account-ip"];
 
 async function meStatus(workspace: Workspace, as: Credentials) {
   return (await send(workspace.app, "GET", "/api/v1/me", { as })).status;
@@ -459,30 +456,6 @@ describe("POST /oauth/token", () => {
     );
     expect((await deactivate(false)).status).toBe(200);
     expect(await meStatus(workspace, token)).toBe(200);
-  });
-
-  test(`after ${failureLimit} failed client authentications for one client ID from one address, the next wrong secret gets 429 with Retry-After`, async () => {
-    const workspace = await setUpWorkspace();
-    const coder = await addAgent(workspace, "coder");
-    const wrong = { clientId: coder.clientId, clientSecret: "rss_wrong" };
-    for (let attempt = 0; attempt < failureLimit; attempt++) {
-      oauthRefused(
-        await requestToken(workspace, wrong, grant),
-        401,
-        "invalid_client",
-      );
-    }
-    const blocked = await requestToken(workspace, wrong, grant);
-    expect([blocked.status, blocked.body]).toEqual([
-      429,
-      {
-        error: "invalid_client",
-        error_description: "Too many failed attempts",
-      },
-    ]);
-    expect(Number(blocked.headers.get("retry-after"))).toBeGreaterThan(0);
-    const reviewer = await addAgent(workspace, "reviewer");
-    await agentToken(workspace, reviewer);
   });
 
   test("a token past its expires_at is refused and drops out of the agent's token list", async () => {

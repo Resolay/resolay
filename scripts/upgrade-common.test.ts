@@ -51,75 +51,75 @@ const seeded: Json = {
 const differingPaths = (current: Json) =>
   differencesFromSeeded(seeded, current).map((difference) => difference.path);
 
-test("a body equal to the seeded one reads back", () => {
-  expect(differingPaths(structuredClone(seeded))).toEqual([]);
-});
-
-test("a field the upgrade added reads back", () => {
-  expect(
-    differingPaths({
+test.each<[string, Json, string[]]>([
+  ["a body equal to the seeded one reads back", structuredClone(seeded), []],
+  [
+    "a field the upgrade added reads back",
+    {
       ...(seeded as object),
       hasPassword: true,
       owner: { id: "a1", handle: "admin", ownerId: null },
-    }),
-  ).toEqual([]);
+    },
+    [],
+  ],
+  [
+    "a changed value fails at its path",
+    { ...(seeded as object), owner: { id: "a1", handle: "x" } },
+    ["$.owner.handle"],
+  ],
+  [
+    "a missing field fails at its path",
+    { ...(seeded as object), owner: { id: "a1" } },
+    ["$.owner.handle"],
+  ],
+  [
+    "a shorter list fails at the list",
+    { ...(seeded as object), labels: [{ name: "api" }] },
+    ["$.labels"],
+  ],
+  [
+    "a reordered list fails at each moved item",
+    { ...(seeded as object), labels: [{ name: "web" }, { name: "api" }] },
+    ["$.labels[0].name", "$.labels[1].name"],
+  ],
+  [
+    "a value that changed kind fails at its path",
+    { ...(seeded as object), labels: null },
+    ["$.labels"],
+  ],
+])("%s", (_title, current, paths) => {
+  expect(differingPaths(current)).toEqual(paths);
 });
 
-test("a changed value fails at its path", () => {
-  expect(
-    differingPaths({ ...(seeded as object), owner: { id: "a1", handle: "x" } }),
-  ).toEqual(["$.owner.handle"]);
-});
+const sessionsField = ["passwordSessions", "sessions"];
 
-test("a missing field fails at its path", () => {
-  expect(
-    differingPaths({ ...(seeded as object), owner: { id: "a1" } }),
-  ).toEqual(["$.owner.handle"]);
-});
-
-test("a shorter list fails at the list", () => {
-  expect(
-    differingPaths({ ...(seeded as object), labels: [{ name: "api" }] }),
-  ).toEqual(["$.labels"]);
-});
-
-test("a reordered list fails at each moved item", () => {
-  expect(
-    differingPaths({
-      ...(seeded as object),
-      labels: [{ name: "web" }, { name: "api" }],
-    }),
-  ).toEqual(["$.labels[0].name", "$.labels[1].name"]);
-});
-
-test("a value that changed kind fails at its path", () => {
-  expect(differingPaths({ ...(seeded as object), labels: null })).toEqual([
-    "$.labels",
-  ]);
-});
-
-test("a volatile field leaves the seeded body of every list item", () => {
-  expect(
-    withoutField(
-      {
-        data: [
-          { id: "k1", lastUsedAt: "2026-12-19T00:00:00.000Z" },
-          { id: "k2", lastUsedAt: null },
-        ],
-        nextCursor: null,
-      },
-      ["data", everyItem, "lastUsedAt"],
-    ),
-  ).toEqual({ data: [{ id: "k1" }, { id: "k2" }], nextCursor: null });
-});
-
-test("a nested volatile field drops only that field and ignores bodies without its parent", () => {
-  const field = ["passwordSessions", "sessions"];
-  expect(
-    withoutField({ passwordSessions: { sessions: 4, people: 2 } }, field),
-  ).toEqual({ passwordSessions: { people: 2 } });
-  const before = { passwordSignIn: true };
-  expect(withoutField(before, field)).toStrictEqual(before);
+test.each<[string, Json, Parameters<typeof withoutField>[1], Json]>([
+  [
+    "a volatile field leaves the seeded body of every list item",
+    {
+      data: [
+        { id: "k1", lastUsedAt: "2026-12-19T00:00:00.000Z" },
+        { id: "k2", lastUsedAt: null },
+      ],
+      nextCursor: null,
+    },
+    ["data", everyItem, "lastUsedAt"],
+    { data: [{ id: "k1" }, { id: "k2" }], nextCursor: null },
+  ],
+  [
+    "a nested volatile field drops only that field",
+    { passwordSessions: { sessions: 4, people: 2 } },
+    sessionsField,
+    { passwordSessions: { people: 2 } },
+  ],
+  [
+    "a nested volatile field ignores bodies without its parent",
+    { passwordSignIn: true },
+    sessionsField,
+    { passwordSignIn: true },
+  ],
+])("%s", (_title, body, field, expected) => {
+  expect(withoutField(body, field)).toStrictEqual(expected);
 });
 
 test("a start point before 0.7.0 is sent a webhook with a team filter and no kind, and every other one a team webhook without a team filter", () => {
@@ -158,52 +158,55 @@ test("a member's account from before 0.8.0 is expected to gain only the webhook 
   }
 });
 
-test("every secret a response can carry is redacted by its key", () => {
-  const answer = {
-    secret: "whsec_webhook",
-    clientSecret: "agent client secret",
-    client_secret: "form client secret",
-    token: "setup token",
-    access_token: "bearer token",
-    refresh_token: "refresh token",
-    password: "upgrade admin password",
-  };
-  expect(redacted(answer)).toEqual(
-    Object.fromEntries(Object.keys(answer).map((key) => [key, "[redacted]"])),
-  );
-});
+const secretsByKey = {
+  secret: "whsec_webhook",
+  clientSecret: "agent client secret",
+  client_secret: "form client secret",
+  token: "setup token",
+  access_token: "bearer token",
+  refresh_token: "refresh token",
+  password: "upgrade admin password",
+};
+const namingSecrets = {
+  passwordSignIn: true,
+  hasPassword: false,
+  tokenId: "k1",
+  clientSecretCreatedAt: "2026-12-19T00:00:00.000Z",
+};
 
-test("a URL keeps its address but loses the token it carries", () => {
-  expect(
-    redacted({ url: "https://resolay.example.test/invite#token=abc123" }),
-  ).toEqual({ url: "https://resolay.example.test/invite#token=[redacted]" });
-  expect(
-    redacted({ url: "https://resolay.example.test/link?token=abc&next=%2F" }),
-  ).toEqual({
-    url: "https://resolay.example.test/link?token=[redacted]&next=%2F",
-  });
-});
-
-test("redaction reaches nested objects and list items", () => {
-  expect(
-    redacted({
-      data: [{ id: "w1", secret: "whsec_one" }],
-      created: { token: "t" },
-    }),
-  ).toEqual({
-    data: [{ id: "w1", secret: "[redacted]" }],
-    created: { token: "[redacted]" },
-  });
-});
-
-test("a key that only names a secret keeps its value", () => {
-  const answer = {
-    passwordSignIn: true,
-    hasPassword: false,
-    tokenId: "k1",
-    clientSecretCreatedAt: "2026-12-19T00:00:00.000Z",
-  };
-  expect(redacted(answer)).toEqual(answer);
+test.each<[string, Json, Json]>([
+  [
+    "every secret a response can carry is redacted by its key",
+    secretsByKey,
+    Object.fromEntries(
+      Object.keys(secretsByKey).map((key) => [key, "[redacted]"]),
+    ),
+  ],
+  [
+    "a URL keeps its address but loses the token in its fragment",
+    { url: "https://resolay.example.test/invite#token=abc123" },
+    { url: "https://resolay.example.test/invite#token=[redacted]" },
+  ],
+  [
+    "a URL keeps its address but loses the token in its query",
+    { url: "https://resolay.example.test/link?token=abc&next=%2F" },
+    { url: "https://resolay.example.test/link?token=[redacted]&next=%2F" },
+  ],
+  [
+    "redaction reaches nested objects and list items",
+    { data: [{ id: "w1", secret: "whsec_one" }], created: { token: "t" } },
+    {
+      data: [{ id: "w1", secret: "[redacted]" }],
+      created: { token: "[redacted]" },
+    },
+  ],
+  [
+    "a key that only names a secret keeps its value",
+    namingSecrets,
+    namingSecrets,
+  ],
+])("%s", (_title, answer, expected) => {
+  expect(redacted(answer)).toEqual(expected);
 });
 
 test("an excerpt redacts before it cuts, so no part of a secret shows", () => {
@@ -241,35 +244,35 @@ const discordPing = JSON.stringify({
   allowed_mentions: { parse: [] },
 });
 
-test("a chat ping is the connected line in its target's own payload", () => {
-  expect(isChatPing("slack", slackPing)).toBe(true);
-  expect(isChatPing("discord", discordPing)).toBe(true);
-  expect(isChatPing("slack", discordPing)).toBe(false);
-  expect(isChatPing("discord", slackPing)).toBe(false);
-});
+const line = "Avery Admin delegated ENG-1 Add CSV export to Upgrade agent";
 
-test("a hand-off posted to the same channel is not a ping", () => {
-  const line = "Avery Admin delegated ENG-1 Add CSV export to Upgrade agent";
-  expect(
-    isChatPing(
-      "slack",
-      JSON.stringify({
-        text: line,
-        blocks: [{ type: "section", text: { type: "mrkdwn", text: line } }],
-      }),
-    ),
-  ).toBe(false);
-  expect(
-    isChatPing(
-      "discord",
-      JSON.stringify({
-        content: line,
-        embeds: [{ title: "ENG-1 Add CSV export" }],
-        allowed_mentions: { parse: [] },
-      }),
-    ),
-  ).toBe(false);
-  expect(isChatPing("slack", "not json")).toBe(false);
+test.each<[string, Parameters<typeof isChatPing>[0], string, boolean]>([
+  ["a Slack ping is a Slack ping", "slack", slackPing, true],
+  ["a Discord ping is a Discord ping", "discord", discordPing, true],
+  ["a Discord payload is no Slack ping", "slack", discordPing, false],
+  ["a Slack payload is no Discord ping", "discord", slackPing, false],
+  [
+    "a hand-off posted to the same Slack channel is not a ping",
+    "slack",
+    JSON.stringify({
+      text: line,
+      blocks: [{ type: "section", text: { type: "mrkdwn", text: line } }],
+    }),
+    false,
+  ],
+  [
+    "a hand-off posted to the same Discord channel is not a ping",
+    "discord",
+    JSON.stringify({
+      content: line,
+      embeds: [{ title: "ENG-1 Add CSV export" }],
+      allowed_mentions: { parse: [] },
+    }),
+    false,
+  ],
+  ["text that is not JSON is not a ping", "slack", "not json", false],
+])("%s", (_title, target, payload, ping) => {
+  expect(isChatPing(target, payload)).toBe(ping);
 });
 
 const writtenByToken: WrittenComment = {
@@ -282,68 +285,90 @@ const writtenByToken: WrittenComment = {
 
 const amongComments = "the task's comments";
 
-test("a written comment reads back with its id, author, type and body", () => {
-  const { what, ...listed } = writtenByToken;
-  expect(
-    readBackProblems(
-      [{ ...listed, parentId: null, deletedAt: null }],
-      [writtenByToken],
-      amongComments,
-    ),
-  ).toEqual([]);
-});
+const { what, ...listedComment } = writtenByToken;
 
-test("a written comment that reads back with another author fails naming the comment and the field", () => {
-  const { what, ...listed } = writtenByToken;
-  expect(
-    readBackProblems(
-      [{ ...listed, authorId: "admin" }],
-      [writtenByToken],
-      amongComments,
-    ),
-  ).toEqual([
-    'the member\'s comment by token c1 reads back with authorId "admin", not "member"',
-  ]);
-});
-
-test("a written comment missing from the list fails naming the comment", () => {
-  expect(readBackProblems([], [writtenByToken], amongComments)).toEqual([
-    "the member's comment by token c1 is not among the task's comments",
-  ]);
+test.each<[string, Parameters<typeof readBackProblems>[0], string[]]>([
+  [
+    "a written comment reads back with its id, author, type and body",
+    [{ ...listedComment, parentId: null, deletedAt: null }],
+    [],
+  ],
+  [
+    "a written comment that reads back with another author fails naming the comment and the field",
+    [{ ...listedComment, authorId: "admin" }],
+    [
+      'the member\'s comment by token c1 reads back with authorId "admin", not "member"',
+    ],
+  ],
+  [
+    "a written comment missing from the list fails naming the comment",
+    [],
+    ["the member's comment by token c1 is not among the task's comments"],
+  ],
+])("%s", (_title, listed, problems) => {
+  expect(readBackProblems(listed, [writtenByToken], amongComments)).toEqual(
+    problems,
+  );
 });
 
 const labelsSince010 = { name: "labels", since: "0.1.0" } as const;
 const chatSince030 = { name: "chat integrations", since: "0.3.0" } as const;
 const missingLabels = ["POST /api/v1/labels"];
 
-test("a section whose routes the server offers runs", () => {
-  expect(planSection(labelsSince010, [], "0.2.0")).toEqual({ decision: "run" });
-  expect(planSection(chatSince030, [], "0.1.0")).toEqual({ decision: "run" });
+const lacksLabels = (startPoint: string) => ({
+  decision: "fail",
+  because: `the server lacks POST /api/v1/labels, though the start point ${startPoint} is at or after 0.1.0, the first release with the labels section`,
 });
 
-test("a section the start point supports must run, so a missing route fails it", () => {
-  for (const startPoint of ["0.1.0", "0.2.0"]) {
-    expect(planSection(labelsSince010, missingLabels, startPoint)).toEqual({
-      decision: "fail",
-      because: `the server lacks POST /api/v1/labels, though the start point ${startPoint} is at or after 0.1.0, the first release with the labels section`,
-    });
-  }
-});
-
-test("a section newer than the start point may be skipped", () => {
-  expect(
-    planSection(chatSince030, ["POST /api/v1/chat-integrations"], "0.2.0"),
-  ).toEqual({
-    decision: "skip",
-    because:
-      "the start point 0.2.0 predates 0.3.0, the first release with the chat integrations section, and the server lacks POST /api/v1/chat-integrations",
-  });
-});
-
-test("without a start point the server is as new as the scripts, so a missing route fails", () => {
-  expect(planSection(chatSince030, missingLabels, undefined).decision).toBe(
-    "fail",
-  );
+test.each<[string, ...Parameters<typeof planSection>, object]>([
+  [
+    "a labels section whose routes the server offers runs",
+    labelsSince010,
+    [],
+    "0.2.0",
+    { decision: "run" },
+  ],
+  [
+    "a section newer than the start point runs when its routes are offered",
+    chatSince030,
+    [],
+    "0.1.0",
+    { decision: "run" },
+  ],
+  [
+    "a missing route fails a section in the release that introduced it",
+    labelsSince010,
+    missingLabels,
+    "0.1.0",
+    lacksLabels("0.1.0"),
+  ],
+  [
+    "a missing route fails a section that the start point supports",
+    labelsSince010,
+    missingLabels,
+    "0.2.0",
+    lacksLabels("0.2.0"),
+  ],
+  [
+    "a section newer than the start point may be skipped",
+    chatSince030,
+    ["POST /api/v1/chat-integrations"],
+    "0.2.0",
+    {
+      decision: "skip",
+      because:
+        "the start point 0.2.0 predates 0.3.0, the first release with the chat integrations section, and the server lacks POST /api/v1/chat-integrations",
+    },
+  ],
+  [
+    "without a start point the server is as new as the scripts, so a missing route fails",
+    chatSince030,
+    missingLabels,
+    undefined,
+    expect.objectContaining({ decision: "fail" }),
+  ],
+])("%s", (_title, section, missing, startPoint, plan) => {
+  expect(planSection(section, missing, startPoint)).toEqual(plan);
 });
 
 test("versions compare numerically, part by part", () => {
@@ -416,61 +441,98 @@ const completeManifest: Manifest = {
   events: [{ seq: 1 }],
 };
 
-test("a manifest of a seed that ran the identity providers section needs the identity fixture", () => {
-  expect(
-    manifestGaps(
-      {
-        ...completeManifest,
-        sections: ["identity providers"],
-        snapshots: [
-          {
-            section: "identity providers",
-            caller: "admin",
-            path: "/api/v1/admin/identity-providers",
-            body: null,
-          },
-        ],
-      },
-      beforeEverySection,
-    ),
-  ).toEqual(["the identity fixture"]);
-});
+const withoutWebhookSections: Manifest = {
+  ...completeManifest,
+  sections: completeManifest.sections.filter(
+    (section) => !section.endsWith("webhook"),
+  ),
+  webhooks: [],
+};
+const { member, memberToken, agent, ...adminOnly } = completeManifest.callers;
+const { sections, ...unlisted } = completeManifest;
 
-test("a manifest with everything its sections promise has no gaps", () => {
-  expect(manifestGaps(completeManifest, beforeEverySection)).toEqual([]);
-});
-
-test("a manifest without the sessions and tokens that its callers hold is refused", () => {
-  expect(
-    manifestGaps({ ...completeManifest, signedIn: {} }, beforeEverySection),
-  ).toContain("the session or token that the agent already holds");
-});
-
-test("a manifest without webhooks lacks both webhook endpoints", () => {
-  expect(
-    manifestGaps({ ...completeManifest, webhooks: [] }, beforeEverySection),
-  ).toEqual([
-    "the agent webhook's ID, receiver path and secret",
-    "the workspace webhook's ID, receiver path and secret",
-  ]);
-});
-
-test("a manifest whose seed left out a section that its start point must run is refused, whatever the seed reports", () => {
-  const withoutWebhookSections = {
-    ...completeManifest,
-    sections: completeManifest.sections.filter(
-      (section) => !section.endsWith("webhook"),
-    ),
-    webhooks: [],
-  };
-  expect(manifestGaps(withoutWebhookSections, beforeEverySection)).toEqual([]);
-  const gaps = manifestGaps(withoutWebhookSections, "0.1.0");
-  expect(gaps).toContain(
-    "the agent webhook section, which start point 0.1.0 must run",
-  );
-  expect(gaps).toContain(
-    "the workspace webhook section, which start point 0.1.0 must run",
-  );
+test.each<[string, Manifest, string, string[]]>([
+  [
+    "a manifest of a seed that ran the identity providers section needs the identity fixture",
+    {
+      ...completeManifest,
+      sections: ["identity providers"],
+      snapshots: [
+        {
+          section: "identity providers",
+          caller: "admin",
+          path: "/api/v1/admin/identity-providers",
+          body: null,
+        },
+      ],
+    },
+    beforeEverySection,
+    ["the identity fixture"],
+  ],
+  [
+    "a manifest with everything its sections promise has no gaps",
+    completeManifest,
+    beforeEverySection,
+    [],
+  ],
+  [
+    "a manifest without webhooks lacks both webhook endpoints",
+    { ...completeManifest, webhooks: [] },
+    beforeEverySection,
+    [
+      "the agent webhook's ID, receiver path and secret",
+      "the workspace webhook's ID, receiver path and secret",
+    ],
+  ],
+  [
+    "a manifest that left out sections has no gaps before any release requires them",
+    withoutWebhookSections,
+    beforeEverySection,
+    [],
+  ],
+  [
+    "a manifest lacks what each section that ran promised",
+    {
+      ...completeManifest,
+      callers: adminOnly,
+      chats: completeManifest.chats.filter((chat) => chat.target === "slack"),
+      handOff: null,
+      events: [],
+      snapshots: completeManifest.snapshots.filter(
+        (snapshot) => snapshot.section !== "agent",
+      ),
+    },
+    beforeEverySection,
+    [
+      "an event history",
+      "the member's password",
+      "the member's personal access token",
+      "the agent's client ID and secret",
+      "a snapshot of the agent section",
+      "the hand-off target",
+      "the discord chat integration",
+    ],
+  ],
+  [
+    "a section that did not run promises nothing",
+    {
+      ...completeManifest,
+      sections: ["people"],
+      webhooks: [],
+      chats: [],
+      handOff: null,
+    },
+    beforeEverySection,
+    [],
+  ],
+  [
+    "a manifest that does not list its sections is refused",
+    unlisted as Manifest,
+    "0.1.0",
+    ["the list of the sections the seed ran"],
+  ],
+])("%s", (_title, manifest, startPoint, gaps) => {
+  expect(manifestGaps(manifest, startPoint)).toEqual(gaps);
 });
 
 test("saved views join the required snapshots in the first release with favorites", () => {
@@ -485,55 +547,6 @@ test("saved views join the required snapshots in the first release with favorite
   expect(sectionsRequiredFrom(beforeEverySection)).toEqual([]);
 });
 
-test("a manifest lacks what each section that ran promised", () => {
-  const { member, memberToken, agent, ...adminOnly } = completeManifest.callers;
-  expect(
-    manifestGaps(
-      {
-        ...completeManifest,
-        callers: adminOnly,
-        chats: completeManifest.chats.filter((chat) => chat.target === "slack"),
-        handOff: null,
-        events: [],
-        snapshots: completeManifest.snapshots.filter(
-          (snapshot) => snapshot.section !== "agent",
-        ),
-      },
-      beforeEverySection,
-    ),
-  ).toEqual([
-    "an event history",
-    "the member's password",
-    "the member's personal access token",
-    "the agent's client ID and secret",
-    "a snapshot of the agent section",
-    "the hand-off target",
-    "the discord chat integration",
-  ]);
-});
-
-test("a section that did not run promises nothing", () => {
-  expect(
-    manifestGaps(
-      {
-        ...completeManifest,
-        sections: ["people"],
-        webhooks: [],
-        chats: [],
-        handOff: null,
-      },
-      beforeEverySection,
-    ),
-  ).toEqual([]);
-});
-
-test("a manifest that does not list its sections is refused", () => {
-  const { sections, ...unlisted } = completeManifest;
-  expect(manifestGaps(unlisted as Manifest, "0.1.0")).toEqual([
-    "the list of the sections the seed ran",
-  ]);
-});
-
 test("seqs pass only when they run from 1 without a gap", () => {
   expect(seqsRunFromOneWithoutGap([1, 2, 3])).toBe(true);
   expect(seqsRunFromOneWithoutGap([1, 3])).toBe(false);
@@ -541,8 +554,40 @@ test("seqs pass only when they run from 1 without a gap", () => {
   expect(seqsRunFromOneWithoutGap([1, 2, 2])).toBe(false);
 });
 
-test("a required section that keeps only its list read lacks the single task, its timeline and its graph", () => {
-  const gaps = manifestGaps(
+const invitation: Manifest = {
+  ...completeManifest,
+  sections: ["pending invitation"],
+  snapshots: [
+    {
+      section: "pending invitation",
+      caller: "admin",
+      path: "/api/v1/invites",
+      body: null,
+    },
+  ],
+};
+const noInvitation = "the pending invitation token and preview";
+
+test.each<[string, Manifest, string, string[], string[]]>([
+  [
+    "a manifest without the sessions and tokens that its callers hold is refused",
+    { ...completeManifest, signedIn: {} },
+    beforeEverySection,
+    ["the session or token that the agent already holds"],
+    [],
+  ],
+  [
+    "a manifest whose seed left out a section that its start point must run is refused, whatever the seed reports",
+    withoutWebhookSections,
+    "0.1.0",
+    [
+      "the agent webhook section, which start point 0.1.0 must run",
+      "the workspace webhook section, which start point 0.1.0 must run",
+    ],
+    [],
+  ],
+  [
+    "a required section that keeps only its list read lacks the single task, its timeline and its graph",
     {
       ...completeManifest,
       snapshots: [
@@ -555,23 +600,15 @@ test("a required section that keeps only its list read lacks the single task, it
       ],
     },
     "0.1.0",
-  );
-  expect(gaps).toContain(
-    "a snapshot of one task in the tasks and hand-offs section",
-  );
-  expect(gaps).toContain(
-    "a snapshot of a task's timeline in the tasks and hand-offs section",
-  );
-  expect(gaps).toContain(
-    "a snapshot of a task's graph in the tasks and hand-offs section",
-  );
-  expect(gaps).not.toContain(
-    "a snapshot of a task list in the tasks and hand-offs section",
-  );
-});
-
-test("a manifest whose comment snapshots lack a comment type that its start point has is refused", () => {
-  const gaps = manifestGaps(
+    [
+      "a snapshot of one task in the tasks and hand-offs section",
+      "a snapshot of a task's timeline in the tasks and hand-offs section",
+      "a snapshot of a task's graph in the tasks and hand-offs section",
+    ],
+    ["a snapshot of a task list in the tasks and hand-offs section"],
+  ],
+  [
+    "a manifest whose comment snapshots lack a comment type that its start point has is refused",
     {
       ...completeManifest,
       sections: [...completeManifest.sections, "comments"],
@@ -585,12 +622,40 @@ test("a manifest whose comment snapshots lack a comment type that its start poin
       ],
     },
     "0.1.0",
-  );
-  expect(gaps).toContain("a seeded comment of type agent_progress");
-  expect(gaps).not.toContain("a seeded comment of type comment");
-  expect(gaps).not.toContain(
-    "a snapshot of a task's comments in the comments section",
-  );
+    ["a seeded comment of type agent_progress"],
+    [
+      "a seeded comment of type comment",
+      "a snapshot of a task's comments in the comments section",
+    ],
+  ],
+  [
+    "a pending invitation requires its token and preview",
+    invitation,
+    "0.0.1",
+    [noInvitation],
+    [],
+  ],
+  [
+    "a pending invitation with its token and preview lacks neither",
+    {
+      ...invitation,
+      pendingInvite: { token: "token", preview: { email: "a@example.test" } },
+    },
+    "0.0.1",
+    [],
+    [noInvitation],
+  ],
+  [
+    "the task section requires both project counters",
+    { ...completeManifest, projectCounters: [] },
+    "0.0.1",
+    ["the two project counters"],
+    [],
+  ],
+])("%s", (_title, manifest, startPoint, present, absent) => {
+  const gaps = manifestGaps(manifest, startPoint);
+  expect(gaps).toEqual(expect.arrayContaining(present));
+  expect(gaps.filter((gap) => absent.includes(gap))).toEqual([]);
 });
 
 const listedEvent = {
@@ -604,86 +669,61 @@ const listedEvent = {
   data: { object: { id: "c1", body: "The upgrade is done." } },
 };
 
-test("a delivery with the event that the API lists has no difference, whatever else its viewer sees", () => {
-  expect(
-    deliveredEventDifferences(listedEvent, {
+const delegated = {
+  ...listedEvent,
+  type: "task.delegated",
+  data: { delegate: { current: { id: "a1" } }, handoff: { id: "n1" } },
+};
+const noted = {
+  ...delegated,
+  data: {
+    ...delegated.data,
+    handoff: { id: "n1", body: "Carry on after the upgrade." },
+  },
+};
+
+type Delivery = Parameters<typeof deliveredEventDifferences>;
+
+test.each<[string, ...Delivery, string[]]>([
+  [
+    "a delivery with the event that the API lists has no difference, whatever else its viewer sees",
+    listedEvent,
+    {
       ...listedEvent,
       data: { ...listedEvent.data, context: { viewer: "agent" } },
-    }),
-  ).toEqual([]);
-});
-
-test("a delivery that carries another event's body under the expected id differs at the fields that changed", () => {
-  const paths = deliveredEventDifferences(listedEvent, {
-    ...listedEvent,
-    subject: { type: "comment", id: "c2" },
-    data: { object: { id: "c2", body: "Another comment." } },
-  }).map(({ path }) => path);
-  expect(paths).toEqual(["$.subject.id", "$.object", "$.body"]);
-});
-
-test("a hand-off delivery to another delegate differs at the delegate", () => {
-  const delegated = {
-    ...listedEvent,
-    type: "task.delegated",
-    data: { delegate: { current: { id: "a1" } }, handoff: { id: "n1" } },
-  };
-  expect(
-    deliveredEventDifferences(delegated, {
+    },
+    [],
+  ],
+  [
+    "a delivery that carries another event's body under the expected id differs at the fields that changed",
+    listedEvent,
+    {
+      ...listedEvent,
+      subject: { type: "comment", id: "c2" },
+      data: { object: { id: "c2", body: "Another comment." } },
+    },
+    ["$.subject.id", "$.object", "$.body"],
+  ],
+  [
+    "a hand-off delivery to another delegate differs at the delegate",
+    delegated,
+    {
       ...delegated,
       data: { delegate: { current: { id: "a2" } }, handoff: { id: "n1" } },
-    }).map(({ path }) => path),
-  ).toEqual(["$.delegate"]);
-});
-
-test("a hand-off delivery with the right note id and another note text differs at the note's body", () => {
-  const delegated = {
-    ...listedEvent,
-    type: "task.delegated",
-    data: {
-      delegate: { current: { id: "a1" } },
-      handoff: { id: "n1", body: "Carry on after the upgrade." },
     },
-  };
+    ["$.delegate"],
+  ],
+  [
+    "a hand-off delivery with the right note id and another note text differs at the note's body",
+    noted,
+    {
+      ...noted,
+      data: { ...noted.data, handoff: { id: "n1", body: "Another note." } },
+    },
+    ["$.handoffBody"],
+  ],
+])("%s", (_title, listed, delivered, paths) => {
   expect(
-    deliveredEventDifferences(delegated, {
-      ...delegated,
-      data: {
-        delegate: { current: { id: "a1" } },
-        handoff: { id: "n1", body: "Another note." },
-      },
-    }).map(({ path }) => path),
-  ).toEqual(["$.handoffBody"]);
-});
-
-test("a pending invitation requires its token and preview", () => {
-  const manifest = {
-    ...completeManifest,
-    sections: ["pending invitation"] as Manifest["sections"],
-    snapshots: [
-      {
-        section: "pending invitation" as const,
-        caller: "admin" as const,
-        path: "/api/v1/invites",
-        body: null,
-      },
-    ],
-  };
-  expect(manifestGaps(manifest, "0.0.1")).toContain(
-    "the pending invitation token and preview",
-  );
-  expect(
-    manifestGaps(
-      {
-        ...manifest,
-        pendingInvite: { token: "token", preview: { email: "a@example.test" } },
-      },
-      "0.0.1",
-    ),
-  ).not.toContain("the pending invitation token and preview");
-});
-
-test("the task section requires both project counters", () => {
-  const manifest = { ...completeManifest, projectCounters: [] };
-  expect(manifestGaps(manifest, "0.0.1")).toContain("the two project counters");
+    deliveredEventDifferences(listed, delivered).map(({ path }) => path),
+  ).toEqual(paths);
 });
