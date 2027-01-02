@@ -126,22 +126,10 @@ function tokenOf(
   return next === start ? null : { value: header.slice(start, next), next };
 }
 
-function isQuotedText(code: number): boolean {
+function isQuotedCharacter(code: number): boolean {
   return (
     code === 0x09 ||
-    code === 0x20 ||
-    code === 0x21 ||
-    (code >= 0x23 && code <= 0x5b) ||
-    (code >= 0x5d && code <= 0x7e) ||
-    (code >= 0x80 && code <= 0xff)
-  );
-}
-
-function isQuotedPair(code: number): boolean {
-  return (
-    code === 0x09 ||
-    code === 0x20 ||
-    (code >= 0x21 && code <= 0x7e) ||
+    (code >= 0x20 && code <= 0x7e) ||
     (code >= 0x80 && code <= 0xff)
   );
 }
@@ -154,36 +142,20 @@ function quotedStringEnd(
   let next = start + 1;
   while (next < header.length) {
     const character = header[next];
-    const code = character?.charCodeAt(0) ?? -1;
     if (character === '"') return { next: next + 1, valid };
-    if (character === "\\") {
-      next += 1;
-      const escaped = header[next]?.charCodeAt(0) ?? -1;
-      if (!isQuotedPair(escaped)) valid = false;
-    } else if (!isQuotedText(code)) {
-      valid = false;
-    }
+    if (character === "\\") next += 1;
+    if (!isQuotedCharacter(header.charCodeAt(next))) valid = false;
     next += 1;
   }
   return { next, valid: false };
 }
 
 function rangeEnd(header: string, start: number): number {
-  let quoted = false;
-  let escaped = false;
-  for (let next = start; next < header.length; next += 1) {
-    const character = header[next];
-    if (quoted) {
-      if (escaped) escaped = false;
-      else if (character === "\\") escaped = true;
-      else if (character === '"') quoted = false;
-    } else if (character === '"') {
-      quoted = true;
-    } else if (character === ",") {
-      return next;
-    }
+  let next = start;
+  while (next < header.length && header[next] !== ",") {
+    next = header[next] === '"' ? quotedStringEnd(header, next).next : next + 1;
   }
-  return header.length;
+  return next;
 }
 
 function mediaRangeOf(
@@ -221,15 +193,11 @@ function mediaRangeOf(
     if (header[next] !== "=") return invalid();
     next += 1;
 
-    let value: string;
-    let quoted = false;
+    let value: string | null = null;
     if (header[next] === '"') {
-      quoted = true;
-      const startValue = next;
       const parsed = quotedStringEnd(header, next);
       next = parsed.next;
-      value = header.slice(startValue + 1, Math.max(startValue + 1, next - 1));
-      if (!parsed.valid || header[next - 1] !== '"') valid = false;
+      if (!parsed.valid) valid = false;
     } else {
       const parsed = tokenOf(header, next);
       if (!parsed) return invalid();
@@ -239,7 +207,7 @@ function mediaRangeOf(
 
     if (name.value.toLowerCase() === "q") {
       qualityCount += 1;
-      if (qualityCount > 1 || quoted || !qualityValue.test(value)) {
+      if (qualityCount > 1 || value === null || !qualityValue.test(value)) {
         valid = false;
       } else {
         quality = Number(value);
