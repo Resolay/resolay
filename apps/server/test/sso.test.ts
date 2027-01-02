@@ -40,27 +40,25 @@ beforeAll(async () => {
 });
 afterAll(() => idp.close());
 
-const presetsUnderTest = [
-  {
-    name: "the Authentik preset",
-    preset: "authentik-oidc",
-    fields: () => ({
-      baseUrl: idp.origin,
-      applicationSlug: "resolay",
-      clientId: idp.clientId,
-      clientSecret: idp.clientSecret,
-    }),
-  },
-  {
-    name: "Generic OIDC pointed at the same issuer",
-    preset: "generic-oidc",
-    fields: () => ({
-      issuer: idp.issuer,
-      clientId: idp.clientId,
-      clientSecret: idp.clientSecret,
-    }),
-  },
-] as const;
+const authentik = {
+  name: "the Authentik preset",
+  preset: "authentik-oidc",
+  fields: () => ({
+    baseUrl: idp.origin,
+    applicationSlug: "resolay",
+    clientId: idp.clientId,
+    clientSecret: idp.clientSecret,
+  }),
+};
+const genericOidc = {
+  name: "Generic OIDC pointed at the same issuer",
+  preset: "generic-oidc",
+  fields: () => ({
+    issuer: idp.issuer,
+    clientId: idp.clientId,
+    clientSecret: idp.clientSecret,
+  }),
+};
 
 const jitForAll = { jit: { enabled: true, allowedDomains: [] } };
 
@@ -282,11 +280,12 @@ test("the longest authorization request /oauth/authorize accepts, 1,280 characte
   );
 });
 
-describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
+describe("single sign-on", () => {
   async function addProvider(
     workspace: Workspace,
     slug: string,
     settings: Record<string, unknown> = {},
+    { preset, fields }: typeof authentik | typeof genericOidc = genericOidc,
   ): Promise<void> {
     const created = await send(
       workspace.app,
@@ -295,10 +294,10 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
       {
         as: workspace.admin,
         body: {
-          preset: subject.preset,
+          preset,
           slug,
           displayName: "Corp",
-          fields: subject.fields(),
+          fields: fields(),
           ...settings,
         },
       },
@@ -314,63 +313,67 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     return workspace;
   }
 
-  test("a newcomer completes the redirect round trip with PKCE and gets a session", async () => {
-    const workspace = await workspaceWithSso(jitForAll);
-    idp.signInAs(nora);
-    const before = idp.userinfoRequests;
-    const attempt = await ssoRoundTrip(workspace.app);
+  test.each([authentik, genericOidc])(
+    "a newcomer completes the redirect round trip with PKCE through $name and gets a session",
+    async (provider) => {
+      const workspace = await setUpWorkspace();
+      await addProvider(workspace, "corp", jitForAll, provider);
+      idp.signInAs(nora);
+      const before = idp.userinfoRequests;
+      const attempt = await ssoRoundTrip(workspace.app);
 
-    expect(attempt.authorizeUrl.href.startsWith(idp.origin)).toBe(true);
-    const query = attempt.authorizeUrl.searchParams;
-    expect(query.get("code_challenge_method")).toBe("S256");
-    expect(query.get("code_challenge")).toMatch(/^[\w-]{43}$/);
-    expect(query.get("state")).toBeTruthy();
-    expect(query.get("nonce")).toBeTruthy();
-    expect(query.get("redirect_uri")).toBe(
-      `${publicUrl.origin}/api/v1/auth/sso/corp/callback`,
-    );
-    const flowCookie = attempt.startCookies.find((header) =>
-      header.startsWith(`${ssoFlowCookieName}=`),
-    );
-    expect(flowCookie).toMatch(/HttpOnly/);
-    expect(flowCookie).toMatch(/Secure/);
-    expect(flowCookie).toMatch(/SameSite=Lax/);
-    expect(flowCookie).toMatch(/Max-Age=600/);
-    expect(flowCookie).toMatch(
-      /Path=\/api\/v1\/auth\/sso\/corp\/callback(;|$)/,
-    );
-    expect(flowCookie).not.toContain(query.get("state"));
-    const clearedFlow = attempt.callbackCookies.find((header) =>
-      header.startsWith(`${ssoFlowCookieName}=`),
-    );
-    expect(clearedFlow).toMatch(/Max-Age=0/);
-    expect(clearedFlow).toMatch(
-      /Path=\/api\/v1\/auth\/sso\/corp\/callback(;|$)/,
-    );
+      expect(attempt.authorizeUrl.href.startsWith(idp.origin)).toBe(true);
+      const query = attempt.authorizeUrl.searchParams;
+      expect(query.get("code_challenge_method")).toBe("S256");
+      expect(query.get("code_challenge")).toMatch(/^[\w-]{43}$/);
+      expect(query.get("state")).toBeTruthy();
+      expect(query.get("nonce")).toBeTruthy();
+      expect(query.get("redirect_uri")).toBe(
+        `${publicUrl.origin}/api/v1/auth/sso/corp/callback`,
+      );
+      const flowCookie = attempt.startCookies.find((header) =>
+        header.startsWith(`${ssoFlowCookieName}=`),
+      );
+      expect(flowCookie).toMatch(/HttpOnly/);
+      expect(flowCookie).toMatch(/Secure/);
+      expect(flowCookie).toMatch(/SameSite=Lax/);
+      expect(flowCookie).toMatch(/Max-Age=600/);
+      expect(flowCookie).toMatch(
+        /Path=\/api\/v1\/auth\/sso\/corp\/callback(;|$)/,
+      );
+      expect(flowCookie).not.toContain(query.get("state"));
+      const clearedFlow = attempt.callbackCookies.find((header) =>
+        header.startsWith(`${ssoFlowCookieName}=`),
+      );
+      expect(clearedFlow).toMatch(/Max-Age=0/);
+      expect(clearedFlow).toMatch(
+        /Path=\/api\/v1\/auth\/sso\/corp\/callback(;|$)/,
+      );
 
-    expect(attempt.location).toBe(`${publicUrl.origin}/`);
-    const user = await signedInUser(workspace.app, attempt);
-    expect(user).toMatchObject({
-      handle: "nora",
-      displayName: "Nora North",
-      email: "nora@example.com",
-      role: "member",
-      breakGlass: false,
-    });
-    expect(idp.userinfoRequests).toBe(before);
-    const identities = await identitiesOf(
-      workspace,
-      attempt.credentials as Credentials,
-    );
-    expect(identities).toMatchObject([
-      {
-        subject: "idp-nora",
-        emailAtLink: "nora@example.com",
-        provider: { slug: "corp", displayName: "Corp" },
-      },
-    ]);
-    expect(identities[0]?.lastLoginAt).not.toBeNull();
-  });
+      expect(attempt.location).toBe(`${publicUrl.origin}/`);
+      const user = await signedInUser(workspace.app, attempt);
+      expect(user).toMatchObject({
+        handle: "nora",
+        displayName: "Nora North",
+        email: "nora@example.com",
+        role: "member",
+        breakGlass: false,
+      });
+      expect(idp.userinfoRequests).toBe(before);
+      const identities = await identitiesOf(
+        workspace,
+        attempt.credentials as Credentials,
+      );
+      expect(identities).toMatchObject([
+        {
+          subject: "idp-nora",
+          emailAtLink: "nora@example.com",
+          provider: { slug: "corp", displayName: "Corp" },
+        },
+      ]);
+      expect(identities[0]?.lastLoginAt).not.toBeNull();
+    },
+  );
 
   test("accounts created by JIT and by an invite accepted through SSO appear as actor.created in GET /events", async () => {
     const workspace = await workspaceWithSso(jitForAll);

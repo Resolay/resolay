@@ -297,18 +297,19 @@ test("agent-tasks cursor continues seamlessly in GET /tasks and rejects changed 
       return found.id;
     },
   );
-  const expected = new Map(rankedStatuses.map((id) => [id, [] as string[]]));
-  for (let i = 0; i < 120; i++) {
-    const statusId = rankedStatuses[i % rankedStatuses.length];
-    if (!statusId) throw new Error("Missing status");
-    const task = await newTask(workspace, admin, {
-      projectId: team.id,
-      title: `Task ${String(i).padStart(2, "0")}`,
-      assigneeId: agent.id,
-      statusId,
-    });
-    expected.get(statusId)?.push(task.id);
-  }
+  const { rows: seeded } = await workspace.pool.query<{ id: string }>(
+    `with place as (
+      insert into task_alias (project_id, number, task_id)
+        select $1, n, uuidv7() from generate_series(1, 120) n returning *
+    ), made as (
+      insert into task (id, project_id, number, creator_id, assignee_id, title, status_id, status_since, holder_since)
+      select task_id, project_id, number, $2, $3, 'Task ' || number, ($4::uuid[])[(number - 1) % 3 + 1],
+        now() - interval '1 hour' + number * interval '1 ms', now() - interval '1 hour' + number * interval '1 ms'
+      from place returning id, status_id, number
+    )
+    select id from made order by array_position($4::uuid[], status_id), number`,
+    [team.id, await adminId(workspace), agent.id, rankedStatuses],
+  );
 
   const firstRes = await send(app, "GET", "/api/v1/agent-tasks", { as: admin });
   expect(firstRes.status).toBe(200);
@@ -348,7 +349,7 @@ test("agent-tasks cursor continues seamlessly in GET /tasks and rejects changed 
     ...secondPage.data,
     ...thirdPage.data,
   ].map((t) => t.id);
-  expect(combined).toEqual([...expected.values()].flat());
+  expect(combined).toEqual(seeded.map(({ id }) => id));
   expect(firstPage).toEqual(await perAgentUnion(app, admin, [agent.id]));
 
   const boundary = group?.data.at(-1);

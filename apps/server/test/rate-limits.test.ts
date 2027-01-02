@@ -2,8 +2,10 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { problemType, sessionCookieName } from "@resolay/schema";
+import { sql } from "drizzle-orm";
 import { describe, expect, onTestFinished, test } from "vitest";
 import { database } from "../src/db/client.ts";
+import { rateLimitBucket } from "../src/db/schema.ts";
 import { parseTrustedProxies } from "../src/http/client-address.ts";
 import {
   addressBucket,
@@ -77,6 +79,20 @@ const oauthBucket = (userId: string): Bucket => ({
 });
 
 const connectionsToFillWith = 3;
+
+async function fillBucket(
+  { pool, now }: Pick<LimitedWorkspace, "pool" | "now">,
+  { key }: Bucket,
+  spent: number,
+) {
+  await database(pool)
+    .insert(rateLimitBucket)
+    .values({ key, level: spent, updatedAt: now() })
+    .onConflictDoUpdate({
+      target: rateLimitBucket.key,
+      set: { level: sql`${rateLimitBucket.level} + ${spent}` },
+    });
+}
 
 async function spendRequests(
   { pool, now }: Pick<LimitedWorkspace, "pool" | "now">,
@@ -316,66 +332,54 @@ describe("request rate limits", () => {
     },
   );
 
-  test(
-    "addresses in one IPv6 /64 share the bucket of requests without credentials, and another /64 has its own",
-    slow,
-    async () => {
-      const workspace = await limitedWorkspace();
-      await spendRequests(workspace, addressBucket("2001:db8:0:64::1"), 600);
-      refused(
-        await instanceFrom(workspace.app, "2001:db8:0:64:ffff:ffff:ffff:fffe"),
-        "rate-limited",
-      );
-      const elsewhere = await instanceFrom(workspace.app, "2001:db8:0:65::1");
-      expect([elsewhere.status, requestHeaders(elsewhere).remaining]).toEqual([
-        200,
-        "599",
-      ]);
-    },
-  );
+  test("addresses in one IPv6 /64 share the bucket of requests without credentials, and another /64 has its own", async () => {
+    const workspace = await limitedWorkspace();
+    await fillBucket(workspace, addressBucket("2001:db8:0:64::1"), 600);
+    refused(
+      await instanceFrom(workspace.app, "2001:db8:0:64:ffff:ffff:ffff:fffe"),
+      "rate-limited",
+    );
+    const elsewhere = await instanceFrom(workspace.app, "2001:db8:0:65::1");
+    expect([elsewhere.status, requestHeaders(elsewhere).remaining]).toEqual([
+      200,
+      "599",
+    ]);
+  });
 
-  test(
-    "a request from a peer that is not a trusted proxy is counted by the peer's address, whatever X-Forwarded-For it sends",
-    slow,
-    async () => {
-      const workspace = await limitedWorkspace();
-      const peer = "203.0.113.77";
-      const forging = (address: string) =>
-        send(workspace.app, "GET", "/api/v1/instance", {
-          peer,
-          headers: { "x-forwarded-for": address },
-        });
-      await spendRequests(workspace, addressBucket(peer), 599);
-      const last = await forging("198.51.100.1");
-      expect([last.status, requestHeaders(last).remaining]).toEqual([200, "0"]);
-      refused(await forging("198.51.100.2"), "rate-limited");
-      expect(await bucketLevels(workspace)).not.toContainEqual(
-        expect.objectContaining({ key: "ip:198.51.100.2/32" }),
-      );
-    },
-  );
-
-  test(
-    "requests with a session cookie are never limited, carry no X-RateLimit-Requests headers and spend nothing, even when the person's token bucket and the address bucket are full",
-    slow,
-    async () => {
-      const workspace = await limitedWorkspace();
-      const address = "203.0.113.9";
-      const ada = await personWithTwoTokens(workspace, "ada");
-      await spendRequests(workspace, actorBucket(ada.id), 2500);
-      await spendRequests(workspace, addressBucket(address), 600);
-      refused(await me(workspace.app, ada.first), "rate-limited");
-      const before = await bucketLevels(workspace);
-
-      const signedIn = await send(workspace.app, "GET", "/api/v1/me", {
-        as: ada.session,
-        ...via(address),
+  test("a request from a peer that is not a trusted proxy is counted by the peer's address, whatever X-Forwarded-For it sends", async () => {
+    const workspace = await limitedWorkspace();
+    const peer = "203.0.113.77";
+    const forging = (address: string) =>
+      send(workspace.app, "GET", "/api/v1/instance", {
+        peer,
+        headers: { "x-forwarded-for": address },
       });
-      expect(signedIn.status).toBe(200);
-      expect(requestHeaders(signedIn)).toEqual(uncounted);
-      expect(await bucketLevels(workspace)).toEqual(before);
-    },
-  );
+    await fillBucket(workspace, addressBucket(peer), 599);
+    const last = await forging("198.51.100.1");
+    expect([last.status, requestHeaders(last).remaining]).toEqual([200, "0"]);
+    refused(await forging("198.51.100.2"), "rate-limited");
+    expect(await bucketLevels(workspace)).not.toContainEqual(
+      expect.objectContaining({ key: "ip:198.51.100.2/32" }),
+    );
+  });
+
+  test("requests with a session cookie are never limited, carry no X-RateLimit-Requests headers and spend nothing, even when the person's token bucket and the address bucket are full", async () => {
+    const workspace = await limitedWorkspace();
+    const address = "203.0.113.9";
+    const ada = await personWithTwoTokens(workspace, "ada");
+    await fillBucket(workspace, actorBucket(ada.id), 2500);
+    await fillBucket(workspace, addressBucket(address), 600);
+    refused(await me(workspace.app, ada.first), "rate-limited");
+    const before = await bucketLevels(workspace);
+
+    const signedIn = await send(workspace.app, "GET", "/api/v1/me", {
+      as: ada.session,
+      ...via(address),
+    });
+    expect(signedIn.status).toBe(200);
+    expect(requestHeaders(signedIn)).toEqual(uncounted);
+    expect(await bucketLevels(workspace)).toEqual(before);
+  });
 
   test("each counted answer says how many requests remain, and Reset is the epoch millisecond at which the bucket is empty again", async () => {
     const workspace = await limitedWorkspace();
@@ -398,30 +402,26 @@ describe("request rate limits", () => {
     });
   });
 
-  test(
-    "a person's bucket, another person's and an agent's are independent",
-    slow,
-    async () => {
-      const workspace = await limitedWorkspace();
-      const ada = await personWithTwoTokens(workspace, "ada");
-      const bob = await personWithTwoTokens(workspace, "bob");
-      const bot = await agentWithToken(workspace, "bot");
-      await spendRequests(workspace, actorBucket(ada.id), 2500);
-      refused(await me(workspace.app, ada.first), "rate-limited");
-      expect(requestHeaders(await me(workspace.app, bob.first)).remaining).toBe(
-        "2499",
-      );
-      expect(requestHeaders(await me(workspace.app, bot.token)).remaining).toBe(
-        "4999",
-      );
+  test("a person's bucket, another person's and an agent's are independent", async () => {
+    const workspace = await limitedWorkspace();
+    const ada = await personWithTwoTokens(workspace, "ada");
+    const bob = await personWithTwoTokens(workspace, "bob");
+    const bot = await agentWithToken(workspace, "bot");
+    await fillBucket(workspace, actorBucket(ada.id), 2500);
+    refused(await me(workspace.app, ada.first), "rate-limited");
+    expect(requestHeaders(await me(workspace.app, bob.first)).remaining).toBe(
+      "2499",
+    );
+    expect(requestHeaders(await me(workspace.app, bot.token)).remaining).toBe(
+      "4999",
+    );
 
-      await spendRequests(workspace, actorBucket(bot.id, "agent"), 4999);
-      refused(await me(workspace.app, bot.token), "rate-limited");
-      expect(requestHeaders(await me(workspace.app, bob.first)).remaining).toBe(
-        "2498",
-      );
-    },
-  );
+    await fillBucket(workspace, actorBucket(bot.id, "agent"), 4999);
+    refused(await me(workspace.app, bot.token), "rate-limited");
+    expect(requestHeaders(await me(workspace.app, bob.first)).remaining).toBe(
+      "2498",
+    );
+  });
 
   test("the OpenAPI document and an unknown path under /api/v1 are counted", async () => {
     const workspace = await limitedWorkspace();
@@ -476,153 +476,137 @@ describe("request rate limits", () => {
     expect(await bucketLevels(workspace)).toEqual(before);
   });
 
-  test(
-    '/oauth/token counts against the address, and over the limit answers invalid_request "Rate limited" with 429, Retry-After and no-store',
-    slow,
-    async () => {
-      const workspace = await limitedWorkspace();
-      const address = "203.0.113.40";
-      const bot = await addAgent(workspace, "bot");
-      const request = () =>
-        requestToken(workspace, bot, grant, proxy, {
-          "x-forwarded-for": address,
-        });
-      await spendRequests(workspace, addressBucket(address), 599);
-      const last = await request();
-      expect([last.status, requestHeaders(last)]).toEqual([
-        200,
-        {
-          limit: "600",
-          remaining: "0",
-          reset: String(startOfTheHour + hourMs),
-        },
-      ]);
-
-      const over = await request();
-      expect([over.status, over.body]).toEqual([
-        429,
-        { error: "invalid_request", error_description: "Rate limited" },
-      ]);
-      expect(over.headers.get("retry-after")).toBe("6");
-      expect(over.headers.get("cache-control")).toBe("no-store");
-      expect(requestHeaders(over)).toEqual({
+  test('/oauth/token counts against the address, and over the limit answers invalid_request "Rate limited" with 429, Retry-After and no-store', async () => {
+    const workspace = await limitedWorkspace();
+    const address = "203.0.113.40";
+    const bot = await addAgent(workspace, "bot");
+    const request = () =>
+      requestToken(workspace, bot, grant, proxy, {
+        "x-forwarded-for": address,
+      });
+    await fillBucket(workspace, addressBucket(address), 599);
+    const last = await request();
+    expect([last.status, requestHeaders(last)]).toEqual([
+      200,
+      {
         limit: "600",
         remaining: "0",
         reset: String(startOfTheHour + hourMs),
+      },
+    ]);
+
+    const over = await request();
+    expect([over.status, over.body]).toEqual([
+      429,
+      { error: "invalid_request", error_description: "Rate limited" },
+    ]);
+    expect(over.headers.get("retry-after")).toBe("6");
+    expect(over.headers.get("cache-control")).toBe("no-store");
+    expect(requestHeaders(over)).toEqual({
+      limit: "600",
+      remaining: "0",
+      reset: String(startOfTheHour + hourMs),
+    });
+  });
+
+  test('/oauth/revoke counts against the address like /oauth/token, and over the limit answers invalid_request "Rate limited" with 429 and Retry-After', async () => {
+    const workspace = await limitedWorkspace();
+    const address = "203.0.113.41";
+    const bot = await addAgent(workspace, "bot");
+    const revoke = () =>
+      sendForm(
+        workspace.app,
+        "/oauth/revoke",
+        { token: "rso_unknown" },
+        {
+          authorization: basicAuthorization(bot),
+          "x-forwarded-for": address,
+        },
+        proxy,
+      );
+    await fillBucket(workspace, addressBucket(address), 599);
+    const last = await revoke();
+    expect([last.status, requestHeaders(last).remaining]).toEqual([200, "0"]);
+
+    const over = await revoke();
+    expect([over.status, over.body]).toEqual([
+      429,
+      { error: "invalid_request", error_description: "Rate limited" },
+    ]);
+    expect(over.headers.get("retry-after")).toBe("6");
+    refused(await instanceFrom(workspace.app, address), "rate-limited");
+  });
+
+  test("/oauth/register counts against the address whether it carries no credential, a valid session, or a valid personal token, and each answers 429 rate-limited once the address is over", async () => {
+    const workspace = await limitedWorkspace();
+    const app = appFor(workspace, {
+      now: workspace.now,
+      trustedProxies: parseTrustedProxies(proxy),
+      oauthClientRegistration: true,
+    });
+    const address = "203.0.113.42";
+    const ada = await personWithTwoTokens(workspace, "ada");
+    const callers: Credentials[] = [
+      { kind: "anonymous" },
+      ada.session,
+      ada.first,
+    ];
+    const register = (as: Credentials) =>
+      send(app, "POST", "/oauth/register", {
+        as,
+        ...via(address),
+        body: {
+          client_name: "Test client",
+          redirect_uris: ["http://127.0.0.1:33418/callback"],
+        },
       });
-    },
-  );
+    const admitted = [];
+    for (const as of callers) {
+      const sent = await register(as);
+      admitted.push([sent.status, requestHeaders(sent).remaining]);
+    }
+    expect(admitted).toEqual([
+      [201, "599"],
+      [201, "598"],
+      [201, "597"],
+    ]);
+    const levels = await bucketLevels(workspace);
+    expect(levels).toContainEqual({ key: `ip:${address}/32`, level: 3 });
+    expect(levels.map(({ key }) => key)).not.toContain(`actor:${ada.id}`);
 
-  test(
-    '/oauth/revoke counts against the address like /oauth/token, and over the limit answers invalid_request "Rate limited" with 429 and Retry-After',
-    slow,
-    async () => {
-      const workspace = await limitedWorkspace();
-      const address = "203.0.113.41";
-      const bot = await addAgent(workspace, "bot");
-      const revoke = () =>
-        sendForm(
-          workspace.app,
-          "/oauth/revoke",
-          { token: "rso_unknown" },
-          {
-            authorization: basicAuthorization(bot),
-            "x-forwarded-for": address,
-          },
-          proxy,
-        );
-      await spendRequests(workspace, addressBucket(address), 599);
-      const last = await revoke();
-      expect([last.status, requestHeaders(last).remaining]).toEqual([200, "0"]);
-
-      const over = await revoke();
-      expect([over.status, over.body]).toEqual([
-        429,
-        { error: "invalid_request", error_description: "Rate limited" },
-      ]);
+    await fillBucket(workspace, addressBucket(address), 597);
+    for (const as of callers) {
+      const over = await register(as);
+      refused(over, "rate-limited");
       expect(over.headers.get("retry-after")).toBe("6");
-      refused(await instanceFrom(workspace.app, address), "rate-limited");
-    },
-  );
+    }
+    const { rows } = await workspace.pool.query(
+      "SELECT count(*)::int AS count FROM oauth_client",
+    );
+    expect(rows).toEqual([{ count: 3 }]);
+  });
 
-  test(
-    "/oauth/register counts against the address whether it carries no credential, a valid session, or a valid personal token, and each answers 429 rate-limited once the address is over",
-    slow,
-    async () => {
-      const workspace = await limitedWorkspace();
-      const app = appFor(workspace, {
-        now: workspace.now,
-        trustedProxies: parseTrustedProxies(proxy),
-        oauthClientRegistration: true,
-      });
-      const address = "203.0.113.42";
-      const ada = await personWithTwoTokens(workspace, "ada");
-      const callers: Credentials[] = [
-        { kind: "anonymous" },
-        ada.session,
-        ada.first,
-      ];
-      const register = (as: Credentials) =>
-        send(app, "POST", "/oauth/register", {
-          as,
-          ...via(address),
-          body: {
-            client_name: "Test client",
-            redirect_uris: ["http://127.0.0.1:33418/callback"],
-          },
-        });
-      const admitted = [];
-      for (const as of callers) {
-        const sent = await register(as);
-        admitted.push([sent.status, requestHeaders(sent).remaining]);
-      }
-      expect(admitted).toEqual([
-        [201, "599"],
-        [201, "598"],
-        [201, "597"],
-      ]);
-      const levels = await bucketLevels(workspace);
-      expect(levels).toContainEqual({ key: `ip:${address}/32`, level: 3 });
-      expect(levels.map(({ key }) => key)).not.toContain(`actor:${ada.id}`);
-
-      await spendRequests(workspace, addressBucket(address), 597);
-      for (const as of callers) {
-        const over = await register(as);
-        refused(over, "rate-limited");
-        expect(over.headers.get("retry-after")).toBe("6");
-      }
-      const { rows } = await workspace.pool.query(
-        "SELECT count(*)::int AS count FROM oauth_client",
-      );
-      expect(rows).toEqual([{ count: 3 }]);
-    },
-  );
-
-  test(
-    "a burst of concurrent requests on one nearly full bucket never lets more through than the limit, and every refused one says 0 remaining and at least one second to wait",
-    slow,
-    async () => {
-      const workspace = await limitedWorkspace();
-      const bucket = actorBucket("00000000-0000-7000-8000-000000000001");
-      await spendRequests(workspace, bucket, 2490);
-      const db = database(workspace.pool);
-      const burst = await Promise.all(
-        Array.from({ length: 40 }, () =>
-          spendRequest(db, bucket, workspace.now()),
-        ),
-      );
-      expect(burst.filter((spend) => spend.allowed)).toHaveLength(10);
-      const refusedOnes = burst.filter((spend) => !spend.allowed);
-      expect(refusedOnes).toHaveLength(30);
-      for (const spend of refusedOnes) {
-        expect(spend).toMatchObject({ remaining: 0, retryAfterSeconds: 2 });
-      }
-      expect(await bucketLevels(workspace)).toContainEqual({
-        key: bucket.key,
-        level: 2500,
-      });
-    },
-  );
+  test("a burst of concurrent requests on one nearly full bucket never lets more through than the limit, and every refused one says 0 remaining and at least one second to wait", async () => {
+    const workspace = await limitedWorkspace();
+    const bucket = actorBucket("00000000-0000-7000-8000-000000000001");
+    await fillBucket(workspace, bucket, 2490);
+    const db = database(workspace.pool);
+    const burst = await Promise.all(
+      Array.from({ length: 40 }, () =>
+        spendRequest(db, bucket, workspace.now()),
+      ),
+    );
+    expect(burst.filter((spend) => spend.allowed)).toHaveLength(10);
+    const refusedOnes = burst.filter((spend) => !spend.allowed);
+    expect(refusedOnes).toHaveLength(30);
+    for (const spend of refusedOnes) {
+      expect(spend).toMatchObject({ remaining: 0, retryAfterSeconds: 2 });
+    }
+    expect(await bucketLevels(workspace)).toContainEqual({
+      key: bucket.key,
+      level: 2500,
+    });
+  });
 
   test("a request stamped earlier than the bucket's newest request does not move the bucket's clock back, so the time between them is not refilled twice, and its Reset and Retry-After count from the bucket's newest request", async () => {
     const workspace = await limitedWorkspace();
@@ -632,7 +616,7 @@ describe("request rate limits", () => {
     workspace.advance(10_000);
     const later = workspace.now();
     const emptyAgainAt = later.getTime() + hourMs;
-    await spendRequests(workspace, bucket, 2499);
+    await fillBucket(workspace, bucket, 2499);
     expect(await spendRequest(db, bucket, earlier)).toEqual({
       allowed: true,
       limit: 2500,
@@ -664,7 +648,7 @@ describe("request rate limits", () => {
     const workspace = await limitedWorkspace();
     const db = database(workspace.pool);
     const bucket = addressBucket("198.51.100.61");
-    await spendRequests(workspace, bucket, 600);
+    await fillBucket(workspace, bucket, 600);
     const spendAfter = (ms: number) =>
       spendRequest(db, bucket, new Date(startOfTheHour + ms));
     for (const [ms, retryAfterSeconds] of [
@@ -696,7 +680,7 @@ describe("request rate limits", () => {
     const workspace = await limitedWorkspace();
     const db = database(workspace.pool);
     const bucket = addressBucket("198.51.100.60");
-    await spendRequests(workspace, bucket, 598);
+    await fillBucket(workspace, bucket, 598);
     const spendAfter = (ms: number) =>
       spendRequest(db, bucket, new Date(startOfTheHour + ms));
     expect(await spendAfter(2)).toMatchObject({ allowed: true, remaining: 1 });
@@ -813,7 +797,7 @@ describe("request rate limits", () => {
       const workspace = await limitedWorkspace();
       const address = "198.51.100.80";
       const request = () => getUnparsed(workspace.app, path, address);
-      await spendRequests(workspace, addressBucket(address), 599);
+      await fillBucket(workspace, addressBucket(address), 599);
       const last = await request();
       expect([last.status, requestHeaders(last)]).toMatchObject([
         admitted,
@@ -830,16 +814,21 @@ describe("request rate limits", () => {
     },
   );
 
-  test.each(["/oauth", "/api", "/api/v2/tasks", "/apiv1/me", "/api/v10/me"])(
-    "a path outside /api/v1 and /oauth/ (%s) is not counted",
-    async (path) => {
-      const workspace = await limitedWorkspace();
-      const before = await bucketLevels(workspace);
+  test("a path outside /api/v1 and /oauth/ is not counted", async () => {
+    const workspace = await limitedWorkspace();
+    const before = await bucketLevels(workspace);
+    for (const path of [
+      "/oauth",
+      "/api",
+      "/api/v2/tasks",
+      "/apiv1/me",
+      "/api/v10/me",
+    ]) {
       const sent = await getUnparsed(workspace.app, path, "198.51.100.81");
-      expect(requestHeaders(sent)).toEqual(uncounted);
-      expect(await bucketLevels(workspace)).toEqual(before);
-    },
-  );
+      expect([path, requestHeaders(sent)]).toEqual([path, uncounted]);
+    }
+    expect(await bucketLevels(workspace)).toEqual(before);
+  });
 
   test("a valid session is not counted on a path that differs from a counted path by letter case or repeated slashes, nor on an unknown path under /oauth/", async () => {
     const workspace = await limitedWorkspace();
@@ -888,7 +877,7 @@ describe("request rate limits", () => {
     expect(requestHeaders(signedIn)).toEqual(uncounted);
     expect(await bucketLevels(workspace)).toEqual(counted);
 
-    await spendRequests(workspace, addressBucket(address), 598);
+    await fillBucket(workspace, addressBucket(address), 598);
     refused(await logout({ origin: elsewhere }), "rate-limited");
   });
 
@@ -906,7 +895,7 @@ describe("request rate limits", () => {
       limit: "600",
       remaining: "599",
     });
-    await spendRequests(workspace, addressBucket(address), 599);
+    await fillBucket(workspace, addressBucket(address), 599);
     refused(await post(), "rate-limited");
   });
 
@@ -948,23 +937,14 @@ describe("rate limit buckets in the database", () => {
     expect(await bucketLevels({ pool })).toEqual([]);
   });
 
-  test("the bucket of chat test messages is pruned like the others", async () => {
-    const { pool, db } = await migrated();
-    await spendRequest(db, chatTestBucket("idle"), minutesIn(0));
-    await spendRequest(db, chatTestBucket("recent"), minutesIn(2));
-    expect(await pruneIdleBuckets(db, minutesIn(66))).toBe(1);
-    expect(await bucketLevels({ pool })).toEqual([
-      { key: "chat-test:recent", level: 1 },
-    ]);
-  });
-
   test("pruning removes the idle buckets by the server's clock, not the database's, and keeps newer ones, before a workspace exists too", async () => {
     const { pool, db } = await migrated();
     await spendRequest(db, actorBucket("idle"), minutesIn(0));
     await spendRequest(db, addressBucket("198.51.100.7"), minutesIn(0));
+    await spendRequest(db, chatTestBucket("idle"), minutesIn(0));
     await spendRequest(db, actorBucket("recent"), minutesIn(2));
     expect(await pruneIdleBuckets(db, minutesIn(64))).toBe(0);
-    expect(await pruneIdleBuckets(db, minutesIn(66))).toBe(2);
+    expect(await pruneIdleBuckets(db, minutesIn(66))).toBe(3);
     expect(await bucketLevels({ pool })).toEqual([
       { key: "actor:recent", level: 1 },
     ]);

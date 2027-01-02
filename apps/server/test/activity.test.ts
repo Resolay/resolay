@@ -538,25 +538,24 @@ test("a creation handoff appears once as a created excerpt and deletion removes 
   expect(response.text).not.toContain("initial handoff");
 });
 
-test.each([1, 2, 3])(
-  "identical timestamps mix creation, change and comment rows in descending ID order exactly once with limit %i",
-  async (limit) => {
-    const { workspace, create, change, comment, feed } = await environment();
-    const at = "2026-01-02T03:04:05.678000Z";
-    const expected = [];
-    for (const title of ["One", "Two", "Three"]) {
-      const made = await create(title);
-      const edited = await change(made.task, { title: `${title} edited` });
-      const note = await comment(made.task, title);
-      expected.push(
-        [made.change?.change.id, "created"],
-        [edited.change?.change.id, "change"],
-        [note.id, "comment"],
-      );
-    }
-    for (const table of ["task", "task_change", "comment"]) {
-      await workspace.pool.query(`update ${table} set created_at = $1`, [at]);
-    }
+test("identical timestamps mix creation, change and comment rows in descending ID order exactly once with limit 1, 2 and 3", async () => {
+  const { workspace, create, change, comment, feed } = await environment();
+  const at = "2026-01-02T03:04:05.678000Z";
+  const expected = [];
+  for (const title of ["One", "Two", "Three"]) {
+    const made = await create(title);
+    const edited = await change(made.task, { title: `${title} edited` });
+    const note = await comment(made.task, title);
+    expected.push(
+      [made.change?.change.id, "created"],
+      [edited.change?.change.id, "change"],
+      [note.id, "comment"],
+    );
+  }
+  for (const table of ["task", "task_change", "comment"]) {
+    await workspace.pool.query(`update ${table} set created_at = $1`, [at]);
+  }
+  for (const limit of [1, 2, 3]) {
     const actual = [];
     let cursor: string | null = null;
     do {
@@ -573,8 +572,8 @@ test.each([1, 2, 3])(
     expect(actual).toEqual(
       expected.sort(([a], [b]) => String(b).localeCompare(String(a))),
     );
-  },
-);
+  }
+});
 
 test("response timestamps keep distinct microseconds within one millisecond and limit one pages tied timestamps in ID order", async () => {
   const { workspace, writer, create, feed } = await environment();
@@ -669,22 +668,22 @@ test("a scoped activity cursor rejects a year-zero timestamp", async () => {
   });
 });
 
-test.each(["reader", "actor filter", "kind filter", "joined filter"])(
-  "an activity cursor returns unknown cursor validation after a change of %s",
-  async (changed) => {
-    const { reader, writer, create, comment, feed, raw } = await environment();
-    const { task } = await create("Cursor scope");
-    await comment(task, "First note");
-    await comment(task, "Second note");
-    const kinds = "kind=created,comment";
-    const actor = `actorId=${writer.id}`;
-    const { nextCursor } = await feed(`limit=1&${kinds}&${actor}`);
-    expect(nextCursor).toBeTruthy();
-    const cursor = `cursor=${nextCursor}`;
-    expect(
-      (await feed(`${cursor}&${actor}&kind=comment&kind=created`)).data,
-    ).toHaveLength(2);
+test("an activity cursor returns unknown cursor validation after a change of reader, actor filter, kind filter or joined filter", async () => {
+  const { reader, writer, create, comment, feed, raw } = await environment();
+  const { task } = await create("Cursor scope");
+  await comment(task, "First note");
+  await comment(task, "Second note");
+  const kinds = "kind=created,comment";
+  const actor = `actorId=${writer.id}`;
+  const { nextCursor } = await feed(`limit=1&${kinds}&${actor}`);
+  expect(nextCursor).toBeTruthy();
+  const cursor = `cursor=${nextCursor}`;
+  expect(
+    (await feed(`${cursor}&${actor}&kind=comment&kind=created`)).data,
+  ).toHaveLength(2);
 
+  const changes = ["reader", "actor filter", "kind filter", "joined filter"];
+  for (const changed of changes) {
     const query = [
       cursor,
       changed === "kind filter" ? "kind=comment" : kinds,
@@ -695,11 +694,16 @@ test.each(["reader", "actor filter", "kind filter", "joined filter"])(
       query,
       changed === "reader" ? writer.credentials : reader.credentials,
     );
-    expect(refused(response, "validation")).toMatchObject({
-      errors: [{ in: "query", pointer: "/cursor", detail: "Unknown cursor." }],
-    });
-  },
-);
+    expect([changed, refused(response, "validation")]).toMatchObject([
+      changed,
+      {
+        errors: [
+          { in: "query", pointer: "/cursor", detail: "Unknown cursor." },
+        ],
+      },
+    ]);
+  }
+});
 
 test("joined=true keeps the entries of the teams the caller has joined, also for a workspace owner visiting public teams", async () => {
   const { workspace, reader, shared, hidden, create, feed } =
