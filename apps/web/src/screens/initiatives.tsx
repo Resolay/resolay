@@ -23,7 +23,6 @@ import {
   planKinds,
   plansQuery,
 } from "../initiatives.ts";
-import { accessDenied } from "../outcome-cache.ts";
 import { ActorLink } from "../ui/actor-name.tsx";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogTrigger } from "../ui/dialog.tsx";
@@ -78,20 +77,17 @@ function Home({
 }) {
   const { data: me } = useSuspenseQuery(meQuery);
   const listed = active?.find((project) => project.id === id);
-  const { data, error } = useQuery({
+  const { data } = useQuery({
     ...outcomeQuery(me.id, id),
     enabled: Boolean(active && !listed),
   });
-  const project = listed ?? (accessDenied(error) ? undefined : data);
   return (
-    project && (
-      <span className="wrap-anywhere">
-        <span className="text-ink-muted">Starts in</span>{" "}
-        <Link to="/project/$id" params={{ id }} className="underline">
-          <bdi>{project.name}</bdi>
-        </Link>
-      </span>
-    )
+    <span className="wrap-anywhere">
+      <span className="text-ink-muted">Starts in</span>{" "}
+      <Link to="/project/$id" params={{ id }} className="underline">
+        <bdi>{(listed ?? data)?.name ?? "another project"}</bdi>
+      </Link>
+    </span>
   );
 }
 
@@ -100,7 +96,7 @@ type Rows = { kind: PlanKind; outcome: Outcome; plans: Planned[] | undefined };
 function PlanRows({ kind, outcome, plans }: Rows) {
   const { data: me } = useSuspenseQuery(meQuery);
   const today = useToday();
-  const { data: active } = useQuery({
+  const names = useQuery({
     ...outcomesQuery(me.id),
     enabled: plans?.some((plan) => homeOf(plan) !== outcome.id) ?? false,
   });
@@ -113,36 +109,44 @@ function PlanRows({ kind, outcome, plans }: Rows) {
     );
   const shown = kind === "milestone" ? plans.toSorted(byTargetDate) : plans;
   return (
-    <ul className="mt-2 grid gap-2">
-      {shown.map((plan) => (
-        <li
-          key={plan.id}
-          className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-line p-3"
-        >
-          <Link
-            to={`/${kind}/$id`}
-            params={{ id: plan.id }}
-            className="min-w-0 flex-1 basis-60 wrap-anywhere font-medium underline"
+    <>
+      <ul className="mt-2 grid gap-2">
+        {shown.map((plan) => (
+          <li
+            key={plan.id}
+            className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-line p-3"
           >
-            {plan.name}
-          </Link>
-          {homeOf(plan) !== outcome.id && (
-            <Home id={homeOf(plan)} active={active} />
-          )}
-          {"ownerId" in plan && (
-            <span className="wrap-anywhere">
-              <span className="text-ink-muted">Owner</span>{" "}
-              <ActorLink id={plan.ownerId} />
+            <Link
+              to={`/${kind}/$id`}
+              params={{ id: plan.id }}
+              className="min-w-0 flex-1 basis-60 wrap-anywhere font-medium underline"
+            >
+              {plan.name}
+            </Link>
+            {homeOf(plan) !== outcome.id && (
+              <Home id={homeOf(plan)} active={names.data} />
+            )}
+            {"ownerId" in plan && (
+              <span className="wrap-anywhere">
+                <span className="text-ink-muted">Owner</span>{" "}
+                <ActorLink id={plan.ownerId} />
+              </span>
+            )}
+            <span>
+              <span className="text-ink-muted">Target date</span>{" "}
+              {shortDay(plan.targetOn, today)}
             </span>
-          )}
-          <span>
-            <span className="text-ink-muted">Target date</span>{" "}
-            {shortDay(plan.targetOn, today)}
-          </span>
-          {!("ownerId" in plan) && <Done id={plan.id} />}
-        </li>
-      ))}
-    </ul>
+            {!("ownerId" in plan) && <Done id={plan.id} />}
+          </li>
+        ))}
+      </ul>
+      {names.isError && !names.data && (
+        <FormAlert>
+          Project names could not load.{" "}
+          <Button onClick={() => void names.refetch()}>Try again</Button>
+        </FormAlert>
+      )}
+    </>
   );
 }
 

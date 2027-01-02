@@ -1,4 +1,5 @@
 import {
+  Initiative,
   type Outcome,
   type ProjectId,
   type ProjectKey,
@@ -20,6 +21,7 @@ import {
   projectsQuery,
   showSavedTask,
 } from "./api.ts";
+import { plansQuery, type ShownPlans } from "./initiatives.ts";
 import { refreshOutcomeAfterWrite, showSavedOutcome } from "./outcome-cache.ts";
 import { sampleOutcome } from "./outcome-fixture.ts";
 
@@ -486,6 +488,122 @@ test("a cached project that was open when another one lost a team is confirmed b
   );
   expect(requests[0]?.signal.aborted).toBe(true);
   stop();
+});
+
+const startingIn = ({ id, name }: Outcome) =>
+  Initiative.parse({
+    id: crypto.randomUUID(),
+    homeOutcomeId: id,
+    name,
+    goal: "Goal",
+    ownerId: crypto.randomUUID(),
+    targetOn: "2031-03-31",
+    ownerNeedsReassignment: false,
+    withdrawn: false,
+    etag: '"1"',
+  });
+const kept = startingIn(sampleOutcome("Kept"));
+const refusedRow = startingIn(project);
+const initiativePage = (...data: Initiative[]) =>
+  Response.json({ data, nextCursor: null, etag: '"1"' });
+
+function watchingInitiatives(client: QueryClient, cached: boolean) {
+  const here = sampleOutcome("Here").id;
+  const [own, linked] = ([undefined, "linked"] as const).map((filter) => {
+    const query = plansQuery(person.id, "initiative", here, filter);
+    if (cached || !filter)
+      client.setQueryData<ShownPlans>(query.queryKey, {
+        rows: filter ? [refusedRow, kept] : [],
+        etag: '"1"',
+      });
+    return new QueryObserver(client, {
+      ...query,
+      retry: false,
+      refetchOnMount: !cached && Boolean(filter),
+    });
+  });
+  if (!own || !linked) throw new Error("Expected two lists");
+  const shown: unknown[] = [];
+  const stops = [
+    own.subscribe(() => {}),
+    linked.subscribe(({ data }) => shown.push(data?.rows)),
+  ];
+  return {
+    rows: () => linked.getCurrentResult().data?.rows,
+    shown,
+    settled: () =>
+      vi.waitFor(() =>
+        expect(client.isFetching({ queryKey: ["initiatives"] })).toBe(0),
+      ),
+    stop: () => stops.forEach((stop) => void stop()),
+  };
+}
+
+const initiativeReads = (requests: Request[]) =>
+  requests.filter(({ url }) => url.includes("/initiatives?"));
+
+test.each([
+  ["answers", () => Promise.resolve(initiativePage(kept))],
+  ["gets a 503", () => Promise.resolve(unavailable())],
+  ["loses the network", () => Promise.reject(new TypeError("Failed to fetch"))],
+])(
+  "a refused project leaves the linked initiatives before their one read %s",
+  async (_, answer) => {
+    const client = signedIn();
+    client.setQueryData(detail.queryKey, wide);
+    const held = Promise.withResolvers<void>();
+    const requests = answeringById({
+      [project.id]: [Promise.resolve(denied("not-found"))],
+      initiatives: [held.promise.then(answer)],
+    });
+    const initiatives = watchingInitiatives(client, true);
+    await expect(client.fetchQuery(detail)).rejects.toBeInstanceOf(
+      ProblemError,
+    );
+    expect(initiatives.rows()).toEqual([kept]);
+    held.resolve();
+    await initiatives.settled();
+    expect(initiatives.rows()).toEqual([kept]);
+    expect(initiativeReads(requests).map(({ url }) => url)).toEqual([
+      expect.stringContaining("linked=true"),
+    ]);
+    initiatives.stop();
+  },
+);
+
+test("a first read of the linked initiatives that began before a refusal cannot show its project", async () => {
+  const client = signedIn();
+  const old = Promise.withResolvers<Response>();
+  const requests = answeringById({
+    [project.id]: [Promise.resolve(denied("forbidden"))],
+    initiatives: [old.promise, Promise.resolve(initiativePage(kept))],
+  });
+  const initiatives = watchingInitiatives(client, false);
+  await vi.waitFor(() => expect(initiativeReads(requests)).toHaveLength(1));
+  await expect(client.fetchQuery(detail)).rejects.toBeInstanceOf(ProblemError);
+  old.resolve(initiativePage(refusedRow, kept));
+  await initiatives.settled();
+  expect(initiatives.rows()).toEqual([kept]);
+  expect(initiatives.shown).not.toContainEqual([refusedRow, kept]);
+  expect(initiativeReads(requests)).toHaveLength(2);
+  initiatives.stop();
+});
+
+test("a project that leaves the list keeps its initiatives until their one read answers", async () => {
+  const client = signedIn();
+  const held = Promise.withResolvers<Response>();
+  const requests = answeringById({
+    outcomes: [Promise.resolve(Response.json({ data: [], nextCursor: null }))],
+    initiatives: [held.promise],
+  });
+  const initiatives = watchingInitiatives(client, true);
+  await client.fetchQuery(outcomesQuery(person.id));
+  expect(initiatives.rows()).toEqual([refusedRow, kept]);
+  held.resolve(initiativePage(kept));
+  await initiatives.settled();
+  expect(initiatives.rows()).toEqual([kept]);
+  expect(initiativeReads(requests)).toHaveLength(1);
+  initiatives.stop();
 });
 
 test("an open project keeps its data until the read that a list answer started ends", async () => {

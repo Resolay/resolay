@@ -1,4 +1,4 @@
-import type { ActorId, Outcome, OutcomeId } from "@resolay/schema";
+import type { ActorId, Initiative, Outcome, OutcomeId } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import type { Query, QueryClient, QueryKey } from "@tanstack/react-query";
 import { type Session, savedReads } from "./api.ts";
@@ -20,7 +20,7 @@ export function outcomeNotFound(error: unknown) {
   return isProblem(error) && error.status === 404;
 }
 
-export function accessDenied(error: unknown) {
+function accessDenied(error: unknown) {
   return isProblem(error) && (error.status === 403 || error.status === 404);
 }
 
@@ -28,8 +28,10 @@ function listFilter(userId: ActorId) {
   return { queryKey: outcomeListsKey(userId) };
 }
 
-const readInitiativesAgain = (client: QueryClient, userId: ActorId) =>
-  client.invalidateQueries({ queryKey: ["initiatives", userId, "list"] });
+const linkedLists = (userId: ActorId) => ({
+  queryKey: ["initiatives", userId, "list"],
+  predicate: ({ queryKey }: Query) => queryKey[4] === "linked",
+});
 
 function evictRows(
   client: QueryClient,
@@ -57,7 +59,17 @@ function forgetTasksAndRows(
   void client.cancelQueries(tasks);
   client.removeQueries(tasks);
   evictRows(client, userId, (row) => row.id === id);
-  void readInitiativesAgain(client, userId);
+  const linked = linkedLists(userId);
+  void client.cancelQueries(linked);
+  client.setQueriesData<{ rows: Initiative[] } | null>(
+    linked,
+    (shown) =>
+      shown && {
+        ...shown,
+        rows: shown.rows.filter((row) => row.homeOutcomeId !== id),
+      },
+  );
+  void client.invalidateQueries(linked);
 }
 
 function forgetOutcome(client: QueryClient, userId: ActorId, id: OutcomeId) {
@@ -91,7 +103,6 @@ function readAgainAfterLoss(
   void client.resetQueries({ ...others, ...listFilter(userId) });
   void client.invalidateQueries(others);
   void client.invalidateQueries({ queryKey: ["projects"], exact: true });
-  void readInitiativesAgain(client, userId);
 }
 
 function seenThrough(outcome: Outcome, visible: Outcome): ShownOutcome {
@@ -134,6 +145,7 @@ export async function readOutcomes(
       .filter(({ id }) => !kept.has(id))
       .map(({ id }) => ({ id, teams: [] }));
     readAgainAfterLoss(client, userId, query, [...rows, ...gone]);
+    if (gone.length) void client.invalidateQueries(linkedLists(userId));
   }
   return rows;
 }
