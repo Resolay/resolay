@@ -5,6 +5,7 @@ import {
   getWorkspaceViewRoute,
   listStatusesRoute,
   updateTaskRoute,
+  updateWorkspaceViewRoute,
 } from "@resolay/schema";
 import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
@@ -130,6 +131,83 @@ test("a person saves an order for everybody or only for themselves", async ({
   await choose(page, "Newest created");
   await button(page, "Save").click();
   await expect.poll(async () => (await stored()).personalDisplay).toEqual({});
+});
+
+test("an order that meets a newer version says so and saves on the next press", async ({
+  page,
+}) => {
+  const { api, reader, view } = await seed(three);
+  const { id } = await view({ layout: "list", taskGrouping: "team" });
+  const stored = () => api.request(getWorkspaceViewRoute, { params: { id } });
+  const renameByAnother = async () => {
+    const { version } = await stored();
+    const headers = { "if-match": `"${version}"` };
+    const body = { name: `Renamed ${version}` };
+    await api.request(updateWorkspaceViewRoute, {
+      params: { id },
+      headers,
+      body,
+    });
+  };
+  let interfere = false;
+  await page.route(`**/api/v1/workspace-views/${id}`, async (route) => {
+    if (interfere && route.request().method() === "PATCH") {
+      interfere = false;
+      await renameByAnother();
+    }
+    await route.fallback();
+  });
+  await openSignedIn(page, reader.api, `/views/${id}`);
+  for (const [ordering, name] of [
+    ["Newest created", "Save"],
+    ["Recently updated", "Save for me"],
+  ] as const) {
+    await choose(page, ordering);
+    const before = await stored();
+    interfere = true;
+    await button(page, name).click();
+    await expect(page.getByRole("alert")).toHaveText(
+      /This view changed meanwhile/,
+    );
+    expect((await stored()).display).toEqual(before.display);
+    await expect(button(page, name)).toBeEnabled();
+    await button(page, name).click();
+    await expect(button(page, name)).toHaveCount(0);
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  }
+});
+
+test("a Save that fails half way shares nothing and the next press saves", async ({
+  page,
+}) => {
+  const { reader, view } = await seed(three);
+  const grouped = { layout: "list", taskGrouping: "team" };
+  const { id, version, filter } = await view(grouped);
+  const headers = { "if-match": `"${version}"` };
+  const body = { personalDisplay: { viewOrdering: "dateCreated" as const } };
+  const params = { id };
+  await reader.api.request(updateWorkspaceViewRoute, { params, headers, body });
+  const stored = () => reader.api.request(getWorkspaceViewRoute, { params });
+  const urgent = { field: "priority", operator: "is", values: ["1"] };
+  const draft = { filter: [urgent], removeFields: [], version };
+  const link = encodeURIComponent(JSON.stringify(draft));
+  await openSignedIn(page, reader.api, `/views/${id}?draft=${link}`);
+  await choose(page, "Priority");
+  let writes = 0;
+  await page.route(`**/api/v1/workspace-views/${id}`, (route) =>
+    route.request().method() === "PATCH" && ++writes === 2
+      ? route.fulfill({ status: 503 })
+      : route.fallback(),
+  );
+  await button(page, "Save").click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  expect((await stored()).filter).toEqual(filter);
+  await button(page, "Save").click();
+  await expect(button(page, "Save")).toHaveCount(0);
+  expect(await stored()).toMatchObject({
+    filter: [...filter, urgent],
+    personalDisplay: {},
+  });
 });
 
 test("51 tied tasks page without gaps in both directions", async ({ page }) => {

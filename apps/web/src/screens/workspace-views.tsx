@@ -418,20 +418,13 @@ function useWorkspaceWrite(id: ViewId | undefined) {
       entry?: string | undefined;
     }) => {
       const params = { id: ViewId.parse(id) };
-      const guard = (at: number) => ({ "if-match": `"${at}"` });
-      const update = (body: UpdateWorkspaceView, at: number) =>
-        api.request(updateWorkspaceViewRoute, {
-          params,
-          headers: guard(at),
-          body,
-        });
+      const headers = { "if-match": `"${version}"` };
+      const update = (body: UpdateWorkspaceView) =>
+        api.request(updateWorkspaceViewRoute, { params, headers, body });
       if (!body)
-        return api.request(deleteWorkspaceViewRoute, {
-          params,
-          headers: guard(version),
-        });
-      const saved = await update(body, version);
-      return mine ? update({ personalDisplay: mine }, saved.version) : saved;
+        return api.request(deleteWorkspaceViewRoute, { params, headers });
+      if (mine) await update({ personalDisplay: mine });
+      return update(body);
     },
     onSuccess: async (saved, { savedDraft }) => {
       if (saved) {
@@ -683,7 +676,6 @@ function WorkspaceFilters({
     const { pathname, state } = router.latestLocation;
     const entry = state.__TSR_key;
     const savedDraft = forEveryone && draft ? JSON.stringify(draft) : undefined;
-    const savedOrder = order ? JSON.stringify(search.order) : undefined;
     write.mutate(
       {
         body,
@@ -698,19 +690,17 @@ function WorkspaceFilters({
           const kept = readWorkspaceDraft(latest.search.draft);
           const dropDraft =
             !!savedDraft && JSON.stringify(kept.data) === savedDraft;
-          const dropOrder =
-            !!savedOrder && JSON.stringify(latest.search.order) === savedOrder;
           if (
             session === currentSession() &&
             latest.pathname === pathname &&
             savedFrom(latest.state, entry) &&
-            (dropDraft || dropOrder)
+            (dropDraft || order)
           )
             void go(
               (at) => ({
                 ...at,
                 ...(dropDraft && { draft: undefined }),
-                ...(dropOrder && { order: undefined }),
+                ...(order && { order: undefined }),
               }),
               true,
             );
@@ -800,12 +790,14 @@ function WorkspaceFilters({
           </div>
         )}
       </TaskFilterChips>
-      {view && draft && draft.version !== view.version && (
-        <FormAlert>
-          This view changed meanwhile. Your changes are shown on top of the
-          newest version.
-        </FormAlert>
-      )}
+      {view &&
+        ((draft && draft.version !== view.version) ||
+          (ordered && isProblem(write.error, "precondition-failed"))) && (
+          <FormAlert>
+            This view changed meanwhile. Your changes are shown on top of the
+            newest version.
+          </FormAlert>
+        )}
       {(draft || ordered) &&
         write.error &&
         (sent?.filter ||

@@ -196,21 +196,14 @@ const workspaceOrder = viewPreferencesOf.allTasks
     orderByRecentlyFinished: true,
     orderReversed: true,
   })
-  .required();
+  .required()
+  .strip();
 export const readWorkspaceOrder = (order: unknown) =>
   workspaceOrder.safeParse(order).data;
 export const workspaceOrderOf = ({
-  viewOrdering,
-  orderByTimeInStatus,
-  orderByRecentlyFinished,
   orderReversed = false,
-}: DisplayOrder) =>
-  workspaceOrder.parse({
-    viewOrdering,
-    orderByTimeInStatus,
-    orderByRecentlyFinished,
-    orderReversed,
-  });
+  ...display
+}: DisplayOrder) => workspaceOrder.parse({ ...display, orderReversed });
 
 export const patchWorkspaceFilter = (
   base: WorkspaceViewFilter,
