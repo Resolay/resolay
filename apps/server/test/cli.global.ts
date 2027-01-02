@@ -18,17 +18,29 @@ const cliPackage = fileURLToPath(
 export default async function bundleCli(project: TestProject) {
   const bundled = mkdtempSync(join(tmpdir(), "resolay-cli-"));
   const outDir = join(bundled, "dist");
-  copyFileSync(join(cliPackage, "package.json"), join(bundled, "package.json"));
-  await build({
-    root: cliPackage,
-    configFile: false,
-    logLevel: "error",
-    ssr: {
-      noExternal: true,
-      resolve: { conditions: ["@resolay/source", "node", "import"] },
-    },
-    build: { ssr: "src/main.ts", outDir },
-  });
+  const bundle = async () => {
+    copyFileSync(
+      join(cliPackage, "package.json"),
+      join(bundled, "package.json"),
+    );
+    await build({
+      root: cliPackage,
+      configFile: false,
+      logLevel: "error",
+      ssr: {
+        noExternal: true,
+        resolve: { conditions: ["@resolay/source", "node", "import"] },
+      },
+      build: { ssr: "src/main.ts", outDir },
+    });
+  };
+  await bundle();
+  project.onTestsRerun(() =>
+    bundle().catch((error) => {
+      rmSync(outDir, { recursive: true, force: true });
+      console.error("The CLI was not bundled", error);
+    }),
+  );
   project.provide("resolayCli", join(outDir, "main.js"));
   return () => rmSync(bundled, { recursive: true });
 }

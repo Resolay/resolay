@@ -1,9 +1,10 @@
 import { ChatIntegration, Label, LabelGroup, User } from "@resolay/schema";
 import { sql } from "drizzle-orm";
-import { beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { beforeAll, expect, test } from "vitest";
 import { database } from "../src/db/client.ts";
 import { newEvent, transactWithEvents } from "../src/events/log.ts";
-import { type Credentials, send } from "./client.ts";
+import { appFor, type Credentials, send } from "./client.ts";
+import { closePool, createDatabase } from "./database.ts";
 import { requestDuringChange } from "./during-lock.ts";
 import { fakeSamlIdp } from "./fake-saml-idp.ts";
 import {
@@ -62,7 +63,7 @@ const writtenTables = [
   "event",
 ];
 
-async function setup(joining = false) {
+async function prepare() {
   const workspace = await setUpWorkspace();
   const owner = await person(workspace, "owner");
   const eve = await addUser(workspace, "eve", "admin");
@@ -140,8 +141,26 @@ async function setup(joining = false) {
   await act(workspace, workspace.admin, "PATCH", "/api/v1/workspace", {
     teamCreation: "admins",
   });
+  await closePool(workspace.pool);
+  return { workspace, eve, fixtures };
+}
+
+let prepared: Awaited<ReturnType<typeof prepare>>;
+beforeAll(async () => {
+  prepared = await prepare();
+}, 30000);
+
+async function setup(joining = false) {
+  const { eve, fixtures } = prepared;
+  const copy = await createDatabase(prepared.workspace);
+  const workspace = { ...prepared.workspace, ...copy, app: appFor(copy) };
   if (joining)
-    await act(workspace, as, "DELETE", `/api/v1/teams/LEAD/members/${eve.id}`);
+    await act(
+      workspace,
+      eve.credentials,
+      "DELETE",
+      `/api/v1/teams/LEAD/members/${eve.id}`,
+    );
   const stored = async () => {
     const { rows } = await workspace.pool.query(
       writtenTables
@@ -520,87 +539,56 @@ test("a joined workspace owner may make each write", async () => {
   }
 }, 60000);
 
-function sharedByJoinedOwner() {
-  let context: Awaited<ReturnType<typeof setup>>;
-  let members: unknown;
-  beforeAll(async () => {
-    context = await setup();
-    const rows = await context.stored();
-    members = rows.find(({ name }) => name === "project_member").rows;
-  });
-  beforeEach(async () => {
+test.each(writes)(
+  "%s waits for the caller to lose access and then answers %i and stores nothing",
+  async (...write) => {
+    const context = await setup(write[0] === "joining a Team");
+    const { workspace, eve, stored } = context;
+    const before = await stored();
+    const sent = await requestDuringChange(workspace, {
+      lock: (tx) =>
+        tx.execute(
+          sql`UPDATE app_user SET role = 'member', owner = false WHERE actor_id = ${eve.id}`,
+        ),
+      beforeCommit: async (tx) => {
+        if (write[1] === 404 && write[0] !== "joining a Team") {
+          await tx.execute(
+            sql`DELETE FROM project_member WHERE actor_id=${eve.id} AND project_id=${context.fixtures.team}`,
+          );
+          const members = before.find((row) => row.name === "project_member");
+          members.rows = members.rows.filter(
+            (row: { actor_id: string }) => row.actor_id !== eve.id,
+          );
+        }
+      },
+      request: requestOf(context, write),
+    });
+    expect(sent.status, sent.text).toBe(write[1]);
+    expect(await stored()).toEqual(before);
+  },
+  30000,
+);
+
+test.each(
+  writes.filter(
+    ([name, refusal]) => refusal === 404 && name !== "joining a Team",
+  ),
+)(
+  "%s still succeeds when its caller changes from a joined owner to a joined admin",
+  async (...write) => {
+    const context = await setup(write[0] === "joining a Team");
     const { workspace, eve } = context;
-    await workspace.pool.query(
-      "UPDATE app_user SET role = 'admin', owner = true WHERE actor_id = $1",
-      [eve.id],
-    );
-    await workspace.pool.query(
-      "INSERT INTO project_member SELECT * FROM json_populate_recordset(NULL::project_member, $1) ON CONFLICT DO NOTHING",
-      [JSON.stringify(members)],
-    );
-  });
-  return () => context;
-}
-
-describe("a caller who loses access", () => {
-  const shared = sharedByJoinedOwner();
-
-  test.each(writes)(
-    "%s waits for the caller to lose access and then answers %i and stores nothing",
-    async (...write) => {
-      const joining = write[0] === "joining a Team";
-      const context = joining ? await setup(true) : shared();
-      const { workspace, eve, stored } = context;
-      const before = await stored();
-      const sent = await requestDuringChange(workspace, {
-        lock: (tx) =>
-          tx.execute(
-            sql`UPDATE app_user SET role = 'member', owner = false WHERE actor_id = ${eve.id}`,
-          ),
-        beforeCommit: async (tx) => {
-          if (write[1] === 404 && !joining) {
-            await tx.execute(
-              sql`DELETE FROM project_member WHERE actor_id=${eve.id} AND project_id=${context.fixtures.team}`,
-            );
-            const members = before.find((row) => row.name === "project_member");
-            members.rows = members.rows.filter(
-              (row: { actor_id: string }) => row.actor_id !== eve.id,
-            );
-          }
-        },
-        request: requestOf(context, write),
-      });
-      expect(sent.status, sent.text).toBe(write[1]);
-      expect(await stored()).toEqual(before);
-    },
-    30000,
-  );
-});
-
-describe("a joined owner who becomes a joined admin", () => {
-  const shared = sharedByJoinedOwner();
-
-  test.each(
-    writes.filter(
-      ([name, refusal]) => refusal === 404 && name !== "joining a Team",
-    ),
-  )(
-    "%s still succeeds when its caller changes from a joined owner to a joined admin",
-    async (...write) => {
-      const context = shared();
-      const { workspace, eve } = context;
-      const sent = await requestDuringChange(workspace, {
-        lock: (tx) =>
-          tx.execute(
-            sql`UPDATE app_user SET owner = false WHERE actor_id = ${eve.id}`,
-          ),
-        request: requestOf(context, write),
-      });
-      expect(sent.status, sent.text).toBeLessThan(300);
-    },
-    30000,
-  );
-});
+    const sent = await requestDuringChange(workspace, {
+      lock: (tx) =>
+        tx.execute(
+          sql`UPDATE app_user SET owner = false WHERE actor_id = ${eve.id}`,
+        ),
+      request: requestOf(context, write),
+    });
+    expect(sent.status, sent.text).toBeLessThan(300);
+  },
+  30000,
+);
 
 test.each(["member", "admin"] as const)(
   "a write that holds the role of its caller, a joined owner, commits before a change to %s that began later",
