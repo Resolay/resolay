@@ -172,6 +172,7 @@ export async function showScreen(
     await settle(page, world, screen.viewer);
     await use(page);
   } finally {
+    await context.unrouteAll({ behavior: "ignoreErrors" });
     await context.close();
   }
 }
