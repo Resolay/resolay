@@ -1,4 +1,60 @@
-# Testing agents against a running server
+# Testing Resolay
+
+A test protects behavior that a person, an API client or an operator relies on, an invariant of the data, or a deliberate contract. Before you write one, name the realistic regression that makes it fail.
+
+## Choose the test
+
+| What can break                                                   | Where the test belongs                                                      |
+| ---------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| A calculation, parser, cache or the service worker of the app    | `*.test.ts` beside the code in `apps/web/src`                               |
+| The contract, the SDK, the MCP tools or a repository script      | `*.test.ts` in `packages/*/test` or `scripts`                               |
+| A route, a permission, a stored value, an event or a migration   | `apps/server/test`, which calls the real server with a real PostgreSQL      |
+| What a person sees, focuses or does, or a browser difference     | `*.spec.ts` in `apps/web/e2e`                                               |
+| An order of requests or workers that no product test can arrange | A bounded [formal model](formal/README.md) with a mutant for each invariant |
+| The image, the compose stack or an upgrade                       | The scripts in [Checks that CI runs](CONTRIBUTING.md#checks-that-ci-runs)   |
+
+Use the lowest level that runs the code which can fail. Repeat a case at a higher level only for what the lower one cannot see, such as focus or a real connection.
+
+## Write the test
+
+- Run the production code and check its result, stored state, side effects, access or error. Do not check source text, private calls or the order of internal steps.
+- Cover the boundary on both sides, and the refusals: another role, a missing membership, a stale version, an invalid value. Check the problem type of a refusal and that nothing was written, not only that something failed.
+- Work out the expected value without the code under test. Write the literal result, or use an independent oracle such as a published test vector.
+- Read a lookup from the real catalog or configuration. For a calculation or a threshold, set the value in the test, so a new default does not break it. Pin a default only when the documentation promises it.
+- Keep exact assertions for the OpenAPI document, the MCP tool list, problem types, database constraints, accessible names and other contracts. Do not pin other copy, CSS classes, markup or the behavior of a dependency.
+- Replace only what lies outside the code under test: the network, a mail or push service, an identity provider, the clock. A mock that wraps the original may hold or count a call. A call count alone is evidence only when the call is the side effect.
+
+## Prove that the test can fail
+
+- Show that a new regression test fails on the unmodified code. Do not break product code to test the test.
+- Show that the fixture takes the intended path. Before you check that something is absent, wait for content that arrives with it. Before you check every item of a list, check the list itself.
+- Put no assertion where it may be skipped: a `catch`, a callback that may not run, or a branch that no case takes. In a property test, make sure the generator reaches each branch.
+- Await every promise that carries an assertion, and do not swallow an error that the test did not expect.
+
+## Keep tests independent
+
+- Every test creates its own data and passes alone and in any order. A server test gets its own database from `setUpWorkspace` or `createDatabase`. Browser tests share one instance, so they create their own team and people with `uniqueSuffix`, or start an empty workspace.
+- Create only what the case needs, and never use production data.
+- Set the clock, hold a request or lock a row to arrange an order. Wait for a state or an event, never for time.
+- Property tests use a fixed seed. Set `RESOLAY_TEST_SEED` to repeat a run of the steadiness workflow, and `E2E_DELAY_SEED` to repeat delayed API responses.
+
+## Change or remove a test
+
+- A failing or slow test is a reason to find the cause, not to weaken or delete the test.
+- Remove a test only when another one fails for the same regression, and name that test in the pull request. Cases that fail for different reasons at different levels are not duplicates.
+- Do not disable a test. A skip is for a missing prerequisite, such as a browser without the feature, and states that condition.
+
+## Run the tests
+
+```sh
+pnpm test apps/server/test/tasks.test.ts
+pnpm test apps/web/src/due.test.ts -t 'shortDay'
+scripts/e2e.sh --project=workspace relay.spec.ts
+```
+
+Run the tests you changed and those of the code you changed, then `pnpm preflight`, which selects the other checks that the change needs. [CONTRIBUTING.md](CONTRIBUTING.md#checks-that-ci-runs) lists what a pull request runs. [The full checks](CONTRIBUTING.md#the-full-checks) add the Vitest tests tagged `full`, the browser cases that [`pull-request.txt`](apps/web/e2e/pull-request.txt) does not name, the other browsers and the formal models. They run every night and must pass before a release is tagged. Tag a Vitest test `full`, or leave a browser case out of the list, only when its failure does not have to stop a merge.
+
+## Testing agents against a running server
 
 Two scripts use a Resolay server the way an agent does, through the API and a webhook receiver:
 

@@ -1301,6 +1301,5 @@ describe("the secret box", () => {
     const tampered = Buffer.from(sealed);
     tampered[tampered.length - 1] = (tampered.at(-1) ?? 0) ^ 1;
     expect(() => open(secretKey, tampered)).toThrow();
-    expect(randomBytes).toBeTypeOf("function");
   });
 });

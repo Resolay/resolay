@@ -1615,8 +1615,8 @@ test("Shift+Backspace archives the read notifications and keeps the unread ones"
   await expect(row("Plan the offsite")).toContainText("Unread");
 
   await page.reload();
-  await expect(row("Sign the vendor contract")).toHaveCount(0);
   await expect(row("Plan the offsite")).toContainText("Unread");
+  await expect(row("Sign the vendor contract")).toHaveCount(0);
 });
 
 test("Shift+Backspace archives read task and project update notifications together, moves focus to the unread notice, and Undo brings both back as read", async ({

@@ -118,7 +118,10 @@ export function checkTestWaits(source: string) {
       let previous = false;
       let resized = false;
       let expired = false;
+      let loading = false;
       for (const statement of node.statements) {
+        let loads = false;
+        let absence: ts.Node | undefined;
         let reads = 0;
         let resize = false;
         let expire = false;
@@ -131,6 +134,22 @@ export function checkTestWaits(source: string) {
             if (name === "boundingBox") reads++;
             if (name === "setViewportSize") resize = true;
             if (name === "clearCookies") expire = true;
+            if (
+              name === "goto" ||
+              name === "reload" ||
+              (/^open(SignedIn|WithoutChanges)$/.test(name) &&
+                part.arguments.length > 2)
+            )
+              loads = true;
+            if (
+              name === "toBeHidden" ||
+              (name === "toHaveCount" &&
+                part.arguments[0]?.getText() === "0") ||
+              /\.not\s*\.toBe(Visible|Attached)$/.test(
+                part.expression.getText(),
+              )
+            )
+              absence = part;
             if (resized && (name === "boundingBox" || name === "boxesOf"))
               report(part, "Wait for navigation to adapt with resizeApp.");
             if (expired && name === "click")
@@ -144,6 +163,12 @@ export function checkTestWaits(source: string) {
         count(statement);
         if (reads > 1 || (previous && reads))
           report(statement, "Measure related elements together with boxesOf.");
+        if (loading && absence)
+          report(statement, "Wait for loaded content before its absence.");
+        loading =
+          loads ||
+          (loading &&
+            (absence !== undefined || !/\bawait\b/.test(statement.getText())));
         previous = reads > 0;
         resized = resize;
         expired = expire;
