@@ -1861,6 +1861,18 @@ test("choices made before a workspace view opens stay", async ({ page }) => {
     await api.request(createTaskRoute, {
       body: { projectId: team.id, title, priority },
     });
+  const { data: statuses } = await api.request(listStatusesRoute, {
+    params: { key },
+  });
+  const statusId = statuses.find(({ type }) => type === "completed")?.id;
+  await api.request(createTaskRoute, {
+    body: {
+      projectId: team.id,
+      title: "Close the lantern",
+      priority: 2,
+      statusId,
+    },
+  });
   const view = await reader.api.request(createWorkspaceViewRoute, {
     body: {
       name: "Lantern work",
@@ -1889,7 +1901,9 @@ test("choices made before a workspace view opens stay", async ({ page }) => {
       ["board", "statusType", "Board", "Status type"],
     ] as const)
       await test.step(`${layoutName} and ${groupName} before ${path}`, async () => {
-        const chosen = { pathname: `/views/${view.id}`, layout, group, draft };
+        const completed = "none";
+        const pathname = `/views/${view.id}`;
+        const chosen = { pathname, layout, group, draft, completed };
         const options = [layoutName, groupName].map((name) =>
           main.getByRole("link", { name, exact: true }),
         );
@@ -1907,7 +1921,7 @@ test("choices made before a workspace view opens stay", async ({ page }) => {
         );
         try {
           await page.goto(
-            `/views/${view.id}?draft=${encodeURIComponent(draft)}`,
+            `${pathname}?draft=${encodeURIComponent(draft)}&completed=none`,
           );
           await asked.promise;
           for (const option of options) await option.click();
@@ -1925,7 +1939,9 @@ test("choices made before a workspace view opens stay", async ({ page }) => {
           main.getByRole("link", { name: "Check the lantern" }),
         ).toBeVisible();
         await expect(
-          main.getByRole("link", { name: /Clean the lantern|Coil the rope/ }),
+          main.getByRole("link", {
+            name: /Clean the lantern|Coil the rope|Close the lantern/,
+          }),
         ).toHaveCount(0);
         await expect(
           main.getByRole("button", { name: "Save", exact: true }),
