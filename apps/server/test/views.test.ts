@@ -1101,6 +1101,24 @@ test("a reader can reverse the saved ordering or keep the usual direction when t
   ).toEqual({});
 }, 30_000);
 
+test("a saved order keeps its direction when the shared view is reversed", async () => {
+  const { lead, mia, eng } = await world();
+  const { id } = result(
+    await lead.create({ teamId: eng.id, shared: true }),
+    201,
+  );
+  const personalDisplay = {
+    viewOrdering: "dateCreated",
+    orderReversed: false,
+  };
+  result(await mia.edit(id, { personalDisplay }));
+  const display = { viewOrdering: "priority", orderReversed: true };
+  result(await lead.edit(id, { display }));
+  expect(result(await mia.get(id)).personalDisplay).toMatchObject(
+    personalDisplay,
+  );
+});
+
 test("a personal display keeps unrecognized choices when a different field changes", async () => {
   const { workspace, lead, mia, eng } = await world();
   const { id } = result(
