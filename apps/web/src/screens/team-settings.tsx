@@ -52,7 +52,11 @@ import {
   webhooksQuery,
 } from "../api.ts";
 import { fieldErrors, textOf } from "../forms.ts";
-import { focusPageHeading, useComposeProject } from "../shell/command-host.tsx";
+import {
+  focusPageHeading,
+  useComposeProject,
+  whenNothingHasFocus,
+} from "../shell/command-host.tsx";
 import { composing } from "../shell-keys.ts";
 import {
   type TeamSettingsSection,
@@ -285,6 +289,17 @@ const workspaceRoleLabels = {
   admin: "Workspace admin",
 };
 
+const keepRoleFocus = (select: HTMLSelectElement | null) => () => {
+  if (!select || select !== document.activeElement) return;
+  const roles = [...(select.closest("ul")?.querySelectorAll("select") ?? [])];
+  roles.push(...roles.splice(0, roles.indexOf(select)).reverse());
+  whenNothingHasFocus(() => {
+    const next = roles.find((each) => each.isConnected);
+    if (next) next.focus({ preventScroll: true });
+    else focusPageHeading();
+  });
+};
+
 function Members({ project }: { project: Project }) {
   const { data: members } = useSuspenseQuery(membersQuery(project.key));
   const { data: actors } = useSuspenseQuery(actorsQuery);
@@ -316,6 +331,7 @@ function Members({ project }: { project: Project }) {
               ) : null}
             </span>
             <select
+              ref={keepRoleFocus}
               aria-label={`Role of ${actor.displayName}`}
               value={role}
               onChange={(event) =>
