@@ -601,6 +601,10 @@
           "withdrawn": {
             "default": false,
             "type": "boolean"
+          },
+          "linked": {
+            "default": false,
+            "type": "boolean"
           }
         },
         "required": [

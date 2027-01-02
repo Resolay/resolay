@@ -107,17 +107,23 @@ const ListQuery = PageQuery.extend({
     enum: ["true", "false"],
     description: "Set to true for withdrawn initiatives only.",
   }),
+  linked: BooleanQuery.default(false).openapi({
+    type: "string",
+    enum: ["true", "false"],
+    description:
+      "Set to true for the initiatives that start in another project and link this one. Only those whose home project you can open are listed.",
+  }),
 });
 
 export const listInitiativesRoute = createRoute({
   ...ofProject,
   method: "get",
   operationId: "listInitiatives",
-  description: `Lists the initiatives of a home project, newest first. Withdrawn ones are left out unless \`withdrawn=true\`.`,
+  description: `Lists the initiatives of a home project, newest first, or with \`linked=true\` those of other projects that link it. Withdrawn ones are left out unless \`withdrawn=true\`.`,
   request: { params, query: ListQuery },
   responses: {
     200: answer(
-      "A page of initiatives. The `etag` covers all initiatives of the project, withdrawn ones included.",
+      "A page of initiatives. The `etag` covers all initiatives that start in the project, withdrawn ones included, and never the linked ones.",
       InitiativeList,
     ),
     ...errors,
