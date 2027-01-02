@@ -93,7 +93,7 @@ To work on the web app with hot reload, start the server on port 3000 with `RESO
 | Documentation         | `pnpm docs:build`                                                                 | VitePress cannot build `docs/`, or a page links to a page that does not exist.                              |
 | Browser tests         | `scripts/e2e.sh`                                                                  | A Playwright test fails in Chromium.                                                                        |
 | Image and agent tests | `scripts/compose-smoke.sh`, `scripts/agent-e2e.sh`, and `scripts/agent-outage.sh` | The image does not build, the compose stack does not become ready, or an agent run against the stack fails. |
-| Upgrade test          | `scripts/upgrade-test.sh`, as [TESTING.md](TESTING.md#upgrade-test) describes     | Data, a session or a token from the previous release does not work after the upgrade to the built image.    |
+| Upgrade test          | `scripts/upgrade-test.sh`, as [TESTING.md](TESTING.md#upgrade-test) describes     | Data, a session or a token fails after the upgrade, or the newest release fails on the updated database.    |
 
 ### The full checks
 
