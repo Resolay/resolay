@@ -82,12 +82,87 @@ describe("parseChecklistConfig", () => {
     }
   });
 
-  test("the five emails must name five different people, whatever their case", () => {
-    expect(
-      problemsOf({ ...complete, NEW_PERSON_2_EMAIL: "NEW-1@example.test" }),
-    ).toEqual([
+  const required = envSpec
+    .filter((row) => row.required)
+    .map((row) => `${envPrefix}${row.name}`);
+  const notACommand =
+    'AUTHENTIK_CHECKLIST_VERSION_COMMAND must be a JSON array of strings, such as ["kubectl","exec","-n","<namespace>","deploy/resolay","--","resolay-server","admin","break-glass"].';
+  const notAWait =
+    "AUTHENTIK_CHECKLIST_WAIT_SECONDS must be an integer, 1 to 999.";
+
+  test.each<[string, Record<string, string>, string]>([
+    [
+      "the five emails must name five different people, whatever their case",
+      { ...complete, NEW_PERSON_2_EMAIL: "NEW-1@example.test" },
       "The five AUTHENTIK_CHECKLIST_*_EMAIL variables must name five different people.",
-    ]);
+    ],
+    [
+      "with nothing set, lists every required variable of the table",
+      {},
+      `Set ${required.join(", ")}.`,
+    ],
+    [
+      "refuses a service token ID without the secret and names the secret",
+      { ...complete, CF_ACCESS_CLIENT_ID: "access-id" },
+      "Set AUTHENTIK_CHECKLIST_CF_ACCESS_CLIENT_SECRET too, or unset AUTHENTIK_CHECKLIST_CF_ACCESS_CLIENT_ID.",
+    ],
+    [
+      "refuses a service token secret without the ID and names the ID",
+      { ...complete, CF_ACCESS_CLIENT_SECRET: "access-secret" },
+      "Set AUTHENTIK_CHECKLIST_CF_ACCESS_CLIENT_ID too, or unset AUTHENTIK_CHECKLIST_CF_ACCESS_CLIENT_SECRET.",
+    ],
+    [
+      "refuses a new person outside the JIT domain",
+      { ...complete, NEW_PERSON_2_EMAIL: "new-2@other.example" },
+      "AUTHENTIK_CHECKLIST_NEW_PERSON_2_EMAIL must be in AUTHENTIK_CHECKLIST_JIT_DOMAIN, example.test, so that just-in-time provisioning admits the person.",
+    ],
+    [
+      "accepts only claim and always as email trust",
+      { ...complete, EMAIL_TRUST: "never" },
+      "AUTHENTIK_CHECKLIST_EMAIL_TRUST must be claim or always.",
+    ],
+    [
+      "refuses a command that is not JSON",
+      { ...complete, VERSION_COMMAND: "kubectl exec" },
+      notACommand,
+    ],
+    [
+      "refuses a command that is an empty array",
+      { ...complete, VERSION_COMMAND: "[]" },
+      notACommand,
+    ],
+    [
+      "refuses a command that is an array with a number",
+      { ...complete, VERSION_COMMAND: '["kubectl", 1]' },
+      notACommand,
+    ],
+    [
+      "refuses a command that is an object",
+      { ...complete, VERSION_COMMAND: '{"command":"kubectl"}' },
+      notACommand,
+    ],
+    [
+      'refuses to wait "0" seconds',
+      { ...complete, WAIT_SECONDS: "0" },
+      notAWait,
+    ],
+    [
+      'refuses to wait "5s" seconds',
+      { ...complete, WAIT_SECONDS: "5s" },
+      notAWait,
+    ],
+    [
+      'refuses to wait "1000" seconds',
+      { ...complete, WAIT_SECONDS: "1000" },
+      notAWait,
+    ],
+    [
+      "refuses a Resolay URL with a path",
+      { ...complete, RESOLAY_URL: "https://example.test/resolay" },
+      "AUTHENTIK_CHECKLIST_RESOLAY_URL must be an origin such as https://resolay.example.test, with no path, query or credentials.",
+    ],
+  ])("%s", (_title, values, problem) => {
+    expect(problemsOf(values)).toEqual([problem]);
   });
 
   test.each(["DEBUG", "PWDEBUG", "NODE_DEBUG"])(
@@ -109,13 +184,6 @@ describe("parseChecklistConfig", () => {
       ]);
     },
   );
-
-  test("with nothing set, lists every required variable of the table", () => {
-    const required = envSpec
-      .filter((row) => row.required)
-      .map((row) => `${envPrefix}${row.name}`);
-    expect(problemsOf({})).toEqual([`Set ${required.join(", ")}.`]);
-  });
 
   test("reads a complete environment, defaulting each Authentik login to the email and the report to the current directory", () => {
     const config = parseChecklistConfig(envOf(complete), "/work");
@@ -202,58 +270,6 @@ describe("parseChecklistConfig", () => {
       problemsOf({ ...complete, MEMBER_TOTP_SECRET: "invalid-secret" }),
     ).toEqual([
       "AUTHENTIK_CHECKLIST_MEMBER_TOTP_SECRET must be a 32-character base32 setup key.",
-    ]);
-  });
-
-  test("refuses one service token value without the other and names the missing one", () => {
-    expect(
-      problemsOf({ ...complete, CF_ACCESS_CLIENT_ID: "access-id" }),
-    ).toEqual([
-      "Set AUTHENTIK_CHECKLIST_CF_ACCESS_CLIENT_SECRET too, or unset AUTHENTIK_CHECKLIST_CF_ACCESS_CLIENT_ID.",
-    ]);
-    expect(
-      problemsOf({ ...complete, CF_ACCESS_CLIENT_SECRET: "access-secret" }),
-    ).toEqual([
-      "Set AUTHENTIK_CHECKLIST_CF_ACCESS_CLIENT_ID too, or unset AUTHENTIK_CHECKLIST_CF_ACCESS_CLIENT_SECRET.",
-    ]);
-  });
-
-  test("refuses a new person outside the JIT domain", () => {
-    expect(
-      problemsOf({ ...complete, NEW_PERSON_2_EMAIL: "new-2@other.example" }),
-    ).toEqual([
-      "AUTHENTIK_CHECKLIST_NEW_PERSON_2_EMAIL must be in AUTHENTIK_CHECKLIST_JIT_DOMAIN, example.test, so that just-in-time provisioning admits the person.",
-    ]);
-  });
-
-  test("accepts only claim and always as email trust", () => {
-    expect(problemsOf({ ...complete, EMAIL_TRUST: "never" })).toEqual([
-      "AUTHENTIK_CHECKLIST_EMAIL_TRUST must be claim or always.",
-    ]);
-  });
-
-  test.each([
-    ["not JSON", "kubectl exec"],
-    ["an empty array", "[]"],
-    ["an array with a number", '["kubectl", 1]'],
-    ["an object", '{"command":"kubectl"}'],
-  ])("refuses a command that is %s", (_, command) => {
-    expect(problemsOf({ ...complete, VERSION_COMMAND: command })).toEqual([
-      'AUTHENTIK_CHECKLIST_VERSION_COMMAND must be a JSON array of strings, such as ["kubectl","exec","-n","<namespace>","deploy/resolay","--","resolay-server","admin","break-glass"].',
-    ]);
-  });
-
-  test.each(["0", "5s", "1000"])("refuses to wait %j seconds", (seconds) => {
-    expect(problemsOf({ ...complete, WAIT_SECONDS: seconds })).toEqual([
-      "AUTHENTIK_CHECKLIST_WAIT_SECONDS must be an integer, 1 to 999.",
-    ]);
-  });
-
-  test("refuses a Resolay URL with a path", () => {
-    expect(
-      problemsOf({ ...complete, RESOLAY_URL: "https://example.test/resolay" }),
-    ).toEqual([
-      "AUTHENTIK_CHECKLIST_RESOLAY_URL must be an origin such as https://resolay.example.test, with no path, query or credentials.",
     ]);
   });
 });

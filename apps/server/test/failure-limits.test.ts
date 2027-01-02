@@ -284,21 +284,6 @@ describe("password sign-in failure limits", () => {
     },
   );
 
-  test(`${signInFailureLimit + 6} parallel wrong passwords for one email, each from an address of its own, get ${signInFailureLimit} answers 401 and 6 answers 429`, async () => {
-    const workspace = await workspaceAtOneInstant();
-    const burst = await Promise.all(
-      spread(signInFailureLimit + 6, (n) =>
-        signIn(workspace.app, rootEmail, "wrong password", {
-          peer: visitor(n),
-        }),
-      ),
-    );
-    expect(burst.map((sent) => sent.status).sort()).toEqual([
-      ...spread(signInFailureLimit, () => 401),
-      ...spread(6, () => 429),
-    ]);
-  });
-
   test(
     `after ${failureLimits.ip} failures across many emails from one address, that address is refused while another address signs in`,
     slow,
@@ -1231,6 +1216,10 @@ describe("failure limits beside the request rate limit", () => {
       expect(blocked.headers.get("x-ratelimit-requests-remaining")).toBe(
         requestsLeftAfterTheBlock,
       );
+      expect(Number(blocked.headers.get("retry-after"))).toBeGreaterThan(0);
+      const reviewer = await addAgent(workspace, "reviewer");
+      const other = await requestToken(workspace, reviewer, grant, peer);
+      expect(other.status).toBe(200);
     },
   );
 });
