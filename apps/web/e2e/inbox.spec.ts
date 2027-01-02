@@ -15,6 +15,7 @@ import {
   Notification,
   type NotificationType,
   page as pageOf,
+  restoreNotificationRoute,
   setProjectMemberRoute,
   updateCommentRoute,
   updateNotificationRoute,
@@ -26,6 +27,7 @@ import {
   answered,
   changeCheckAnswered,
   nextChangeCheck,
+  returnToWindow,
   signedInApi,
   stopFollowingChanges,
   watchReads,
@@ -2357,6 +2359,71 @@ test.describe("while the test can hold a request", () => {
     await expect
       .poll(async () => (await inboxOf(reader))[0]?.readAt ?? null)
       .toBeNull();
+  });
+
+  test("the snooze view of an opened notification that another session archives gives the focus to the nearest notification left", async ({
+    page,
+  }) => {
+    const { reader, assign } = await setUp();
+    const roof = await assign("Check the roof");
+    const doors = await assign("Check the doors");
+    const stairs = await assign("Check the stairs");
+    const lift = await assign("Check the lift");
+    await expect.poll(() => inboxOf(reader)).toHaveLength(4);
+    const ids = new Map(
+      (await inboxOf(reader)).map(({ id, task }) => [task.id, id]),
+    );
+    const change = async (
+      route: typeof archiveNotificationRoute | typeof restoreNotificationRoute,
+      ...tasks: (typeof lift)[]
+    ) => {
+      for (const task of tasks) {
+        const id = ids.get(task.id);
+        if (!id) throw new Error(`No notification for ${task.title}`);
+        await reader.api.request(route, { params: { id } });
+      }
+      await page.clock.fastForward(30_000);
+      await returnToWindow(page);
+    };
+    await page.clock.install();
+    const row = await openInbox(page, reader);
+    const snooze = page.getByRole("dialog", { name: "Snooze until" });
+    const heading = (name: string) =>
+      page.getByRole("heading", { name, level: 1 });
+    const openSnooze = () =>
+      page.getByRole("button", { name: "Snooze…" }).press("Enter");
+    await row("Check the lift").click();
+    await openSnooze();
+    await change(archiveNotificationRoute, lift, stairs);
+    await expectFocusOn(heading(doors.title));
+    await change(restoreNotificationRoute, lift);
+    await expect(
+      page.getByRole("button", { name: "Previous notification" }),
+    ).toBeEnabled();
+    await expect(snooze).toBeHidden();
+
+    await openSnooze();
+    const inboxLink = page.getByRole("link", { name: /^Inbox/ });
+    await withHeldRead(
+      page,
+      new RegExp(`^/api/v1/tasks/${roof.identifier}$`),
+      async (waitForRead) => {
+        await change(archiveNotificationRoute, doors);
+        await waitForRead();
+        await inboxLink.focus();
+        await page.keyboard.press("Shift+Tab");
+        await page.keyboard.press("Tab");
+      },
+    );
+    await expect(heading(roof.title)).toBeVisible();
+    await expectFocusOn(inboxLink);
+
+    await openSnooze();
+    await change(archiveNotificationRoute, roof);
+    await expectFocusOn(heading(lift.title));
+    await openSnooze();
+    await change(archiveNotificationRoute, lift);
+    await expectFocusOn(heading("Inbox"));
   });
 });
 

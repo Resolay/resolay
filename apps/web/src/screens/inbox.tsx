@@ -1393,6 +1393,23 @@ export function useOpenedNotification(
     if (!id || !here() || done.startsWith("Unsnoozed ")) return;
     return go(neighbors[1], focusStayed);
   });
+  const nearby = useRef<Notification[]>([]);
+  useEffect(() => {
+    if (item)
+      nearby.current = [
+        ...visible.slice(index + 1),
+        ...visible.slice(0, index).reverse(),
+      ];
+    else if (snoozing && here()) {
+      setSnoozing(false);
+      from.current = null;
+      void go(
+        nearby.current
+          .map(({ task }) => visible.find((each) => each.task.id === task.id))
+          .find(Boolean),
+      );
+    }
+  });
   useKeyDown((event) => {
     const command =
       here() && singleKeyShortcutsOn() && inboxCommandOf(event, true);
