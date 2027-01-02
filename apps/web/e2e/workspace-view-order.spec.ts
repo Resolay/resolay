@@ -346,6 +346,9 @@ test("a view groups by assignee and priority in List and Board", async ({
     ["Assignee", "Aaron"],
   ] as const) {
     await grouping(page, name).click();
+    await expect(
+      page.getByRole("main").getByRole("listitem").filter({ hasText: "Loose" }),
+    ).toHaveAttribute("draggable", "true");
     await card.dragTo(column(target));
     await expect(column(target)).toContainText("Loose");
   }
