@@ -4,7 +4,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { createMcpServer } from "@resolay/mcp";
 import { createClient, EnvironmentError } from "@resolay/sdk";
 import { UsageError } from "./command-input.ts";
-import { commandUsage, runCommand } from "./commands.ts";
+import { commandNames, commandUsage, runCommand } from "./commands.ts";
 import { mcpClientOptionsFromEnv } from "./mcp-client.ts";
 
 const usage = `Usage:
@@ -50,24 +50,7 @@ async function serveMcp(env: NodeJS.ProcessEnv): Promise<void> {
   await createMcpServer(client, { agent }).connect(new StdioServerTransport());
 }
 
-const resources = [
-  "view",
-  "project",
-  "team",
-  "initiative",
-  "milestone",
-  "commitment",
-  "task",
-  "comment",
-  "status",
-  "whoami",
-  "notification",
-  "event",
-  "label",
-  "user",
-  "workspace",
-  "template",
-];
+const resources = commandNames.map((name) => name.split(" ")[0]);
 
 const isHelp = (arg: string | undefined) => arg === "--help" || arg === "-h";
 
