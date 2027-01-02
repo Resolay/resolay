@@ -84,6 +84,7 @@
 [workspace] › security-headers.spec.ts › the main pages run without a content policy violation, and the form of the consent page posts with the server's origin
 [workspace] › select-tasks.spec.ts › X, Shift-click, Shift with an arrow, Ctrl+A and Esc select tasks in a list, and the number follows
 [workspace] › select-tasks.spec.ts › the selected tasks of a list change together, at most four at a time, stay selected, and leave when archived
+[workspace] › settings.spec.ts › a member sees only account pages and administered projects, hides Administration links, commands and main/create controls while keeping Ctrl+K and C, gets Not found on Administration routes and real or unknown details without admin-only API requests, and cannot edit another project's settings
 [workspace] › settings.spec.ts › a workspace admin sees Account, Administration and Your teams in order, each page opens at its own URL, and Back to app returns to the page Settings was opened from
 [workspace] › settings.spec.ts › a signed-out direct link to a webhook returns there after sign-in and survives reload
 [workspace] › shell.spec.ts › the sidebar lists personal and workspace links and the teams the person has joined, leaves out a team they have not joined, and reaches each page

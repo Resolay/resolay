@@ -2,7 +2,8 @@ import { execFile, execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
+import Shard from "./shard.ts";
 
 const web = resolve(import.meta.dirname, "..");
 const root = resolve(web, "../..");
@@ -57,53 +58,61 @@ function expectPartition(catalog: string[], lanes: string[][]) {
   ).toEqual([]);
 }
 
-test.concurrent.for([
-  ["the full checks", 5, []],
-  ["a pull request", 2, [`--test-list=${pullRequestList}`]],
-] as const)(
-  "browser lanes of %s cover each case once and keep setup and case order",
-  { timeout: 100_000 },
-  async ([, parts, options]) => {
-    const { catalog, lanes } = await browserCatalog(parts, [...options]);
-    const setup = catalog.filter(
-      (entry) => entry.project === "workspace setup",
+async function expectBrowserLanes(parts: number, options: string[] = []) {
+  const { catalog, lanes } = await browserCatalog(parts, options);
+  const setup = catalog.filter((entry) => entry.project === "workspace setup");
+  const firstRun = catalog.filter((entry) => entry.project === "first run");
+  expect(setup.length).toBeGreaterThan(0);
+  expect(firstRun.length).toBeGreaterThan(0);
+  expect(lanes).toHaveLength(parts * 2);
+  for (const [index, lane] of lanes.entries()) {
+    expect(lane.filter((entry) => entry.project === "workspace setup")).toEqual(
+      setup,
     );
-    const firstRun = catalog.filter((entry) => entry.project === "first run");
-    expect(setup.length).toBeGreaterThan(0);
-    expect(firstRun.length).toBeGreaterThan(0);
-    expect(lanes).toHaveLength(parts * 2);
-    for (const [index, lane] of lanes.entries()) {
-      expect(
-        lane.filter((entry) => entry.project === "workspace setup"),
-      ).toEqual(setup);
-      expect(lane.filter((entry) => entry.project === "first run")).toEqual(
-        index === 0 ? firstRun : [],
-      );
-      const entries = new Set(lane.map((entry) => entry.id));
-      expect(lane).toEqual(catalog.filter((entry) => entries.has(entry.id)));
-    }
-    const ids = (cases: BrowserCase[]) =>
-      cases
-        .filter((entry) => entry.project !== "workspace setup")
-        .map((entry) => entry.id);
-    expectPartition(ids(catalog), lanes.map(ids));
-  },
-);
+    expect(lane.filter((entry) => entry.project === "first run")).toEqual(
+      index === 0 ? firstRun : [],
+    );
+    const entries = new Set(lane.map((entry) => entry.id));
+    expect(lane).toEqual(catalog.filter((entry) => entries.has(entry.id)));
+  }
+  const cases = (entries: BrowserCase[]) =>
+    entries.filter((entry) => entry.project !== "workspace setup");
+  const ids = (entries: BrowserCase[]) => cases(entries).map(({ id }) => id);
+  expectPartition(ids(catalog), lanes.map(ids));
+  return cases(catalog);
+}
 
-test.concurrent("a pull request runs 100 to 150 browser cases, and each line of its list names one", async () => {
+test.concurrent("browser lanes of the full checks cover each case once and keep setup and case order", async () => {
+  await expectBrowserLanes(5);
+}, 100_000);
+
+test.concurrent("browser lanes of a pull request cover each case once, 100 to 150 in all, and each line of its list names one", async () => {
+  const cases = await expectBrowserLanes(2, [`--test-list=${pullRequestList}`]);
   const lines = readFileSync(resolve(web, pullRequestList), "utf8")
     .trim()
     .split("\n");
-  const { catalog } = await browserCatalog(1, [
-    `--test-list=${pullRequestList}`,
-  ]);
-  const cases = catalog.filter((entry) => entry.project !== "workspace setup");
   expect(
     cases.map(({ project, name }) => `[${project}] › ${name}`).sort(),
   ).toEqual(lines.sort());
   expect(cases.length).toBeGreaterThanOrEqual(100);
   expect(cases.length).toBeLessThanOrEqual(150);
 }, 100_000);
+
+test.each([
+  [true, "skipped", { status: "failed" }],
+  [true, "passed", undefined],
+  [false, "skipped", undefined],
+] as const)(
+  "with a list %s, a %s test ends the run with %o",
+  async (listed, status, end) => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const reporter = Object.assign(new Shard(), { listed });
+    reporter.onTestEnd({ title: "signs in" }, { status });
+    expect(await reporter.onEnd()).toEqual(end);
+    expect(error).toHaveBeenCalledTimes(end ? 1 : 0);
+    error.mockRestore();
+  },
+);
 
 function vitestCatalog(shard?: string) {
   const output = execFileSync(

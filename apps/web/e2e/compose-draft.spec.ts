@@ -419,6 +419,36 @@ test("when sessionStorage cannot store, the draft still works in memory", async 
   ).toBeVisible();
 });
 
+test("a member in a team without triage omits statusId from the request", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const team = await newProject(api, "NoTriage", "public");
+  const member = await newReader(api, team);
+
+  await installApiSession(page, member.api);
+  await visit(page, `/teams/${team.key}`);
+  await page.keyboard.press("c");
+
+  const dialog = composer(page);
+  await expect(propertyChip(dialog, "Status")).toHaveAccessibleName(
+    "Status: Default (Backlog)",
+  );
+  await dialog.getByRole("textbox", { name: "Title" }).fill("Plain backlog");
+  const created = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      response.url().endsWith("/api/v1/tasks"),
+  );
+  await dialog
+    .getByRole("button", { name: "Create task", exact: true })
+    .click();
+  expect((await created).request().postDataJSON()).not.toHaveProperty(
+    "statusId",
+  );
+  await expect(dialog).toHaveCount(0);
+});
+
 test("a team member starts new tasks and sub-tasks in Backlog even when the team has Triage, and changing teams updates the default", async ({
   page,
 }) => {

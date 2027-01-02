@@ -190,6 +190,24 @@ test("a personal API key shows its secret once, works with the API, is stored no
   expect(isProblem(afterRevoke, "unauthenticated")).toBe(true);
 });
 
+test("Security & access keeps the account security sections and has no API keys section", async ({
+  page,
+}) => {
+  await signIn(page, admin);
+  await page.goto("/settings/account/security");
+  await expect(
+    page.getByRole("heading", { name: "Security & access", level: 1 }),
+  ).toBeVisible();
+  for (const name of [
+    "Sign-in methods",
+    "Two-factor authentication",
+    "Authorized applications",
+  ]) {
+    await expect(page.getByRole("region", { name })).toBeVisible();
+  }
+  await expect(page.getByRole("region", { name: /API keys/ })).toHaveCount(0);
+});
+
 const hundredCharacterName = `Nightly${"Backup".repeat(15)}Key`;
 
 for (const width of [390, 800, 1280]) {
