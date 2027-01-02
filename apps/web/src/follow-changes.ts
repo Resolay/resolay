@@ -3,13 +3,14 @@ import { isProblem } from "@resolay/sdk";
 import {
   focusManager,
   type Query,
-  type QueryClient,
+  QueryClient,
   type QueryPersister,
   queryOptions,
 } from "@tanstack/react-query";
 import {
   api,
   holderMentionsQuery,
+  meQuery,
   myTasksQueryKey,
   networkFailures,
   savedReads,
@@ -130,3 +131,29 @@ export const readAfterReconnect = (client: QueryClient) =>
       { cancelRefetch: false },
     );
   });
+
+export async function readAgainUnderControl(client: QueryClient) {
+  const cache = client.getQueryCache();
+  const again = new QueryClient({ defaultOptions: client.getDefaultOptions() });
+  const readAgain = async ({ options, queryKey }: Query) => {
+    const { queryFn } = options;
+    const pageParam =
+      "initialPageParam" in options ? options.initialPageParam : undefined;
+    if (typeof queryFn === "function")
+      await again.fetchQuery({
+        queryKey,
+        queryFn: (context) => queryFn({ ...context, pageParam }),
+      });
+  };
+  const readsUnderWay = () =>
+    Promise.allSettled(cache.getAll().map(({ promise }) => promise));
+  await readsUnderWay();
+  const me = cache.find(meQuery);
+  if (me?.state.data) await readAgain(me);
+  await readsUnderWay();
+  const shown = ({ state }: Query) => state.data !== undefined;
+  await Promise.allSettled(
+    cache.findAll({ predicate: shown }).map((query) => readAgain(query)),
+  );
+  again.clear();
+}

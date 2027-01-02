@@ -66,7 +66,10 @@ test("My tasks asks for a reload only when a live answer is unreadable", async (
   await expect(rows).toHaveCount(2);
   await expect(warning.getByRole("button", { name: "Reload" })).toHaveCount(0);
 
-  await page.evaluate('fetch("/api/v1/projects?limit=1")');
+  await page.evaluate(`(async () => {
+    const { id } = await (await fetch("/api/v1/me")).json();
+    await fetch("/api/v1/projects?limit=1", { headers: { "Resolay-Expected-User": id } });
+  })()`);
   await expect
     .poll(() =>
       page.evaluate(`(async () => {
