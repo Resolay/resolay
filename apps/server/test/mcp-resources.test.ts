@@ -1,11 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { McpError } from "@modelcontextprotocol/sdk/types.js";
 import { scopesHeldBy } from "@resolay/schema";
-import { expect, onTestFinished, test } from "vitest";
+import { expect, inject, onTestFinished, test } from "vitest";
 import { type Credentials, listen, send } from "./client.ts";
 import {
   addAgentCreatedBy,
@@ -32,9 +31,7 @@ const unknownUris = [
   ),
   teamUri("GONE"),
 ];
-const cli = fileURLToPath(
-  new URL("../../../packages/cli/src/main.ts", import.meta.url),
-);
+const cli = inject("resolayCli");
 
 async function world(transport: Transport) {
   const workspace = await setUpWorkspace();
@@ -90,7 +87,7 @@ async function world(transport: Transport) {
       transport === "stdio"
         ? new StdioClientTransport({
             command: process.execPath,
-            args: ["--conditions=@resolay/source", cli, "mcp"],
+            args: [cli, "mcp"],
             env: { RESOLAY_URL: url, RESOLAY_TOKEN: secret },
             stderr: "pipe",
           })
