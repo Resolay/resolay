@@ -187,10 +187,14 @@ const sharedDisplayOf = (view: WorkspaceView | undefined) =>
 const savedDisplayOf = (view: WorkspaceView | undefined) =>
   ({ ...sharedDisplayOf(view), ...view?.personalDisplay }) as Display;
 
+const storedGroupingOf = (display: WorkspaceView["display"] | undefined) =>
+  display?.taskGrouping === "none" && display.groupByProject
+    ? "project"
+    : (display?.taskGrouping ?? "statusType");
 const savedGroupingOf = (view: WorkspaceView | undefined) =>
-  workspaceGroupingOf(
-    view?.personalDisplay?.taskGrouping ?? view?.display.taskGrouping,
-  ) ?? "statusType";
+  storedGroupingOf(
+    view?.personalDisplay?.taskGrouping ? view.personalDisplay : view?.display,
+  );
 
 type WorkspaceLocation = { search: WorkspaceSearch; id: string | undefined };
 export function WorkspaceViews({ search, id }: WorkspaceLocation) {
@@ -510,10 +514,8 @@ function WorkspaceFilters({
   const layout =
     search.layout ?? (view?.display.layout === "list" ? "list" : "board");
   const savedGroup = savedGroupingOf(view);
-  const sharedGroup =
-    workspaceGroupingOf(view?.display.taskGrouping) ?? "statusType";
-  const group = search.group ?? savedGroup;
-  const regrouped = group !== savedGroup;
+  const group = search.group ?? workspaceGroupingOf(savedGroup) ?? "statusType";
+  const regrouped = !!search.group && group !== savedGroup;
   const timeZone = view?.timeZone ?? browserZone();
   const sharedDisplay = sharedDisplayOf(view);
   const savedDisplay = savedDisplayOf(view);
@@ -696,14 +698,14 @@ function WorkspaceFilters({
     const choice = changed
       ? {
           ...(ordered && workspaceOrderOf(display)),
-          ...(regrouped && { taskGrouping: group }),
+          ...(regrouped && { taskGrouping: group, groupByProject: undefined }),
           ...(completedChanged && { showCompletedTasks: completed }),
           ...changedFields,
         }
       : undefined;
     const sharedAlready =
       (!ordered || displaySort(display) === displaySort(sharedDisplay)) &&
-      (!regrouped || group === sharedGroup) &&
+      (!regrouped || group === storedGroupingOf(view.display)) &&
       (!completedChanged || completed === sharedDisplay.showCompletedTasks) &&
       !fieldsUnlike(changedFields, sharedDisplay);
     const body = {

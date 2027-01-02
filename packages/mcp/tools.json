@@ -3475,6 +3475,9 @@
                   "all",
                   "none"
                 ]
+              },
+              "groupByProject": {
+                "type": "boolean"
               }
             },
             "additionalProperties": false
@@ -3573,6 +3576,9 @@
                   "all",
                   "none"
                 ]
+              },
+              "groupByProject": {
+                "type": "boolean"
               }
             },
             "additionalProperties": false
