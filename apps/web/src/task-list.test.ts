@@ -3,6 +3,7 @@ import {
   ActorSummary,
   Handle,
   ListedTask,
+  OutcomeId,
   type Priority,
   ProjectId,
   ProjectMember,
@@ -13,6 +14,7 @@ import { expect, test } from "vitest";
 import type { Ordering } from "./display-options.ts";
 import {
   cardDropWrite,
+  groupByProject,
   groupRows,
   identifierWidth,
   inDisplayOrder,
@@ -229,6 +231,27 @@ test("priority groups run urgent, high, medium, low, then no priority, keeping t
     { heading: "Medium", rows: [] },
     { heading: "Low", rows: ["ENG-1", "ENG-4"] },
     { heading: "No priority", rows: ["ENG-2"] },
+  ]);
+});
+
+test("project groups run by name, keep two projects of one name apart, and end with no project", () => {
+  const [beacon, twin, anchor, unnamed] = ["a", "b", "c", "d"].map((end) =>
+    OutcomeId.parse(`0190f6a0-0000-7000-8000-00000000000${end}`),
+  );
+  const rows = [twin, null, beacon, unnamed, anchor, twin].map(
+    (outcomeId = null, at) => ({ ...task(at + 1, todo, mine), outcomeId }),
+  );
+  const names = new Map([
+    [`${beacon}`, "Beacon"],
+    [`${twin}`, "Beacon"],
+    [`${anchor}`, "Anchor"],
+  ]);
+  expect(shown(groupByProject(rowsOf(rows), names))).toEqual([
+    { heading: "Anchor", rows: ["ENG-5"] },
+    { heading: "Beacon", rows: ["ENG-3"] },
+    { heading: "Beacon", rows: ["ENG-1", "ENG-6"] },
+    { heading: "Project", rows: ["ENG-4"] },
+    { heading: "No project", rows: ["ENG-2"] },
   ]);
 });
 

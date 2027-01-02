@@ -126,6 +126,7 @@ export type GroupHeading =
       assignable: boolean;
     }
   | { kind: "agent"; label: string; link: React.ReactNode }
+  | { kind: "outcome"; label: string }
   | { kind: "text"; label: string; oldest?: string | null | undefined };
 
 export type CardDrop = UpdateTask | "same" | "refused";
@@ -136,7 +137,7 @@ export function cardDropWrite(
   first = false,
 ): CardDrop {
   if (!h || h.kind === "text" || h.kind === "holder") return "refused";
-  if (h.kind === "agent") return "refused";
+  if (h.kind === "agent" || h.kind === "outcome") return "refused";
   if (h.kind === "priority")
     return h.priority === task.priority ? "same" : { priority: h.priority };
   if ("actorId" in h)
@@ -387,6 +388,20 @@ function groupByActor<Row extends GroupedRow>(
         !actorId || serverDecides || active.has(actorId) || visits(actorId),
     },
     rows: rows.filter((row) => row.task[field] === actorId),
+  }));
+}
+
+export function groupByProject<Row extends GroupedRow>(
+  rows: readonly Row[],
+  names: ReadonlyMap<string, string>,
+): TaskGroup<Row>[] {
+  const name = (id: string) => names.get(id) ?? "Project";
+  const ids = [...new Set(rows.flatMap(({ task }) => task.outcomeId ?? []))];
+  ids.sort((a, b) => name(a).localeCompare(name(b)) || compare(a, b));
+  return [...ids, null].map((id) => ({
+    key: id ?? "none",
+    heading: { kind: "outcome", label: id ? name(id) : "No project" },
+    rows: rows.filter(({ task }) => task.outcomeId === id),
   }));
 }
 
