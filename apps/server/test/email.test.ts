@@ -15,10 +15,7 @@ import {
   lockEmailConfiguration,
   lockNotificationFanOut,
 } from "../src/db/locks.ts";
-import {
-  defaultNotificationSettings,
-  mergedSettings,
-} from "../src/domain/notification-settings.ts";
+import { defaultNotificationSettings } from "../src/domain/notification-settings.ts";
 import {
   type EmailDelivery,
   emailDelivery,
@@ -209,11 +206,17 @@ describe("one-click unsubscribe", () => {
       { "List-Unsubscribe": "One-Click" },
     );
     expect(sent.status, JSON.stringify(sent.body)).toBe(204);
-    expect(await settingsOf(app, ada.credentials)).toEqual(
-      mergedSettings(mergedSettings(defaultNotificationSettings, earlier), {
-        notificationChannelPreferences: { email: false },
-      }),
-    );
+    expect(await settingsOf(app, ada.credentials)).toEqual({
+      notificationCategoryPreferences: {
+        ...defaultNotificationSettings.notificationCategoryPreferences,
+        mentions: { desktop: true, mobile: false, email: true },
+      },
+      notificationChannelPreferences: {
+        desktop: false,
+        mobile: true,
+        email: false,
+      },
+    });
   });
 
   test("the web page's same-origin POST with the reader's session turns the email channel off", async () => {
@@ -696,11 +699,14 @@ describe("email digests", () => {
       "List-Unsubscribe": "One-Click",
     });
     expect(sent.status, JSON.stringify(sent.body)).toBe(204);
-    expect(await settingsOf(app, bob.credentials)).toEqual(
-      mergedSettings(defaultNotificationSettings, {
-        notificationChannelPreferences: { email: false },
-      }),
-    );
+    expect(await settingsOf(app, bob.credentials)).toEqual({
+      ...defaultNotificationSettings,
+      notificationChannelPreferences: {
+        desktop: true,
+        mobile: true,
+        email: false,
+      },
+    });
 
     await newTask(workspace, ada.credentials, {
       projectId: project.id,

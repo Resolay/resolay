@@ -1327,6 +1327,7 @@ test("an empty Active or Backlog view says so, New task in Active starts with th
   await expect(page).toHaveURL(`/teams/${key}/backlog`);
   await expect(page.getByText("No backlog tasks")).toBeVisible();
   await page.goto(`/teams/${key}/other`);
+  await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
   await expect(page.getByText("No backlog tasks")).toHaveCount(0);
   await expect(teamTab(page, "All")).toHaveCount(0);
 });

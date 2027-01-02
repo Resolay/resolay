@@ -93,6 +93,7 @@ test("by keyboard alone a related task is added, shown on both tasks, excluded f
   const subject = `bridge${uniqueSuffix()}`;
   const { reader, first, second, stored } = await setup(subject);
   await openSignedIn(page, reader.api, taskPath(first));
+  await expect(actions(page)).toBeVisible();
   await expect(relatedList(page)).toHaveCount(0);
 
   await tabTo(page, actions(page));

@@ -263,8 +263,9 @@ test("grouped Undo follows the preceding task when the original slot was last", 
   const reader = await newReader(api, team);
   await manual("status");
   await openSignedIn(page, api, path);
-  await expect(handle(page, other)).toHaveCount(0);
   const group = page.getByRole("region", { name: "Todo", exact: true });
+  await expect(handle(page, c)).toBeVisible();
+  await expect(handle(page, other)).toHaveCount(0);
   await handle(page, c).press("Alt+Shift+ArrowUp");
   await expect(group.locator("[id$=title]")).toHaveText([
     "Plan C",

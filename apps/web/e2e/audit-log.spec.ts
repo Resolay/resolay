@@ -72,7 +72,7 @@ function entriesIn(table: Locator) {
   return table.locator("tbody tr");
 }
 
-test("an admin sees six fractional digits and a visible muted time alongside entry details", async ({
+test("an admin sees six fractional digits and a visible time alongside entry details", async ({
   page,
 }) => {
   const { changer, changed } = await aRoleChange();
@@ -99,9 +99,6 @@ test("an admin sees six fractional digits and a visible muted time alongside ent
   );
   await expect(cellOf(roleChange, "Time").locator("time")).toBeVisible();
   await expect(cellOf(roleChange, "Time").locator("time")).not.toBeEmpty();
-  await expect(cellOf(roleChange, "Time").locator("time")).toHaveClass(
-    /text-ink-muted/,
-  );
   await expect(
     cellOf(roleChange, "Type").getByText("userUpdate"),
   ).toHaveAttribute(

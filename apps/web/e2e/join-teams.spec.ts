@@ -221,10 +221,10 @@ test("a workspace owner finds a private team under Teams, joins it after the not
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(role).toHaveCount(0);
   await page.goto("/teams");
-  await expect(joined.getByText(team.name)).toHaveCount(0);
   await expect(
     row.getByRole("button", { name: `Join ${team.name}` }),
   ).toBeVisible();
+  await expect(joined.getByText(team.name)).toHaveCount(0);
 });
 
 test("a workspace owner can join and manage private teams with no members, only agents or only suspended members", async ({

@@ -143,7 +143,6 @@ test("ordinary root threads offer Resolve thread in the first comment menu and a
   });
 
   await openSignedIn(page, reader.api, `/tasks/${task.identifier}`);
-  await expect(resolvedLine(page)).toHaveCount(0);
 
   const firstThread = timelineRows(page).filter({
     hasText: "Where should the drip line cross?",
@@ -151,6 +150,7 @@ test("ordinary root threads offer Resolve thread in the first comment menu and a
   await expect(
     firstThread.getByRole("button", { name: "Resolve thread", exact: true }),
   ).toBeVisible();
+  await expect(resolvedLine(page)).toHaveCount(0);
   const othersFirstCard = firstThread.getByRole("article").first();
   await othersFirstCard
     .getByRole("button", { name: "Comment actions" })
