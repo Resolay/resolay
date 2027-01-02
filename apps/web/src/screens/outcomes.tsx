@@ -340,16 +340,7 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
                 searched ? "No matching projects" : "No unfinished projects"
               }
               action={
-                <div className="flex flex-wrap justify-center gap-2">
-                  {searched && (
-                    <Button onClick={clearSearch}>Clear search</Button>
-                  )}
-                  {!search.state && (
-                    <Button onClick={() => change({ state: "all" })}>
-                      Show all states
-                    </Button>
-                  )}
-                </div>
+                searched && <Button onClick={clearSearch}>Clear search</Button>
               }
             >
               {searched

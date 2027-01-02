@@ -579,6 +579,16 @@ for (const entry of ["Workspace", "Team"] as const)
     await shows("Old planned");
     await state.selectOption("All states");
     await shows("Old completed", "Old planned");
+    await page.reload();
+    await expect(archived).toBeChecked();
+    await expect(state.locator("option:checked")).toHaveText("All states");
+    await shows("Old completed", "Old planned");
+    await state.selectOption("Completed");
+    await shows("Old completed");
+    await page.reload();
+    await expect(archived).toBeChecked();
+    await shows("Old completed");
+    await state.selectOption("All states");
     await archived.uncheck();
     const all = ["Completed", "Active", "Planned"];
     const undated = ["Backlog", "Canceled", "Paused"];
@@ -605,9 +615,42 @@ for (const entry of ["Workspace", "Team"] as const)
     await expect(
       page.getByText(`No unfinished projects match "Completed ${tag}".`),
     ).toBeVisible();
-    await page.getByRole("button", { name: "Show all states" }).click();
+    await state.selectOption("All states");
     await shows("Completed");
+    await search.fill(`Missing ${tag}`);
+    await expect(
+      page.getByText(`No projects match "Missing ${tag}".`),
+    ).toBeVisible();
+    await state.selectOption("All unfinished");
+    await expect(
+      page.getByText(`No unfinished projects match "Missing ${tag}".`),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Clear search" }).click();
+    await expect(search).toHaveValue("");
+    await expect(state.locator("option:checked")).toHaveText("All unfinished");
+    await shows("Active", "Planned", "Backlog", "Paused");
   });
+
+test("a team whose projects are all finished says that they are not shown", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const tag = uniqueSuffix().toUpperCase();
+  const team = await api.request(createProjectRoute, {
+    body: { key: `F${tag}`, name: `Fen ${tag}` },
+  });
+  const finished = await api.request(createOutcomeRoute, {
+    body: { name: `Done ${tag}`, leadTeamId: team.id, state: "completed" },
+  });
+  const reader = await newReader(api, team);
+  await openSignedIn(page, reader.api, `/projects?team=${team.key}`);
+  await expect(page.getByText("No unfinished projects")).toBeVisible();
+  await expect(
+    page.getByText("Completed and canceled projects are not shown."),
+  ).toBeVisible();
+  await page.getByLabel("State", { exact: true }).selectOption("All states");
+  await expect(page.getByRole("link", { name: finished.name })).toBeVisible();
+});
 
 test("keyboard choices in the project menus keep focus and block the menu while saving", async ({
   page,
