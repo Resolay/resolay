@@ -242,7 +242,7 @@ function OrderingChoices({
                 ? viewOrdering
                 : chosen,
             orderManually: chosen === "manual",
-            orderReversed: false,
+            ...(display.orderReversed && { orderReversed: false }),
             orderByTimeInStatus: chosen === timeInStatus,
             orderByRecentlyFinished: chosen === recentlyFinished,
             ...(chosen === recentlyFinished &&

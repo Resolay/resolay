@@ -25,7 +25,6 @@ type Token = Credentials & { kind: "token" };
 
 const kinds = ["views", "workspace-views", "outcomes"] as const;
 const teamUri = (key: string) => `resolay://teams/${key}`;
-const byProject = { taskGrouping: "none", groupByProject: true };
 const unknownUris = [
   ...kinds.map(
     (kind) => `resolay://${kind}/00000000-0000-7000-8000-000000000000`,
@@ -62,11 +61,7 @@ async function world(transport: Transport) {
   const joint = { leadTeamId: hid.id, teamIds: [eng.id] };
   const shared = {
     view: await add("views", lou, { teamId: eng.id, shared: true }),
-    all: await add("workspace-views", lou, {
-      shared: true,
-      filter: [teams],
-      display: byProject,
-    }),
+    all: await add("workspace-views", lou, { shared: true, filter: [teams] }),
     project: await add("outcomes", lou, joint),
     team: teamUri("ENG"),
   };
@@ -207,8 +202,6 @@ test.each(transports)(
         expect((await mcp.readResource({ uri })).contents).toEqual([
           { uri, mimeType, text },
         ]);
-        if (uri === shared.all)
-          expect(JSON.parse(text).display).toMatchObject(byProject);
       }
 
       await expectMissing(mcp, [...hidden, ...others]);

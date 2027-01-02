@@ -19232,10 +19232,6 @@
               "fieldSubTasks": {
                 "type": "boolean"
               },
-              "groupByProject": {
-                "type": "boolean",
-                "description": "With `taskGrouping` `none`, `true` groups by project and `false` does not. `none` without this field keeps a grouping by project. Without `taskGrouping`, or as `true` with another one, it returns `400`."
-              },
               "showCompletedTasks": {
                 "type": "string",
                 "enum": [
@@ -19315,10 +19311,6 @@
               },
               "fieldSubTasks": {
                 "type": "boolean"
-              },
-              "groupByProject": {
-                "type": "boolean",
-                "description": "With `taskGrouping` `none`, `true` groups by project and `false` does not. `none` without this field keeps a grouping by project. Without `taskGrouping`, or as `true` with another one, it returns `400`."
               },
               "showCompletedTasks": {
                 "type": "string",
@@ -19466,10 +19458,6 @@
               "fieldLastHandoff": {
                 "type": "boolean"
               },
-              "groupByProject": {
-                "type": "boolean",
-                "description": "With `taskGrouping` `none`, `true` groups by project and `false` does not. `none` without this field keeps a grouping by project. Without `taskGrouping`, or as `true` with another one, it returns `400`."
-              },
               "showCompletedTasks": {
                 "type": "string",
                 "enum": [
@@ -19603,10 +19591,6 @@
               "fieldLastHandoff": {
                 "type": "boolean"
               },
-              "groupByProject": {
-                "type": "boolean",
-                "description": "With `taskGrouping` `none`, `true` groups by project and `false` does not. `none` without this field keeps a grouping by project. Without `taskGrouping`, or as `true` with another one, it returns `400`."
-              },
               "showCompletedTasks": {
                 "type": "string",
                 "enum": [
@@ -19708,10 +19692,6 @@
               },
               "fieldSubTasks": {
                 "type": "boolean"
-              },
-              "groupByProject": {
-                "type": "boolean",
-                "description": "With `taskGrouping` `none`, `true` groups by project and `false` does not. `none` without this field keeps a grouping by project. Without `taskGrouping`, or as `true` with another one, it returns `400`."
               },
               "showCompletedTasks": {
                 "type": "string",

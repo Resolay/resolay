@@ -3468,9 +3468,6 @@
               "fieldLastHandoff": {
                 "type": "boolean"
               },
-              "groupByProject": {
-                "type": "boolean"
-              },
               "showCompletedTasks": {
                 "default": "all",
                 "type": "string",
@@ -3568,9 +3565,6 @@
                 "type": "boolean"
               },
               "fieldSubTasks": {
-                "type": "boolean"
-              },
-              "groupByProject": {
                 "type": "boolean"
               },
               "showCompletedTasks": {

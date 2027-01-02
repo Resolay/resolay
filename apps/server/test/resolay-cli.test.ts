@@ -1220,12 +1220,7 @@ describe.each([
     });
     expect(await stored(writer.as, made.id)).toEqual(next);
     const both = {
-      display: {
-        ...next.display,
-        ...(inTeam
-          ? { taskGrouping: "priority" }
-          : { taskGrouping: "none", groupByProject: true }),
-      },
+      display: { ...next.display, taskGrouping: "priority" },
       personalDisplay: { layout: inTeam ? "board" : "list" },
     };
     expectRefusal(await save.update(writer.env, made.id, 2, both), "forbidden");
@@ -1234,16 +1229,6 @@ describe.each([
     const own = saved(await save.update(writer.env, made.id, 2, together));
     expect(own).toMatchObject({ ...both, version: 3 });
     expect(await stored(writer.as, made.id)).toEqual(own);
-    for (const groupByProject of [true, false])
-      for (const part of ["display", "personalDisplay"]) {
-        const input = { [part]: { groupByProject } };
-        expect(await save.update(writer.env, made.id, 3, input)).toMatchObject({
-          status: 2,
-          stdout: "",
-          stderr: expect.stringContaining("groupByProject"),
-        });
-        expect(await stored(writer.as, made.id)).toEqual(own);
-      }
   });
 
   test("a create repeated after a lost answer saves one view", async () => {

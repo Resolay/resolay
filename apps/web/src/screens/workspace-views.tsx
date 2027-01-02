@@ -54,11 +54,9 @@ import { favoritesQuery, useFavoriteChange } from "../favorites.ts";
 import { problemMessage } from "../problem-message.ts";
 import {
   applyWorkspacePatch,
-  groupingChoice,
   patchWorkspaceFilter,
   readWorkspaceDraft,
   readWorkspaceOrder,
-  savedGroupingOf,
   type WorkspaceDraft,
   type WorkspaceGrouping,
   workspaceFieldEditable,
@@ -66,6 +64,7 @@ import {
   workspaceFilterControls,
   workspaceFilterFromAddress,
   workspaceFilterOf,
+  workspaceGroupingOf,
   workspaceGroupings,
   workspaceOrderOf,
 } from "../saved-view.ts";
@@ -75,7 +74,6 @@ import { headerLink, ListHeader } from "../shell/list-header.tsx";
 import type { FilterKey, TaskFilters } from "../task-filters.ts";
 import {
   displaySort,
-  groupByProject,
   groupRows,
   localActivityDate,
   statusTypeGroups,
@@ -171,6 +169,11 @@ const shownFields = ({
   fieldTimeInStatus,
 });
 
+const savedGroupingOf = (view: WorkspaceView | undefined) =>
+  workspaceGroupingOf(
+    view?.personalDisplay?.taskGrouping ?? view?.display.taskGrouping,
+  ) ?? "statusType";
+
 type WorkspaceLocation = { search: WorkspaceSearch; id: string | undefined };
 export function WorkspaceViews({ search, id }: WorkspaceLocation) {
   const online = useSyncExternalStore(
@@ -211,8 +214,7 @@ function WorkspaceHeader({
   const known = !id || !!view;
   const savedLayout =
     known && (view?.display.layout === "list" ? "list" : "board");
-  const savedGroup =
-    known && savedGroupingOf({ ...view?.display, ...view?.personalDisplay });
+  const savedGroup = known && savedGroupingOf(view);
   return (
     <ListHeader
       title={view?.name ?? (id ? "Workspace view" : "All teams")}
@@ -485,11 +487,9 @@ function WorkspaceFilters({
   );
   const layout =
     search.layout ?? (view?.display.layout === "list" ? "list" : "board");
-  const savedGroup = savedGroupingOf({
-    ...view?.display,
-    ...view?.personalDisplay,
-  });
-  const sharedGroup = savedGroupingOf({ ...view?.display });
+  const savedGroup = savedGroupingOf(view);
+  const sharedGroup =
+    workspaceGroupingOf(view?.display.taskGrouping) ?? "statusType";
   const group = search.group ?? savedGroup;
   const regrouped = group !== savedGroup;
   const timeZone = view?.timeZone ?? browserZone();
@@ -525,8 +525,7 @@ function WorkspaceFilters({
   const projectLists = useQueries({
     queries: [false, true].map((archived) => ({
       queryKey: ["outcomes", "workspace-views", scope, archived],
-      enabled: readProjects || !!filters.project.length || group === "project",
-      refetchInterval: group === "project" ? 30_000 : (false as const),
+      enabled: readProjects || !!filters.project.length,
       queryFn: ({ signal }: { signal: AbortSignal }) =>
         workspaceReads.requestAll(listOutcomesRoute, {
           query: { limit: 200, archived: archived ? "true" : "false" },
@@ -618,7 +617,7 @@ function WorkspaceFilters({
             timeZone,
             display: {
               layout,
-              ...groupingChoice(group),
+              taskGrouping: group,
               ...shownFields(display),
               ...workspaceOrderOf(display),
             },
@@ -654,7 +653,7 @@ function WorkspaceFilters({
     const choice = changed
       ? {
           ...(ordered && workspaceOrderOf(display)),
-          ...(regrouped && groupingChoice(group)),
+          ...(regrouped && { taskGrouping: group }),
         }
       : undefined;
     const sharedAlready =
@@ -833,7 +832,6 @@ function WorkspaceFilters({
         view={view}
         timeZone={timeZone}
         display={display}
-        projectLists={projectLists}
       />
     </>
   );
@@ -1073,13 +1071,11 @@ function WorkspaceTasks({
   search,
   teams,
   display,
-  projectLists,
   ...filtered
 }: {
   search: WorkspaceSearch;
   teams: Project[];
   display: Display;
-  projectLists: UseQueryResult<{ id: string; name: string }[]>[];
   preview?: WorkspaceViewFilter | undefined;
   view?: WorkspaceView | undefined;
   timeZone: string;
@@ -1099,10 +1095,7 @@ function WorkspaceTasks({
   const oneStream = useColumn(scope, read, split);
   const streams = split ? [oneStream] : Object.values(columns);
   const people = useQuery(everyActorQuery);
-  const names = [
-    ...(group === "assignee" ? [people] : []),
-    ...(group === "project" ? projectLists : []),
-  ];
+  const names = group === "assignee" ? [people] : [];
   const { data: me } = useQuery(meQuery);
   const tasks = uniqueById(
     streams.flatMap(
@@ -1191,15 +1184,6 @@ function WorkspaceTasks({
           heading: { kind: "text", label: `${key} · ${name}` } as const,
           rows: rows.filter(({ task }) => task.projectId === id),
         }));
-    if (group === "project")
-      return groupByProject(
-        rows,
-        new Map(
-          projectLists.flatMap(({ data }) =>
-            (data ?? []).map(({ id, name }) => [id, name] as const),
-          ),
-        ),
-      );
     return groupRows(rows, group, {
       statuses: [],
       activityDate: localActivityDate,

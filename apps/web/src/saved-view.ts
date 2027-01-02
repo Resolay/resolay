@@ -210,22 +210,10 @@ export const workspaceGroupings = [
   ["team", "Team"],
   ["assignee", "Assignee"],
   ["priority", "Priority"],
-  ["project", "Project"],
 ] as const;
 export type WorkspaceGrouping = (typeof workspaceGroupings)[number][0];
 export const workspaceGroupingOf = (value: unknown) =>
   workspaceGroupings.find(([grouping]) => grouping === value)?.[0];
-export const savedGroupingOf = ({
-  taskGrouping,
-  groupByProject,
-}: WorkspaceView["display"]): WorkspaceGrouping =>
-  taskGrouping === "none" && groupByProject
-    ? "project"
-    : (workspaceGroupingOf(taskGrouping) ?? "statusType");
-export const groupingChoice = (group: WorkspaceGrouping) =>
-  group === "project"
-    ? ({ taskGrouping: "none", groupByProject: true } as const)
-    : { taskGrouping: group, groupByProject: undefined };
 
 export const patchWorkspaceFilter = (
   base: WorkspaceViewFilter,

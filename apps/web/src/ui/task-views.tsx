@@ -1651,12 +1651,7 @@ export function TaskBoard({
                 const ok = typeof drop !== "string";
                 if (ok || workspace) e.preventDefault();
                 e.dataTransfer.dropEffect =
-                  ok ||
-                  (workspace &&
-                    drop === "refused" &&
-                    group.heading?.kind !== "outcome")
-                    ? "move"
-                    : "none";
+                  ok || (workspace && drop === "refused") ? "move" : "none";
                 if (!over) setDrag((d) => d && { ...d, over: group.key });
               };
               return (

@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { isDeepStrictEqual } from "node:util";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import {
   Favorite,
@@ -9,6 +8,7 @@ import {
   WorkspaceView,
 } from "@resolay/schema";
 import { expect, test } from "vitest";
+import { sha256 } from "../src/auth/secrets.ts";
 import { database } from "../src/db/client.ts";
 import { purgeDueTeams } from "../src/db/team-purge.ts";
 import { adminWhoIsNotAnOwner } from "./admin-not-owner.ts";
@@ -234,270 +234,6 @@ test("one save changes a view and the saver's own choices together or not at all
   });
 });
 
-const byProject = { taskGrouping: "none", groupByProject: true };
-const noGrouping = { taskGrouping: "none", groupByProject: false };
-
-test("a grouping by project and every other grouping replace each other as one choice", async () => {
-  const w = await setUpWorkspace();
-  const owner = asReader(w, w.admin);
-  const reader = asReader(w, (await addUser(w, "reader")).credentials);
-  const agent = asReader(w, await agentToken(w, await addAgent(w, "bot")));
-  const made = view(
-    await owner.create({ display: byProject, shared: true }),
-    201,
-  );
-  const { id } = made;
-  const at = `${path}/${id}`;
-  const own = { ...order, fieldPriority: false };
-  const choose = async (personalDisplay: object, version = 1) =>
-    view(await owner.edit(id, { personalDisplay }, version)).personalDisplay;
-
-  expect(made.display).toMatchObject(byProject);
-  expect(await choose(own)).toEqual(own);
-  expect(await choose(byProject)).toEqual(own);
-  const team = { taskGrouping: "team" };
-  expect(await choose(team)).toEqual({ ...own, ...team });
-  expect(await choose({ taskGrouping: "none" })).toEqual({
-    ...own,
-    ...noGrouping,
-  });
-  expect(await choose(byProject)).toEqual(own);
-  expect(view(await owner.edit(id, { display: made.display })).version).toBe(1);
-  await choose(own);
-
-  const save = async (grouping: object, version: number) =>
-    view(
-      await owner.edit(
-        id,
-        {
-          display: {
-            ...made.display,
-            groupByProject: undefined,
-            ...grouping,
-          },
-          personalDisplay: grouping,
-          saveTogether: true,
-        },
-        version,
-      ),
-    );
-  const mine = { ...byProject, orderReversed: true };
-  for (const [version, grouping] of [
-    team,
-    byProject,
-    noGrouping,
-    byProject,
-  ].entries()) {
-    const saved = await save(grouping, version + 1);
-    expect(saved.version).toBe(version + 2);
-    expect(saved.display).toMatchObject(grouping);
-    expect(!!saved.display.groupByProject).toBe(grouping === byProject);
-    expect(saved.personalDisplay).toEqual(own);
-    if (!version)
-      view(await reader.edit(id, { personalDisplay: mine }, version + 2));
-  }
-  expect(view(await reader.get(at)).personalDisplay).toEqual(mine);
-
-  const seen = view(await agent.get(at));
-  expect(seen.display).toMatchObject(byProject);
-  expect(seen).not.toHaveProperty("personalDisplay");
-  for (const body of [{ display: byProject }, { personalDisplay: byProject }])
-    expect((await agent.edit(id, body, 5)).status).toBe(403);
-});
-
-test("own choices from an older server keep one grouping from one source", async () => {
-  const w = await setUpWorkspace();
-  const user = await addUser(w, "reader");
-  const owner = asReader(w, w.admin);
-  const reader = asReader(w, user.credentials);
-  const extra = { fieldPriority: false };
-  const groupByProject = true;
-  for (const [display, left, answered] of [
-    [byProject, { taskGrouping: "none" }, noGrouping],
-    [byProject, { groupByProject }, {}],
-    [{ taskGrouping: "none" }, { groupByProject }, {}],
-    [
-      byProject,
-      { taskGrouping: "team", groupByProject },
-      { taskGrouping: "team" },
-    ],
-  ] as const) {
-    const { id } = view(await owner.create({ display, shared: true }), 201);
-    await w.pool.query("INSERT INTO view_display VALUES ($1, $2, $3)", [
-      id,
-      user.id,
-      { ...left, ...extra },
-    ]);
-    const mine = { ...answered, ...extra };
-    expect(view(await reader.get(`${path}/${id}`)).personalDisplay).toEqual(
-      mine,
-    );
-    expect(
-      view(await reader.edit(id, { personalDisplay: order })).personalDisplay,
-    ).toEqual({ ...mine, ...order });
-  }
-});
-
-test("a client that does not know the grouping by project keeps it, and false ends it", async () => {
-  const w = await setUpWorkspace();
-  const owner = asReader(w, w.admin);
-  const made = view(
-    await owner.create({ display: byProject, shared: true }),
-    201,
-  );
-  const { id } = made;
-  const { groupByProject: _, ...known } = made.display;
-  const own = { fieldPriority: false, taskGrouping: "team" };
-  const choose = async (personalDisplay: object, version: number) =>
-    view(await owner.edit(id, { personalDisplay }, version)).personalDisplay;
-  await choose(own, 1);
-
-  const same = view(await owner.edit(id, { display: known }));
-  expect(same).toMatchObject({ version: 1, display: byProject });
-  expect(same.personalDisplay).toEqual(own);
-  const ordered = {
-    display: { ...known, ...order, orderReversed: true },
-    personalDisplay: { ...order, orderReversed: true },
-    saveTogether: true,
-  };
-  const saved = view(await owner.edit(id, ordered));
-  expect(saved).toMatchObject({ version: 2, display: byProject });
-  expect(saved.display.viewOrdering).toBe("dateCreated");
-  expect(saved.personalDisplay).toEqual(own);
-
-  const team = { ...known, taskGrouping: "team" };
-  expect(view(await owner.edit(id, { display: team }, 2)).version).toBe(3);
-  await choose(byProject, 3);
-  const echoed = { taskGrouping: "none", ...order };
-  expect(await choose(echoed, 3)).toEqual({ ...byProject, ...order });
-  expect(await choose(noGrouping, 3)).toEqual({ ...noGrouping, ...order });
-  expect(await choose(echoed, 3)).toEqual({ ...noGrouping, ...order });
-
-  await owner.edit(id, { display: { ...known, ...byProject } }, 3);
-  const ended = view(
-    await owner.edit(id, { display: { ...known, ...noGrouping } }, 4),
-  );
-  expect(ended.version).toBe(5);
-  expect(!!ended.display.groupByProject).toBe(false);
-});
-
-const team = { taskGrouping: "team" };
-const unmarked = { taskGrouping: "none" };
-const refusedGroupings = [
-  { groupByProject: true },
-  { groupByProject: false },
-  { ...team, groupByProject: true },
-];
-const wholeGroupings = [
-  [{}, { taskGrouping: "statusType" }, { taskGrouping: "statusType" }],
-  [unmarked, byProject, noGrouping],
-  [byProject, byProject, byProject],
-  [noGrouping, noGrouping, noGrouping],
-  [team, team, team],
-  [{ ...team, groupByProject: false }, team, team],
-] as const;
-
-test("a display is saved only with a whole grouping, and a refusal changes nothing", async () => {
-  const w = await setUpWorkspace();
-  const owner = asReader(w, w.admin);
-  const shown = { layout: "list", fieldPriority: false };
-  const own = { taskGrouping: "priority", fieldLabels: false };
-  const marked = (display: { groupByProject?: boolean | undefined }) => ({
-    ...display,
-    groupByProject: !!display.groupByProject,
-  });
-  const start = async (grouping: object) => {
-    const display = { ...shown, ...grouping };
-    const { id } = view(await owner.create({ display }), 201);
-    const before = view(await owner.edit(id, { personalDisplay: own }));
-    expect(before.personalDisplay).toEqual(own);
-    return before;
-  };
-  for (const [at, grouping] of [byProject, team].entries()) {
-    const kept = await start(grouping);
-    const read = async () => (await owner.get(`${path}/${kept.id}`)).body;
-    const before = await read();
-    for (const sent of refusedGroupings)
-      for (const body of [
-        { display: sent },
-        { display: { ...shown, ...sent } },
-        { display: sent, personalDisplay: order, saveTogether: true },
-        { personalDisplay: sent },
-        { personalDisplay: { ...order, ...sent } },
-      ]) {
-        const refused = await owner.edit(kept.id, body);
-        expect(refused.status, JSON.stringify(body)).toBe(400);
-        expect(await read()).toEqual(before);
-      }
-    for (const [sent, ...results] of wholeGroupings) {
-      const { id, display } = await start(grouping);
-      const saved = view(
-        await owner.edit(id, { display: { ...shown, ...sent } }),
-      );
-      const next = marked({
-        ...display,
-        groupByProject: false,
-        ...results[at],
-      });
-      const same = isDeepStrictEqual(next, marked(display));
-      expect(marked(saved.display), JSON.stringify(sent)).toEqual(next);
-      expect(saved.version).toBe(same ? 1 : 2);
-      expect(saved.personalDisplay).toEqual(same ? own : {});
-    }
-  }
-  const all = (await owner.get(path)).body;
-  for (const display of refusedGroupings)
-    expect((await owner.create({ display })).status).toBe(400);
-  expect((await owner.get(path)).body).toEqual(all);
-});
-
-test("a display without a grouping fills in every option that it leaves out", async () => {
-  const w = await setUpWorkspace();
-  const owner = asReader(w, w.admin);
-  const standard = view(await owner.create(), 201).display;
-  const display = { ...byProject, layout: "list", fieldLabels: false };
-  const { id } = view(await owner.create({ display }), 201);
-  view(await owner.edit(id, { personalDisplay: team }));
-  const partial = { fieldPriority: false };
-  const saved = view(await owner.edit(id, { display: partial }));
-  expect(saved.display).toEqual({ ...standard, ...partial });
-  expect(saved.personalDisplay).toEqual({});
-});
-
-test("two people who save different groupings at once do not mix them", async () => {
-  const w = await setUpWorkspace();
-  const owner = asReader(w, w.admin);
-  const reader = asReader(w, (await addUser(w, "reader")).credentials);
-  const { id, display } = view(await owner.create({ shared: true }), 201);
-  const own = { fieldPriority: false };
-  const team = { taskGrouping: "team" };
-  for (const caller of [owner, reader])
-    view(await caller.edit(id, { personalDisplay: own }));
-  const sent = await Promise.all(
-    (
-      [
-        [owner, byProject],
-        [reader, team],
-      ] as const
-    ).map(([caller, grouping]) =>
-      caller.edit(id, {
-        display: { ...display, ...grouping },
-        personalDisplay: grouping,
-        saveTogether: true,
-      }),
-    ),
-  );
-  expect(sent.map(({ status }) => status).toSorted()).toEqual([200, 412]);
-  const saved = view(await owner.get(`${path}/${id}`));
-  const won = sent[0]?.status === 200 ? byProject : team;
-  expect(saved.version).toBe(2);
-  expect(saved.display).toEqual({ ...display, ...won });
-  for (const caller of [owner, reader])
-    expect(view(await caller.get(`${path}/${id}`)).personalDisplay).toEqual(
-      own,
-    );
-});
-
 test("own choices beside other fields are refused unless the request asks to save them together", async () => {
   const w = await setUpWorkspace();
   const owner = asReader(w, w.admin);
@@ -547,6 +283,29 @@ test("a save of a view with own choices needs the right to both", async () => {
   const own = view(await key.create(), 201);
   expect(view(await key.edit(own.id, body))).toMatchObject(saved);
 });
+
+test.each([
+  [
+    { name: "Open" },
+    '{"name":"Open","shared":false,"filter":[],"display":{"layout":"board","taskGrouping":"statusType","viewOrdering":"priority","fieldPriority":true,"fieldAssignee":true,"fieldLabels":true,"showEmptyGroupsList":false,"showEmptyGroupsBoard":true,"showCompletedTasks":"all"},"viewType":"allTasks","timeZone":"UTC"}',
+  ],
+  [
+    { name: "Open", display: { layout: "list" } },
+    '{"name":"Open","shared":false,"filter":[],"display":{"layout":"list","taskGrouping":"statusType","viewOrdering":"priority","fieldPriority":true,"fieldAssignee":true,"fieldLabels":true,"showEmptyGroupsList":false,"showEmptyGroupsBoard":true,"showCompletedTasks":"all"},"viewType":"allTasks","timeZone":"UTC"}',
+  ],
+])(
+  "a create of %j keeps the fingerprint by which a repeat is known",
+  async (body, known) => {
+    const w = await setUpWorkspace();
+    const key = "create";
+    view(await asReader(w, w.admin).create(body, key), 201);
+    const { rows } = await w.pool.query(
+      "SELECT fingerprint FROM idempotency_key WHERE key = $1",
+      [key],
+    );
+    expect(rows).toEqual([{ fingerprint: sha256(`POST ${path}\n${known}`) }]);
+  },
+);
 
 test("two readers see their own teams on read, edit, task pages and create replay", async () => {
   const w = await setUpWorkspace();

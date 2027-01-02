@@ -813,7 +813,6 @@ test("the Display menu switches layout, grouping, ordering and the priority and 
     orderByTimeInStatus: false,
     orderByRecentlyFinished: false,
     orderManually: false,
-    orderReversed: false,
     fieldPriority: false,
     fieldAssignee: false,
   };

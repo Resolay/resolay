@@ -2992,9 +2992,7 @@ test("personal choices return to Timeline and Time in status without a reset", a
   await button(page, "Timeline").click();
   await expect.poll(mine).toEqual({});
   await displayBy(page, "Ordering", "Recently updated");
-  await expect
-    .poll(mine)
-    .toMatchObject({ viewOrdering: "dateUpdated", orderReversed: false });
+  await expect.poll(mine).toMatchObject({ viewOrdering: "dateUpdated" });
   await displayBy(page, "Ordering", "Time in status");
   await expect.poll(mine).toEqual({});
   await page.reload();
