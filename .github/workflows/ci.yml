@@ -22,6 +22,9 @@ jobs:
   check-parts:
     name: check (${{ matrix.part }})
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+      pull-requests: read
     strategy:
       fail-fast: false
       matrix:
@@ -44,6 +47,17 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
         if: matrix.part == 2
+      - name: No Co-authored-by lines in commits or pull request body
+        if: matrix.part == 2
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          MERGE_GROUP_HEAD_REF: ${{ github.event.merge_group.head_ref }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/check-co-authored-by.ts
       - run: pnpm typecheck ${{ matrix.part != 2 && 'packages/sdk' || '' }}
       - name: Unit and server tests, with those tagged full only in the full checks or, if also tagged migrations, when a migration changes
         env:
