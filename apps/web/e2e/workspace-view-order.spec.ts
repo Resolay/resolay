@@ -664,6 +664,55 @@ test("project groups keep their names and order when the names cannot be read ag
   await shows(page, "In anchor", "In beacon", "Loose");
 });
 
+test("task changes read the project names again only for a project the page does not know", async ({
+  page,
+}) => {
+  const { api, team, reader, view, tasks, ids } = await seedProjects(
+    ["Lantern", "Harbor"],
+    [["Beacon", [0]]],
+  );
+  const [lantern, harbor] = tasks.map(({ identifier }) => ({
+    ref: identifier,
+  }));
+  const [beacon] = ids.map((id) => ({ id }));
+  if (!lantern || !harbor || !beacon) throw new Error("The seed is missing.");
+  const { id } = await view({ layout: "list", ...byProject });
+  const reads: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/api/v1/outcomes?")) reads.push(request.url());
+  });
+  await page.clock.install();
+  await openSignedIn(page, reader.api, `/views/${id}`);
+  await expect(headings(page)).toHaveText([/^Beacon/, /^No project/]);
+  const change = async (body: object, seconds: number) => {
+    await api.request(updateTaskRoute, { params: lantern, body });
+    await page.clock.fastForward(seconds * 1000);
+  };
+  for (const title of ["Lantern one", "Lantern two"]) {
+    await change({ title }, 5);
+    await shows(page, title, "Harbor");
+  }
+  expect(reads).toHaveLength(2);
+
+  const { id: outcomeId } = await api.request(createOutcomeRoute, {
+    body: { name: "Anchor", leadTeamId: team.id },
+  });
+  await api.request(updateTaskRoute, { params: harbor, body: { outcomeId } });
+  await page.clock.fastForward(5_000);
+  await expect(headings(page)).toHaveText([/^Anchor/, /^Beacon/]);
+  expect(reads).toHaveLength(4);
+
+  await api.request(updateOutcomeRoute, {
+    params: beacon,
+    headers: {},
+    body: { name: "Zenith" },
+  });
+  await change({ title: "Lantern three" }, 20);
+  await shows(page, "Harbor", "Lantern three");
+  await page.clock.fastForward(10_000);
+  await expect(headings(page)).toHaveText([/^Anchor/, /^Zenith/]);
+});
+
 test("a grouping by project pages, is saved and copied, and a person returns to it", async ({
   page,
 }) => {
