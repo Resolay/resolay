@@ -163,19 +163,34 @@ describe("the push service's answer", () => {
     return team;
   }
 
-  test.each(["push_delivery", "push_test"] as const)(
-    "a 410 locks the receiver then %s and ignores a lease that expired while blocked",
-    async (table) => {
+  describe.each(["push_delivery", "push_test"] as const)("%s", (table) => {
+    test.each([
+      [
+        "a lease that expired while the 410 waited for the subscription",
+        expectLeaseExpiresWhileBlocked,
+      ],
+      ["an expired lease", expectExpiredClaimIgnored],
+      ["a claim that a later worker replaced", expectLostClaimDuringSend],
+    ])("a 410 on %s keeps the subscription", async (_claim, expectIgnored) => {
       const { workspace, bob } = await onePush(table);
-      await expectLeaseExpiresWhileBlocked(
-        workspace,
-        table,
-        workspace.pushService,
-        410,
-      );
+      await expectIgnored(workspace, table, workspace.pushService, 410);
       expect(await subscriptionsOf(workspace, bob.credentials)).toHaveLength(1);
-    },
-  );
+    });
+
+    test.each([
+      [
+        "a claim lost before the request sends nothing",
+        expectLostClaimBeforeSend,
+      ],
+      [
+        "a stalled worker sends nothing and preserves the later claim's success",
+        expectStalledWorkerLeavesLaterDeliveryIntact,
+      ],
+    ])("%s", async (_rule, expectRule) => {
+      const { workspace } = await onePush(table);
+      await expectRule(workspace, table, workspace.pushService);
+    });
+  });
 
   test.each(["push_delivery", "push_test"] as const)(
     "gone replies lock the subscription before %s so deletion can cascade",
@@ -191,20 +206,6 @@ describe("the push service's answer", () => {
     },
   );
 
-  test.each(["push_delivery", "push_test"] as const)(
-    "an expired matching %s lease cannot record a reply or delete the subscription",
-    async (table) => {
-      const { workspace, bob } = await onePush(table);
-      await expectExpiredClaimIgnored(
-        workspace,
-        table,
-        workspace.pushService,
-        410,
-      );
-      expect(await subscriptionsOf(workspace, bob.credentials)).toHaveLength(1);
-    },
-  );
-
   test("an expired matching push lease cannot record a drop without renewal", async () => {
     const { workspace } = await onePush("push_delivery");
     await expectExpiredClaimIgnored(
@@ -216,26 +217,6 @@ describe("the push service's answer", () => {
   });
 
   test.each(["push_delivery", "push_test"] as const)(
-    "%s does not send after losing its claim before the request",
-    async (table) => {
-      const { workspace } = await onePush(table);
-      await expectLostClaimBeforeSend(workspace, table, workspace.pushService);
-    },
-  );
-
-  test.each(["push_delivery", "push_test"] as const)(
-    "a stalled %s worker writes no request and preserves the later claim's success",
-    async (table) => {
-      const { workspace } = await onePush(table);
-      await expectStalledWorkerLeavesLaterDeliveryIntact(
-        workspace,
-        table,
-        workspace.pushService,
-      );
-    },
-  );
-
-  test.each(["push_delivery", "push_test"] as const)(
     "%s send budget refusals use retry backoff and reach the attempt limit",
     async (table) => {
       const { workspace, bob } = await onePush(table);
@@ -244,20 +225,6 @@ describe("the push service's answer", () => {
         table,
         workspace.pushService,
         chatRetryDelaysSeconds,
-      );
-      expect(await subscriptionsOf(workspace, bob.credentials)).toHaveLength(1);
-    },
-  );
-
-  test.each(["push_delivery", "push_test"] as const)(
-    "a stale %s reply cannot change the new claim or delete its subscription",
-    async (table) => {
-      const { workspace, bob } = await onePush(table);
-      await expectLostClaimDuringSend(
-        workspace,
-        table,
-        workspace.pushService,
-        410,
       );
       expect(await subscriptionsOf(workspace, bob.credentials)).toHaveLength(1);
     },

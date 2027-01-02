@@ -12,7 +12,12 @@ import type {
   TeamVisibility,
   UpdateTask,
 } from "@resolay/schema";
-import type { Display, Grouping } from "./display-options.ts";
+import {
+  type Display,
+  type DisplayOrder,
+  type Grouping,
+  sortOf,
+} from "./display-options.ts";
 import { duplicateNames } from "./team-actors.ts";
 import { isClosed } from "./ui/elapsed.tsx";
 import { priorities } from "./ui/priority.tsx";
@@ -78,38 +83,35 @@ export function mergeInSortOrder<Listed extends ListedTask>(
   return uniqueById(lists.flat()).sort(inSortOrder(sort));
 }
 
-export const inDisplayOrder = (
-  tasks: readonly ListedTask[],
-  {
-    viewOrdering,
-    orderReversed,
-    orderByTimeInStatus,
-    orderByRecentlyFinished,
-  }: Pick<
-    Display,
-    | "viewOrdering"
-    | "orderReversed"
-    | "orderByTimeInStatus"
-    | "orderByRecentlyFinished"
-  >,
-) =>
-  orderByRecentlyFinished
-    ? mergeInSortOrder([tasks], orderReversed ? "finishedAt" : "-finishedAt")
-    : orderByTimeInStatus
-      ? mergeInSortOrder(
-          [tasks],
-          orderReversed ? "-statusSince" : "statusSince",
-        )
-      : orderReversed
-        ? mergeInSortOrder([tasks], reverseSort[viewOrdering])
-        : tasks;
-
 const reverseSort = {
   priority: "-priority",
   dateUpdated: "updatedAt",
   dateCreated: "createdAt",
   dateMyActivity: "myActivityAt",
 } as const satisfies Record<Display["viewOrdering"], LocalSort>;
+
+export const displaySort = ({
+  viewOrdering,
+  orderReversed,
+  orderByTimeInStatus,
+  orderByRecentlyFinished,
+}: DisplayOrder): LocalSort => {
+  if (orderByRecentlyFinished)
+    return orderReversed ? "finishedAt" : "-finishedAt";
+  if (orderByTimeInStatus)
+    return orderReversed ? "-statusSince" : "statusSince";
+  return orderReversed ? reverseSort[viewOrdering] : sortOf[viewOrdering];
+};
+
+export const inDisplayOrder = (
+  tasks: readonly ListedTask[],
+  display: DisplayOrder,
+) =>
+  display.orderByRecentlyFinished ||
+  display.orderByTimeInStatus ||
+  display.orderReversed
+    ? mergeInSortOrder([tasks], displaySort(display))
+    : tasks;
 
 export type GroupHeading =
   | { kind: "status"; status: Status }

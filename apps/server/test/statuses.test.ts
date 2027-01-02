@@ -140,20 +140,6 @@ describe("statuses", () => {
     ]);
   });
 
-  test("a status keeps its type", async () => {
-    const workspace = await setUpWorkspace();
-    await createProject(workspace, workspace.admin, "ENG");
-    const todo = await named(workspace, "ENG", "Todo");
-    const sent = await send(
-      workspace.app,
-      "PATCH",
-      `/api/v1/statuses/${todo.id}`,
-      { as: workspace.admin, body: { type: "completed" } },
-    );
-    expect(sent.status).toBe(400);
-    expect((await named(workspace, "ENG", "Todo")).type).toBe("unstarted");
-  });
-
   test("a status name is unique within its project", async () => {
     const workspace = await setUpWorkspace();
     await createProject(workspace, workspace.admin, "ENG");

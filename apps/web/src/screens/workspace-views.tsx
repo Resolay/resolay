@@ -49,28 +49,36 @@ import {
   workspaceTaskClient,
   workspaceTaskReads,
 } from "../api.ts";
-import { displayViews } from "../display-options.ts";
+import { type Display, displayViews } from "../display-options.ts";
 import { favoritesQuery, useFavoriteChange } from "../favorites.ts";
 import { problemMessage } from "../problem-message.ts";
 import {
   applyWorkspacePatch,
   patchWorkspaceFilter,
   readWorkspaceDraft,
+  readWorkspaceOrder,
   type WorkspaceDraft,
   workspaceFieldEditable,
   workspaceFields,
   workspaceFilterControls,
   workspaceFilterFromAddress,
   workspaceFilterOf,
+  workspaceOrderOf,
 } from "../saved-view.ts";
 import { currentSession } from "../session-tabs.ts";
 import { useCommandHost, useComposeProject } from "../shell/command-host.tsx";
 import { headerLink, ListHeader } from "../shell/list-header.tsx";
 import type { FilterKey, TaskFilters } from "../task-filters.ts";
-import { statusTypeGroups, taskRows, uniqueById } from "../task-list.ts";
+import {
+  displaySort,
+  statusTypeGroups,
+  taskRows,
+  uniqueById,
+} from "../task-list.ts";
 import { Button } from "../ui/button.tsx";
 import { Chevron } from "../ui/chevron.tsx";
 import { Dialog } from "../ui/dialog.tsx";
+import { OrderMenu } from "../ui/display-menu.tsx";
 import { isClosed } from "../ui/elapsed.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { useFavorite } from "../ui/favorite-button.tsx";
@@ -96,6 +104,7 @@ export type WorkspaceSearch = {
   group?: "team" | "statusType" | undefined;
   filter?: unknown;
   draft?: unknown;
+  order?: unknown;
 };
 
 declare module "@tanstack/react-router" {
@@ -146,19 +155,13 @@ function viewLink(
   );
 }
 
-function shownFields(view: WorkspaceView | undefined) {
-  const { builtIn } = displayViews.allTasks;
-  const shared = view?.display;
-  const personal = view?.personalDisplay;
-  return {
-    fieldPriority:
-      personal?.fieldPriority ?? shared?.fieldPriority ?? builtIn.fieldPriority,
-    fieldTimeInStatus:
-      personal?.fieldTimeInStatus ??
-      shared?.fieldTimeInStatus ??
-      builtIn.fieldTimeInStatus,
-  };
-}
+const shownFields = ({
+  fieldPriority,
+  fieldTimeInStatus,
+}: Pick<Display, "fieldPriority" | "fieldTimeInStatus">) => ({
+  fieldPriority,
+  fieldTimeInStatus,
+});
 
 type WorkspaceLocation = { search: WorkspaceSearch; id: string | undefined };
 export function WorkspaceViews({ search, id }: WorkspaceLocation) {
@@ -403,20 +406,25 @@ function OpenWorkspaceView(at: WorkspaceLocation & { teams: Project[] }) {
 function useWorkspaceWrite(id: ViewId | undefined) {
   const cache = useQueryClient();
   return useMutation({
-    mutationFn: ({
+    mutationFn: async ({
       body,
+      mine,
       version,
     }: {
-      body?: UpdateWorkspaceView;
+      body?: UpdateWorkspaceView | undefined;
+      mine?: UpdateWorkspaceView["personalDisplay"];
       version: number;
-      savedDraft?: string;
+      savedDraft?: string | undefined;
       entry?: string | undefined;
     }) => {
       const params = { id: ViewId.parse(id) };
       const headers = { "if-match": `"${version}"` };
-      return body
-        ? api.request(updateWorkspaceViewRoute, { params, headers, body })
-        : api.request(deleteWorkspaceViewRoute, { params, headers });
+      const update = (body: UpdateWorkspaceView) =>
+        api.request(updateWorkspaceViewRoute, { params, headers, body });
+      if (!body)
+        return api.request(deleteWorkspaceViewRoute, { params, headers });
+      if (mine) await update({ personalDisplay: mine });
+      return update(body);
     },
     onSuccess: async (saved, { savedDraft }) => {
       if (saved) {
@@ -465,8 +473,9 @@ function WorkspaceFilters({
   const { data: me } = useQuery(meQuery);
   const write = useWorkspaceWrite(id);
   const favorite = useFavoriteChange("new-workspace-view");
+  const sent = write.variables?.body;
   const refused =
-    isProblem(write.error, "forbidden") && !!write.variables?.body?.filter;
+    isProblem(write.error, "forbidden") && !!(sent?.filter || sent?.display);
   const { announce } = useCommandHost();
   const plain = workspaceFilterFromAddress(search.filter);
   const shown = view
@@ -487,6 +496,25 @@ function WorkspaceFilters({
     search.group ??
     (view?.display.taskGrouping === "team" ? "team" : "statusType");
   const timeZone = view?.timeZone ?? browserZone();
+  const sharedDisplay = {
+    ...displayViews.allTasks.builtIn,
+    ...view?.display,
+  } as Display;
+  const savedDisplay = {
+    ...sharedDisplay,
+    ...view?.personalDisplay,
+  } as Display;
+  const display = { ...savedDisplay, ...readWorkspaceOrder(search.order) };
+  const ordered = displaySort(display) !== displaySort(savedDisplay);
+  const chooseOrder = (changes: Partial<Display>) => {
+    if (write.isPending) return;
+    const next = { ...display, ...changes };
+    const unchanged = displaySort(next) === displaySort(savedDisplay);
+    void go(
+      { ...search, order: unchanged ? undefined : workspaceOrderOf(next) },
+      !!search.order,
+    );
+  };
   const [labelTeams, setLabelTeams] = useState<ProjectKey[]>();
   const [readProjects, setReadProjects] = useState(false);
   const picked = filters.team ?? [];
@@ -589,7 +617,12 @@ function WorkspaceFilters({
             name,
             filter: shown,
             timeZone,
-            display: { layout, taskGrouping: group, ...shownFields(view) },
+            display: {
+              layout,
+              taskGrouping: group,
+              ...shownFields(display),
+              ...workspaceOrderOf(display),
+            },
           },
         });
         if (sidebar) {
@@ -614,6 +647,67 @@ function WorkspaceFilters({
       }
     />
   );
+  const saveChanges = (forEveryone: boolean) => {
+    if (!view) return;
+    const changes =
+      forEveryone && draft ? patchWorkspaceFilter(base, shown) : undefined;
+    const filtered = !!(changes?.filter.length || changes?.removeFields.length);
+    const order = ordered ? workspaceOrderOf(display) : undefined;
+    const sharedAlready = displaySort(display) === displaySort(sharedDisplay);
+    const mine = !forEveryone || sharedAlready ? order : undefined;
+    const patch = {
+      ...(draft &&
+        filtered && {
+          filter: draft.filter,
+          removeFields: draft.removeFields,
+        }),
+      ...(order &&
+        !mine && {
+          display: {
+            ...view.display,
+            ...order,
+          } as UpdateWorkspaceView["display"],
+        }),
+    };
+    const alone = !Object.keys(patch).length;
+    const body = alone ? mine && { personalDisplay: mine } : patch;
+    if (!body) return void go({ ...search, draft: undefined }, true);
+    const session = currentSession();
+    const { pathname, state } = router.latestLocation;
+    const entry = state.__TSR_key;
+    const savedDraft = forEveryone && draft ? JSON.stringify(draft) : undefined;
+    write.mutate(
+      {
+        body,
+        mine: alone ? undefined : mine,
+        version: view.version,
+        savedDraft,
+        entry,
+      },
+      {
+        onSuccess: () => {
+          const latest = router.latestLocation;
+          const kept = readWorkspaceDraft(latest.search.draft);
+          const dropDraft =
+            !!savedDraft && JSON.stringify(kept.data) === savedDraft;
+          if (
+            session === currentSession() &&
+            latest.pathname === pathname &&
+            savedFrom(latest.state, entry) &&
+            (dropDraft || order)
+          )
+            void go(
+              (at) => ({
+                ...at,
+                ...(dropDraft && { draft: undefined }),
+                ...(order && { order: undefined }),
+              }),
+              true,
+            );
+        },
+      },
+    );
+  };
   const preview = !view || draft ? shown : undefined;
   return (
     <>
@@ -651,6 +745,7 @@ function WorkspaceFilters({
               allowText={!fixed.some(({ field }) => field === "text")}
               saved
             />
+            <OrderMenu display={display} onChange={chooseOrder} />
           </>
         }
       />
@@ -665,66 +760,50 @@ function WorkspaceFilters({
           project: projectLists.some((query) => !query.isSuccess),
         }}
       >
-        {view && draft && (
+        {view && (draft || ordered) && (
           <div className="flex gap-2">
             {!refused && (
               <Button
                 disabled={write.isPending}
-                onClick={() => {
-                  const changes = patchWorkspaceFilter(base, shown);
-                  if (!changes.filter.length && !changes.removeFields.length)
-                    return void go({ ...search, draft: undefined }, true);
-                  const { filter, removeFields } = draft;
-                  const session = currentSession();
-                  const { pathname, state } = router.latestLocation;
-                  const entry = state.__TSR_key;
-                  const savedDraft = JSON.stringify(draft);
-                  write.mutate(
-                    {
-                      body: { filter, removeFields },
-                      version: view.version,
-                      savedDraft,
-                      entry,
-                    },
-                    {
-                      onSuccess: () => {
-                        const latest = router.latestLocation;
-                        const kept = readWorkspaceDraft(latest.search.draft);
-                        if (
-                          session === currentSession() &&
-                          latest.pathname === pathname &&
-                          savedFrom(latest.state, entry) &&
-                          JSON.stringify(kept.data) === savedDraft
-                        )
-                          void go((at) => ({ ...at, draft: undefined }), true);
-                      },
-                    },
-                  );
-                }}
+                onClick={() => saveChanges(true)}
               >
                 Save
+              </Button>
+            )}
+            {ordered && (
+              <Button
+                disabled={write.isPending}
+                onClick={() => saveChanges(false)}
+              >
+                Save for me
               </Button>
             )}
             <Button
               variant="ghost"
               disabled={write.isPending}
-              onClick={() => void go({ ...search, draft: undefined })}
+              onClick={() =>
+                void go({ ...search, draft: undefined, order: undefined })
+              }
             >
               Reset
             </Button>
           </div>
         )}
       </TaskFilterChips>
-      {view && draft && draft.version !== view.version && (
-        <FormAlert>
-          This view changed meanwhile. Your changes are shown on top of the
-          newest version.
-        </FormAlert>
-      )}
-      {draft &&
+      {view &&
+        ((draft && draft.version !== view.version) ||
+          (ordered && isProblem(write.error, "precondition-failed"))) && (
+          <FormAlert>
+            This view changed meanwhile. Your changes are shown on top of the
+            newest version.
+          </FormAlert>
+        )}
+      {(draft || ordered) &&
         write.error &&
-        (write.variables?.body?.filter ||
-          write.variables?.body?.removeFields) &&
+        (sent?.filter ||
+          sent?.removeFields ||
+          sent?.display ||
+          sent?.personalDisplay) &&
         !isProblem(write.error, "precondition-failed") && (
           <FormAlert>{problemMessage(write.error)}</FormAlert>
         )}
@@ -738,6 +817,7 @@ function WorkspaceFilters({
         preview={preview}
         view={view}
         timeZone={timeZone}
+        display={display}
       />
     </>
   );
@@ -917,12 +997,16 @@ function useColumn(
     preview?: WorkspaceViewFilter | undefined;
     view?: WorkspaceView | undefined;
     timeZone: string;
+    order: ReturnType<typeof displaySort>;
   },
   enabled: boolean,
   statusType?: StatusType,
 ) {
+  const finished = statusType && isClosed(statusType);
+  const sort =
+    read.order === "priority" && finished ? "-finishedAt" : read.order;
   return useInfiniteQuery({
-    queryKey: ["tasks", "workspace-views", scope, statusType],
+    queryKey: ["tasks", "workspace-views", scope, statusType, sort],
     enabled,
     gcTime: 0,
     initialPageParam: undefined as string | undefined,
@@ -931,7 +1015,7 @@ function useColumn(
         statusType,
         limit: 50,
         cursor,
-        sort: statusType && isClosed(statusType) ? "-finishedAt" : "priority",
+        sort,
       } as const;
       const { view, preview, timeZone } = read;
       const sent =
@@ -972,15 +1056,18 @@ function useColumn(
 function WorkspaceTasks({
   search,
   teams,
-  ...read
+  display,
+  ...filtered
 }: {
   search: WorkspaceSearch;
   teams: Project[];
+  display: Display;
   preview?: WorkspaceViewFilter | undefined;
   view?: WorkspaceView | undefined;
   timeZone: string;
 }) {
   const scope = useId();
+  const read = { ...filtered, order: displaySort(display) };
   const byTeam = search.group === "team";
   const columns = {
     triage: useColumn(scope, read, !byTeam, "triage"),
@@ -1069,6 +1156,8 @@ function WorkspaceTasks({
   if ([...streams, ...statuses].some(({ isPending }) => isPending))
     return <LoadingRows />;
   const View = search.layout === "list" ? TaskList : TaskBoard;
+  const rank = (type: StatusType) =>
+    Number(!!display.orderByRecentlyFinished && isClosed(type));
   const groups = byTeam
     ? represented
         .toSorted((a, b) => a.key.localeCompare(b.key))
@@ -1085,6 +1174,7 @@ function WorkspaceTasks({
         })
     : Object.keys(columns)
         .flatMap((key) => statusTypeGroups.filter(({ type }) => type === key))
+        .toSorted((a, b) => rank(b.type) - rank(a.type))
         .map(({ type, label }) => {
           const stream = columns[type];
           const shown = rows.filter(({ status }) => status?.type === type);
@@ -1106,7 +1196,8 @@ function WorkspaceTasks({
             ...displayViews.allTasks.builtIn,
             fieldLabels: false,
             fieldAssignee: false,
-            ...shownFields(read.view),
+            ...shownFields(display),
+            orderByRecentlyFinished: display.orderByRecentlyFinished,
           },
           statusInHeading: true,
           holder: "name",
