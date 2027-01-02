@@ -10849,6 +10849,10 @@
               }
             },
             "additionalProperties": false
+          },
+          "saveTogether": {
+            "type": "boolean",
+            "description": "True saves personalDisplay and the other fields of the request together or not at all. Otherwise a request with both returns 403."
           }
         },
         "additionalProperties": false,
@@ -19698,6 +19702,10 @@
               }
             },
             "additionalProperties": false
+          },
+          "saveTogether": {
+            "type": "boolean",
+            "description": "True saves personalDisplay and the other fields of the request together or not at all. Otherwise a request with both returns 403."
           }
         },
         "additionalProperties": false
