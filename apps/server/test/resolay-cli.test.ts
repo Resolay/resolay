@@ -37,7 +37,9 @@ import {
   writeUsage,
 } from "../../../packages/cli/src/write-commands.ts";
 import { operationsNoStepRequests } from "../../../packages/mcp/test/operations-no-step-requests.ts";
+import { database } from "../src/db/client.ts";
 import { lockUserAccount } from "../src/db/locks.ts";
+import { fanOut } from "../src/events/dispatcher.ts";
 import { type Credentials, listen, send } from "./client.ts";
 import { requestDuringChange } from "./during-lock.ts";
 import {
@@ -358,13 +360,13 @@ async function readers() {
   };
 }
 
-async function read(args: string[], env: Record<string, string>) {
+type Page = Awaited<ReturnType<Awaited<ReturnType<typeof readers>>["api"]>>;
+
+async function read<Out = Page>(args: string[], env: Record<string, string>) {
   const ran = await runAsync(args, env);
   expect(ran, args.join(" ")).toMatchObject({ status: 0, stderr: "" });
   expect(ran.stdout.trimEnd().split("\n")).toHaveLength(1);
-  return JSON.parse(ran.stdout) as Awaited<
-    ReturnType<Awaited<ReturnType<typeof readers>>["api"]>
-  >;
+  return JSON.parse(ran.stdout) as Out;
 }
 
 describe("reading views and projects", { timeout: 60_000 }, () => {
@@ -599,16 +601,17 @@ describe("reading teams", { timeout: 60_000 }, () => {
       [privileged, ["ACM", "ENG"]],
     ] as const) {
       const listed = await read(["team", "list"], env);
-      expect(listed).toEqual(await api(as, "teams"));
       expect(listed.data).toMatchObject(keys.map((key) => ({ key })));
-      expect(await read(["team", "get", "ENG"], env)).toEqual(
-        await api(as, "teams/ENG"),
-      );
-      for (const key of ["HID", "OPEN", "GONE"])
-        expectProblem(
-          await runAsync(["team", "get", key], env),
-          await api(as, `teams/${key}`, 404),
-        );
+      const got = await read(["team", "get", "ENG"], env);
+      for (const path of ["teams", "projects"]) {
+        expect(listed).toEqual(await api(as, path));
+        expect(got).toEqual(await api(as, `${path}/ENG`));
+      }
+      for (const key of ["HID", "OPEN", "GONE"]) {
+        const problem = await api(as, `teams/${key}`, 404);
+        expectProblem(await runAsync(["team", "get", key], env), problem);
+        expect(await api(as, `projects/${key}`, 404)).toEqual(problem);
+      }
     }
     const as = privileged.as;
     const visit = await send(app, "GET", "/api/v1/teams/OPEN", { as });
@@ -678,6 +681,92 @@ describe("reading teams", { timeout: 60_000 }, () => {
       nextCursor: null,
       unreadableCount: 1,
     });
+  });
+});
+
+describe("writing with the other commands", { timeout: 60_000 }, () => {
+  async function writers() {
+    const at = await readers();
+    const { workspace, admin, team, miaId } = at;
+    const task = { projectId: team.id, assigneeId: miaId };
+    const first = await newTask(workspace, admin, { ...task, title: "First" });
+    const second = await newTask(workspace, admin, { ...task, title: "Next" });
+    await commentOn(workspace, admin, "ENG-1", "Theirs");
+    return { ...at, first, second };
+  }
+
+  test("one write of each group saves what REST then answers the same caller", async () => {
+    const { workspace, writer, privileged, api, create, ...at } =
+      await writers();
+    const thread = "tasks/ENG-1/comments";
+    const mine = await create(writer.as, thread, { body: "Mine" });
+    const edit = ["comment", "edit", mine.id, "--body", "Edited"];
+    const edited = await read(edit, writer.env);
+    expect((await api(writer.as, thread)).data.at(-1)).toEqual(edited);
+
+    await fanOut(database(workspace.pool));
+    const inbox = async () =>
+      (await api(writer.as, "notifications")).data[0] as unknown as {
+        id: string;
+        task: object;
+      };
+    const { id } = await inbox();
+    const marked = await read(
+      ["notification", "mark", id, "--read"],
+      writer.env,
+    );
+    const notice = await inbox();
+    const task = { ...notice.task, teamId: at.team.id };
+    expect(marked).toEqual({ ...notice, task });
+
+    const named = ["--name", "Bug", "--color", "#aa0000", "--team", "ENG"];
+    const label = await read(["label", "create", ...named], privileged.env);
+    const [saved] = (await api(privileged.as, "labels?project=ENG")).data;
+    expect(label).toEqual({ ...saved, teamId: at.team.id });
+
+    const move = ["reorder", at.first.id, "--team", "ENG"];
+    await read(["task", ...move, "--after", at.second.id], writer.env);
+    const order = await api(writer.as, "tasks?team=ENG&sort=manual");
+    expect(order.data.map((row) => row.id)).toEqual([
+      at.second.id,
+      at.first.id,
+    ]);
+  });
+
+  test("project create, update and post save what REST answers, and none clears one field", async () => {
+    const { writer, miaId, api } = await writers();
+    const fields = ["--name", "Launch", "--lead-team", "ENG", "--lead", miaId];
+    const dated = ["--target-on", "2027-03-01", "--description", "Ship it"];
+    const project = await read<{ id: string }>(
+      ["project", "create", ...fields, ...dated],
+      writer.env,
+    );
+    const path = `outcomes/${project.id}`;
+    expect(await api(writer.as, path)).toEqual(project);
+    const change = ["project", "update", project.id, "--if-match", "1"];
+    const cleared = await read([...change, "--target-on", "none"], writer.env);
+    expect(cleared).toEqual({
+      ...project,
+      targetOn: null,
+      version: 2,
+      updatedAt: expect.any(String),
+    });
+    expect(await api(writer.as, path)).toEqual(cleared);
+    const news = ["--health", "onTrack", "--body", "Fine"];
+    const posted = await read(
+      ["project", "post", project.id, ...news],
+      writer.env,
+    );
+    expect((await api(writer.as, `${path}/updates`)).data).toEqual([posted]);
+  });
+
+  test("a comment of another person is not edited", async () => {
+    const { writer, api } = await writers();
+    const before = await api(writer.as, "tasks/ENG-1/comments");
+    const [theirs] = before.data;
+    const edit = ["comment", "edit", `${theirs?.id}`, "--body", "Mine"];
+    expectRefusal(await runAsync(edit, writer.env), "forbidden");
+    expect(await api(writer.as, "tasks/ENG-1/comments")).toEqual(before);
   });
 });
 
@@ -1066,6 +1155,8 @@ describe("writing tasks and comments", { timeout: 60_000 }, () => {
     [`${change} --description-file - --handoff-note-file -`, "no UTF-8 text"],
     ["comment create ENG-1 --body-file /dev/null", "no UTF-8 text"],
     ["comment create --body Hi", "one task"],
+    ["event list --after=", "--after"],
+    ["event list --after 0 --since 2027-01-01T00:00:00Z", "after or since"],
   ])("%s is refused before any request and names %s", (args, part) => {
     const ran = run(args.split(" "), {}, "Text");
     expect(ran).toMatchObject({ status: 2, stdout: "" });
@@ -1391,34 +1482,38 @@ const commandSteps: [operationId: string, args: string[], input?: string][] = [
     ["commitment", "settle", someId, "--project", someId, ...initiative],
     `{"settlement":"Shipped"}`,
   ],
-];
-
-const operationsWithoutCommand = [
-  "listProjects",
-  "getProject",
-  "getWorkspace",
-  "listActors",
-  "getActor",
-  "listLabels",
-  "createLabel",
-  "updateLabel",
-  "createOutcome",
-  "updateOutcome",
-  "listOutcomeUpdates",
-  "createOutcomeUpdate",
-  "editOutcomeUpdate",
-  "setOutcomeUpdateReaction",
-  "reorderTask",
-  "updateComment",
-  "deleteComment",
-  "resolveComment",
-  "reopenComment",
-  "setCommentReaction",
-  "listNotifications",
-  "updateNotification",
-  "listTemplates",
-  "listEvents",
-  "listActivityTasks",
+  ["listNotifications", ["notification", "list"]],
+  ["updateNotification", ["notification", "mark", someId, "--read"]],
+  ["updateComment", ["comment", "edit", someId, "--body", "Hi"]],
+  ["deleteComment", ["comment", "delete", someId]],
+  ["resolveComment", ["comment", "resolve", someId]],
+  ["reopenComment", ["comment", "reopen", someId]],
+  ["setCommentReaction", ["comment", "react", someId, "--emoji", "👍"]],
+  ["listLabels", ["label", "list"]],
+  ["createLabel", ["label", "create", "--name=Bug", "--color=#123456"]],
+  ["updateLabel", ["label", "update", someId, "--name", "Bug"]],
+  ["listActors", ["user", "list"]],
+  ["getActor", ["user", "get", someId]],
+  ["getWorkspace", ["workspace", "get"]],
+  ["listTemplates", ["template", "list", "--team", "OPS"]],
+  ["createOutcome", ["project", "create", "--name=New", "--lead-team=OPS"]],
+  ["updateOutcome", ["project", "update", someId, "--if-match", "1"]],
+  ["listOutcomeUpdates", ["project", "updates", someId]],
+  [
+    "createOutcomeUpdate",
+    ["project", "post", someId, "--health=onTrack", "--body=Hi"],
+  ],
+  [
+    "editOutcomeUpdate",
+    ["project", "edit-post", someId, someId, "--if-match=1", "--body=Hi"],
+  ],
+  [
+    "setOutcomeUpdateReaction",
+    ["project", "react", someId, someId, "--emoji", "👍"],
+  ],
+  ["listEvents", ["event", "list"]],
+  ["listActivityTasks", ["task", "report", "--since=2027-01-01T00:00:00Z"]],
+  ["reorderTask", ["task", "reorder", someId, "--team=OPS", "--before=none"]],
 ];
 
 const readableTeam = {
@@ -1470,7 +1565,7 @@ test.each(commandSteps)(
   20_000,
 );
 
-test("every operation that MCP requests has a command or is named without one", async () => {
+test("every operation that MCP requests has a command", async () => {
   const { sent, env } = await refusingApi();
   const args = [...resolay, "mcp"];
   const client = new Client({ name: "recorder", version: "1" });
@@ -1494,10 +1589,14 @@ test("every operation that MCP requests has a command or is named without one", 
   expect(sent).toHaveLength(
     resourceTemplates.length + kinds.size - readOnly.length,
   );
-  const withCommand = new Set(commandSteps.map(([id]) => id));
+  const olderNamesOfTeams = ["listProjects", "getProject"];
+  const withCommand = new Set([
+    ...commandSteps.map(([id]) => id),
+    ...olderNamesOfTeams,
+  ]);
   const withoutCommand = contractRoutes
     .map(({ operationId }) => operationId)
     .filter((id) => sent.includes(id) || !operationsNoStepRequests.includes(id))
     .filter((id) => !withCommand.has(id));
-  expect(withoutCommand.sort()).toEqual(operationsWithoutCommand.toSorted());
+  expect(withoutCommand).toEqual([]);
 }, 20_000);

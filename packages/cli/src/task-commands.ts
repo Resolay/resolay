@@ -1,4 +1,3 @@
-import type { ParseArgsConfig } from "node:util";
 import {
   getTaskRoute,
   listCommentsRoute,
@@ -15,6 +14,8 @@ import {
   only,
   pageOf,
   paging,
+  queryIn,
+  queryOptions,
   text,
 } from "./command-input.ts";
 
@@ -34,32 +35,10 @@ export const taskUsage = `  resolay whoami
 const { outcome, ...shape } = listTasksRoute.request.query.shape;
 const filters = z.object({ ...shape, team: shape.project, project: outcome });
 
-export const optionOf = (field: string) =>
-  field.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
-
-const options: NonNullable<ParseArgsConfig["options"]> = Object.fromEntries(
-  Object.entries(filters.shape).map(([field, filter]) => {
-    const isFlag = filter.safeParse("true").data === true;
-    const type = isFlag ? "boolean" : "string";
-    const input = z.toJSONSchema(filter, { io: "input" });
-    const accepted = [input, ...(input.anyOf ?? [])];
-    const multiple = accepted.some(({ type }) => type === "array");
-    return [optionOf(field), { type, multiple }];
-  }),
-);
-
-export { options as taskListOptions };
+export const taskListOptions = queryOptions(filters.shape);
 
 function listTasks(args: string[]): Call {
-  const { values } = argumentsOf({ args, options, allowNegative: true });
-  const given = Object.fromEntries(
-    Object.keys(filters.shape).map((field) => {
-      const value = values[optionOf(field)];
-      return [field, typeof value === "boolean" ? String(value) : value];
-    }),
-  );
-  checked(filters, given);
-  const { team, project, ...same } = given as z.input<typeof filters>;
+  const { team, project, ...same } = queryIn(filters, args).query;
   const query = { ...same, project: team, outcome: project };
   return async (client) => {
     const page = await pageOf(client, listTasksRoute, { query });
