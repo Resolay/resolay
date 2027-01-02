@@ -140,9 +140,10 @@ jobs:
         env:
           E2E_VOLUME: "1"
           E2E_SHARDS: "2"
+          E2E_ADD_CHANGED: ${{ !inputs.full }}
           E2E_DELAY_CHANGED: ${{ inputs.full && matrix.tests == 'workspace' && matrix.part <= 3 }}
           E2E_PART: ${{ matrix.part }}/${{ matrix.parts }}
-        run: exec scripts/e2e.sh ${{ matrix.projects }} ${{ !inputs.full && '--test-list=e2e/pull-request.txt' || '' }}
+        run: exec scripts/e2e.sh ${{ matrix.projects }} ${{ !inputs.full && '--project=acceptance --test-list=e2e/pull-request.txt' || '' }}
       - uses: actions/upload-artifact@v7
         if: failure() && !cancelled() && steps.e2e.outputs.results != ''
         with:

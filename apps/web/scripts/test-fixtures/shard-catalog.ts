@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import type { Reporter, TestCase } from "@playwright/test/reporter";
-import Shard from "../shard.ts";
+import Shard, { caseLine } from "../shard.ts";
 
 type Plan = Parameters<NonNullable<Reporter["preprocess"]>>[0];
 
@@ -8,7 +8,7 @@ export default class Catalog implements Reporter {
   async preprocess({ config, suite, testRun }: Plan) {
     const describe = (test: TestCase) => ({
       id: test.id,
-      name: test.titlePath().slice(2).join(" › "),
+      line: caseLine(test),
       project: test.parent.project()?.name,
     });
     const catalog = suite.allTests().map(describe);
@@ -43,6 +43,8 @@ export default class Catalog implements Reporter {
           .map(describe),
       );
     }
-    console.log(JSON.stringify({ catalog, lanes }));
+    console.log(
+      JSON.stringify({ catalog, lanes, end: await reporter.onEnd() }),
+    );
   }
 }

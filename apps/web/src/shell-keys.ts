@@ -36,6 +36,7 @@ const goToDestinations = new Map<string, GoToDestination>([
   ["s", "settings"],
 ]);
 const teamDestinations = new Map<string, GoToDestination>([
+  ...goToDestinations,
   ["a", "active"],
   ["b", "backlog"],
 ]);
@@ -137,25 +138,20 @@ export function goToChordOf(
   teamAvailable: boolean,
 ): GoToChordResult {
   const current = state !== null && now < state ? state : null;
-  const ignored = (state: number | null): GoToChordResult => ({
-    kind: "ignored",
-    state,
-  });
-  if (event.repeat) return ignored(current);
-  if (unavailable(event) || event.shiftKey || event.metaKey || event.ctrlKey)
-    return ignored(null);
-  if (current !== null) {
-    if (!singleKeys()) return ignored(null);
-    const key = event.key.toLowerCase();
-    const destination =
-      goToDestinations.get(key) ??
-      (teamAvailable ? teamDestinations.get(key) : null) ??
-      null;
-    return { kind: "completed", state: null, destination };
-  }
-  return event.key.toLowerCase() === "g" && singleKeys()
-    ? { kind: "started", state: now + 1000 }
-    : ignored(null);
+  if (event.repeat) return { kind: "ignored", state: current };
+  if (
+    unavailable(event) ||
+    event.shiftKey ||
+    event.metaKey ||
+    event.ctrlKey ||
+    (current === null && event.key.toLowerCase() !== "g") ||
+    !singleKeys()
+  )
+    return { kind: "ignored", state: null };
+  if (current === null) return { kind: "started", state: now + 1000 };
+  const destinations = teamAvailable ? teamDestinations : goToDestinations;
+  const destination = destinations.get(event.key.toLowerCase()) ?? null;
+  return { kind: "completed", state: null, destination };
 }
 
 const singleKeysOff = "resolay.single-key-shortcuts.off";

@@ -49,7 +49,7 @@ const browserRun = [
   ".dockerignore",
   "apps/web/scripts/failure-artifacts.ts",
 ];
-const browserTestsInCi = `exec scripts/e2e.sh \${{ matrix.projects }} \${{ !inputs.full && '--test-list=e2e/pull-request.txt' || '' }}`;
+const browserTestsInCi = `exec scripts/e2e.sh \${{ matrix.projects }} \${{ !inputs.full && '--project=acceptance --test-list=e2e/pull-request.txt' || '' }}`;
 const checklistSpec = "apps/web/e2e/authentik-checklist.spec.ts";
 const agentRuns = [
   ...productSources,
