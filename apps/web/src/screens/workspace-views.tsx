@@ -262,7 +262,9 @@ function WorkspaceHeader({
                 search,
                 {
                   group:
-                    savedGroup === group && search.group !== group
+                    savedGroup === group &&
+                    search.group !== group &&
+                    !(saving && search.group)
                       ? undefined
                       : group,
                 },
