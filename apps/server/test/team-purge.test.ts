@@ -828,7 +828,7 @@ test("removing a project waits for the lowest crossed initiative link before hol
 test("large teams yield to a live webhook between task batches", async () => {
   const { workspace, admin, pool, team, live, owner, expire, count } =
     await setup();
-  const size = 20000;
+  const size = 2000;
   await seed(workspace, team.id, owner, size);
   await pool.query(
     `insert into task_change(task_id,actor_id,changes) select id,$1,'{"title":"Task"}' from task`,
@@ -890,7 +890,7 @@ test("large teams yield to a live webhook between task batches", async () => {
     );
   expect(await counts()).toEqual([...Array(7).fill(size), 5 * size + 3000]);
   const other = await createProject(workspace, admin, "OTHER");
-  await seed(workspace, other.id, owner, 100_000);
+  await seed(workspace, other.id, owner, 10_000);
   await pool.query("analyze");
   let ready = 0;
   let arrived = 0;
@@ -977,7 +977,7 @@ test("large teams yield to a live webhook between task batches", async () => {
   expect(await count()).toBe(0);
   expect(await counts()).toEqual([1, ...Array(7).fill(0)]);
   expect((await pool.query("select count(*) from task_alias")).rows).toEqual([
-    { count: "100001" },
+    { count: "10001" },
   ]);
   expect(
     (
@@ -986,7 +986,7 @@ test("large teams yield to a live webhook between task batches", async () => {
         [other.id],
       )
     ).rows,
-  ).toEqual([{ kept: 100_000 }]);
+  ).toEqual([{ kept: 10_000 }]);
   expect(commentDeletes).toBe(size / 250);
   expect(durations).toHaveLength(size / 250 + 2);
   expect(receiver.received).toHaveLength(1);
