@@ -165,7 +165,8 @@ async function activityTasks(
       ...changeFacts(changes.get(item.task.id), actors),
       waitingSince: (item.holderId === me && item.waitingSince) || undefined,
     }));
-    return { ...snapshot, rows: rows.sort(byTurn) };
+    const changed: ChangedRow[] = rows.sort(byTurn);
+    return { ...snapshot, rows: changed };
   }
   const rows = await rowsOf(tx, current, items, true, (item, past, actors) => ({
     ...elapsedTimes(spansOf(item, past, start), actors, end),
