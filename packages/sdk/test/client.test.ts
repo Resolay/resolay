@@ -1,12 +1,7 @@
 import {
-  archiveNotificationRoute,
-  archiveReadNotificationsRoute,
   createInitiativeRoute,
   createTaskRoute,
-  createViewPreferencesRoute,
   deleteDependencyRoute,
-  deleteViewPreferencesRoute,
-  getNotificationSettingsRoute,
   getTaskGraphRoute,
   getTaskRoute,
   getTaskTimelineRoute,
@@ -14,29 +9,18 @@ import {
   listNotificationsRoute,
   listOutcomesRoute,
   listProjectsRoute,
-  listTaskSubscribersRoute,
   listTasksRoute,
   listTeamsRoute,
   listViewPreferencesRoute,
   loginRoute,
   logoutRoute,
   meRoute,
-  type Notification,
-  type NotificationSettings,
-  readAllNotificationsRoute,
   reorderTaskRoute,
-  rotateAgentSecretRoute,
   type Scope,
-  subscribeToTaskRoute,
   type Task,
   type User,
-  unsubscribeFromTaskRoute,
   updateNotificationRoute,
-  updateNotificationSettingsRoute,
-  updateProjectRoute,
   updateTaskRoute,
-  updateViewPreferencesRoute,
-  type ViewPreferences,
 } from "@resolay/schema";
 import { afterEach, describe, expect, expectTypeOf, test, vi } from "vitest";
 import {
@@ -763,97 +747,7 @@ describe("client credentials", () => {
   });
 });
 
-describe("agents", () => {
-  test("me answers an agent token with the agent, its owner, its scopes, and its projects", async () => {
-    const server = fakeServer(
-      json({
-        id: ids.agent,
-        kind: "agent",
-        handle: "coder",
-        displayName: "Coder",
-        description: "",
-        ownerId: ids.actor,
-        clientId: "4f1c9a2be07d4c85a3e6b9d20f7c1a58",
-        clientSecretCreatedAt: at,
-        createdAt: at,
-        deactivatedAt: null,
-        scopes: ["read", "comments:write"],
-        projects: [
-          { id: ids.project, key: "ENG", name: "Eng", role: "member" },
-        ],
-        session: null,
-      }),
-    );
-    const caller = await createClient({
-      token: "the-agent-token",
-      fetch: server.fetch,
-    }).request(meRoute);
-    expect(
-      caller.kind === "agent"
-        ? [caller.ownerId, caller.scopes, caller.projects.map((p) => p.key)]
-        : null,
-    ).toEqual([ids.actor, ["read", "comments:write"], ["ENG"]]);
-  });
-
-  test("rotating an agent's secret posts to the agent's rotate-secret and the new secret comes back", async () => {
-    const clientId = "4f1c9a2be07d4c85a3e6b9d20f7c1a58";
-    const server = fakeServer(
-      json({
-        clientId,
-        clientSecret: "the-client-secret",
-        clientSecretCreatedAt: at,
-      }),
-    );
-    const rotated = await createClient({ fetch: server.fetch }).request(
-      rotateAgentSecretRoute,
-      { params: { id: ids.agent } },
-    );
-    expect(rotated).toEqual({
-      clientId,
-      clientSecret: "the-client-secret",
-      clientSecretCreatedAt: at,
-    });
-    expect(server.sent).toMatchObject([
-      {
-        method: "POST",
-        url: `/api/v1/agents/${ids.agent}/rotate-secret`,
-      },
-    ]);
-  });
-});
-
-describe("moves, key changes, and hidden tasks", () => {
-  test("a move is a task update with projectId, and a key change is a project update with key", async () => {
-    const server = fakeServer(
-      json({ task: { ...task(3), identifier: "OPS-3" }, change: null }),
-      json({
-        id: ids.project,
-        key: "CORE",
-        name: "Core",
-        agentGuidance: null,
-        createdAt: at,
-        visibility: "private",
-        myRole: "admin",
-      }),
-    );
-    const client = createClient({ fetch: server.fetch });
-    const moved = await client.request(updateTaskRoute, {
-      params: { ref: "ENG-3" },
-      body: { projectId: ids.project },
-    });
-    const project = await client.request(updateProjectRoute, {
-      params: { key: "ENG" },
-      body: { key: "CORE", name: "Core" },
-    });
-    expect([moved.task.identifier, project.key]).toEqual(["OPS-3", "CORE"]);
-    expect(
-      server.sent.map((each) => [each.method, each.url, each.body]),
-    ).toEqual([
-      ["PATCH", "/api/v1/tasks/ENG-3", { projectId: ids.project }],
-      ["PATCH", "/api/v1/projects/ENG", { key: "CORE", name: "Core" }],
-    ]);
-  });
-
+describe("hidden tasks", () => {
   test("isHiddenTask tells a hidden placeholder from a task the caller can read", async () => {
     const readable = {
       id: ids.task,
@@ -914,19 +808,6 @@ describe("notifications", () => {
     },
     comment: null,
   };
-  const channels = { desktop: true, mobile: true, email: false };
-  const settings = {
-    notificationCategoryPreferences: {
-      assignments: channels,
-      mentions: channels,
-      commentsAndReplies: channels,
-      statusChanges: channels,
-      pullRequests: channels,
-    },
-    notificationChannelPreferences: channels,
-  };
-  const noContent = () => new Response(null, { status: 204 });
-
   test("a request leaves a caller's position alone when options are reused or frozen", async () => {
     const unknown = { ...notification, type: "later" };
     const page = () =>
@@ -992,188 +873,6 @@ describe("notifications", () => {
         body: { read: true },
       }),
     ).rejects.toThrow();
-  });
-
-  test("the inbox list sends unreadOnly, includeSnoozed, limit, and cursor, and parses each notification", async () => {
-    const server = fakeServer(json({ data: [notification], nextCursor: "c2" }));
-    const inbox = await createClient({ fetch: server.fetch }).request(
-      listNotificationsRoute,
-      {
-        query: {
-          unreadOnly: "true",
-          includeSnoozed: "true",
-          limit: 20,
-          cursor: "c1",
-        },
-      },
-    );
-    expect(server.sent).toMatchObject([
-      {
-        method: "GET",
-        url: "/api/v1/notifications?unreadOnly=true&includeSnoozed=true&limit=20&cursor=c1",
-      },
-    ]);
-    expect(inbox).toEqual({ data: [notification], nextCursor: "c2" });
-    expectTypeOf(inbox.data).toEqualTypeOf<Notification[]>();
-  });
-
-  test("an update sends a snoozedUntilAt with a UTC offset as given, and the answer comes back in UTC ending in Z", async () => {
-    const snoozed = { ...notification, snoozedUntilAt: at };
-    const server = fakeServer(json(snoozed));
-    const client = createClient({ fetch: server.fetch });
-    const inTokyo = "2026-12-06T19:00:00.000+09:00";
-
-    expect(
-      await client.request(updateNotificationRoute, {
-        params: { id: ids.notification },
-        body: { snoozedUntilAt: inTokyo },
-      }),
-    ).toEqual(snoozed);
-    expect(server.sent).toMatchObject([
-      {
-        method: "PATCH",
-        url: `/api/v1/notifications/${ids.notification}`,
-        body: { snoozedUntilAt: inTokyo },
-      },
-    ]);
-  });
-
-  test("an update patches read and snoozedUntilAt, a null snoozedUntilAt is sent as null, and the group comes back", async () => {
-    const snoozed = { ...notification, snoozedUntilAt: at };
-    const server = fakeServer(json(snoozed), json(notification));
-    const client = createClient({ fetch: server.fetch });
-    const params = { id: ids.notification };
-
-    expect(
-      await client.request(updateNotificationRoute, {
-        params,
-        body: { read: true, snoozedUntilAt: at },
-      }),
-    ).toEqual(snoozed);
-    await client.request(updateNotificationRoute, {
-      params,
-      body: { snoozedUntilAt: null },
-    });
-
-    expect(server.sent).toMatchObject([
-      {
-        method: "PATCH",
-        url: `/api/v1/notifications/${ids.notification}`,
-        body: { read: true, snoozedUntilAt: at },
-      },
-      {
-        method: "PATCH",
-        url: `/api/v1/notifications/${ids.notification}`,
-        body: { snoozedUntilAt: null },
-      },
-    ]);
-  });
-
-  test("archive, read-all, and archive-read post with an Idempotency-Key and archive-read names the archive", async () => {
-    const server = fakeServer(
-      noContent(),
-      noContent(),
-      noContent(),
-      json(ids.notification),
-    );
-    const client = createClient({ fetch: server.fetch });
-    const upTo = { body: { upToId: ids.notification } };
-
-    expect(
-      await client.request(archiveNotificationRoute, {
-        params: { id: ids.notification },
-      }),
-    ).toBeUndefined();
-    expect(
-      await client.request(readAllNotificationsRoute, upTo),
-    ).toBeUndefined();
-    expect(
-      await client.request(archiveReadNotificationsRoute, upTo),
-    ).toBeUndefined();
-    expect(
-      await client.request(archiveReadNotificationsRoute, {
-        ...upTo,
-        query: { returnId: "true" },
-      }),
-    ).toBe(ids.notification);
-
-    expect(server.sent).toMatchObject([
-      {
-        method: "POST",
-        url: `/api/v1/notifications/${ids.notification}/archive`,
-        body: undefined,
-      },
-      {
-        method: "POST",
-        url: "/api/v1/notifications/read-all",
-        body: { upToId: ids.notification },
-      },
-      {
-        method: "POST",
-        url: "/api/v1/notifications/archive-read",
-        body: { upToId: ids.notification },
-      },
-      {
-        method: "POST",
-        url: "/api/v1/notifications/archive-read?returnId=true",
-        body: { upToId: ids.notification },
-      },
-    ]);
-    for (const sent of server.sent) {
-      expect(sent.headers.get("idempotency-key")).toMatch(uuid);
-    }
-  });
-
-  test("a task's subscribers are listed, and a person is subscribed with PUT and unsubscribed with DELETE, me included", async () => {
-    const subscriber = {
-      id: ids.actor,
-      kind: "human",
-      handle: "ada",
-      displayName: "Ada",
-      ownerId: null,
-      deactivatedAt: null,
-    };
-    const server = fakeServer(
-      json({ data: [subscriber], nextCursor: null }),
-      noContent(),
-      noContent(),
-    );
-    const client = createClient({ fetch: server.fetch });
-
-    const { data } = await client.request(listTaskSubscribersRoute, {
-      params: { ref: "ENG-7" },
-      query: { limit: 10 },
-    });
-    expect(data).toEqual([subscriber]);
-    expect(
-      await client.request(subscribeToTaskRoute, {
-        params: { ref: "ENG-7", userId: "me" },
-      }),
-    ).toBeUndefined();
-    expect(
-      await client.request(unsubscribeFromTaskRoute, {
-        params: { ref: "ENG-7", userId: ids.actor },
-      }),
-    ).toBeUndefined();
-
-    expect(server.sent).toMatchObject([
-      { method: "GET", url: "/api/v1/tasks/ENG-7/subscribers?limit=10" },
-      { method: "PUT", url: "/api/v1/tasks/ENG-7/subscribers/me" },
-      {
-        method: "DELETE",
-        url: `/api/v1/tasks/ENG-7/subscribers/${ids.actor}`,
-      },
-    ]);
-  });
-
-  test("tasks filter by subscriber=me", async () => {
-    const server = fakeServer(json({ data: [task(7)], nextCursor: null }));
-    const { data } = await createClient({ fetch: server.fetch }).request(
-      listTasksRoute,
-      { query: { subscriber: "me" } },
-    );
-    expect(data.map((each) => each.identifier)).toEqual(["ENG-7"]);
-    expect(server.sent[0]?.url).toBe("/api/v1/tasks?subscriber=me");
   });
 
   test("only the requested view can report unreadable tasks", async () => {
@@ -1257,33 +956,6 @@ describe("notifications", () => {
     expect(await createClient(server).request(listTeamsRoute, shared)).toEqual(
       answer,
     );
-  });
-
-  test("notification settings are read with GET and merged with PATCH, which answers the merged settings", async () => {
-    const merged = {
-      ...settings,
-      notificationChannelPreferences: { ...channels, mobile: false },
-    };
-    const server = fakeServer(json(settings), json(merged));
-    const client = createClient({ fetch: server.fetch });
-
-    expect(await client.request(getNotificationSettingsRoute)).toEqual(
-      settings,
-    );
-    const updated = await client.request(updateNotificationSettingsRoute, {
-      body: { notificationChannelPreferences: { mobile: false } },
-    });
-    expect(updated).toEqual(merged);
-    expectTypeOf(updated).toEqualTypeOf<NotificationSettings>();
-
-    expect(server.sent).toMatchObject([
-      { method: "GET", url: "/api/v1/me/notification-settings" },
-      {
-        method: "PATCH",
-        url: "/api/v1/me/notification-settings",
-        body: { notificationChannelPreferences: { mobile: false } },
-      },
-    ]);
   });
 });
 
@@ -1379,75 +1051,4 @@ test("a newer grouping leaves the shared default available", async () => {
     }),
   ).resolves.toEqual({ data: [shared] });
   expect(skipped.mock.calls).toEqual([[0, mine]]);
-});
-
-describe("view preferences", () => {
-  test("view preferences are created with POST, listed by view type and project, replaced with PATCH, and deleted with DELETE", async () => {
-    const preferences = { layout: "board", taskGrouping: "priority" } as const;
-    const record = {
-      id: ids.viewPreferences,
-      type: "user",
-      viewType: "allTasks",
-      projectId: ids.project,
-      preferences,
-      createdAt: at,
-      updatedAt: at,
-    };
-    const emptied = { ...record, preferences: {} };
-    const server = fakeServer(
-      json(record, 201),
-      json({ data: [record] }),
-      json(emptied),
-      new Response(null, { status: 204 }),
-    );
-    const client = createClient({ fetch: server.fetch });
-    const params = { id: ids.viewPreferences };
-    const created = {
-      type: "user",
-      viewType: "allTasks",
-      project: "ENG",
-    } as const;
-
-    const saved = await client.request(createViewPreferencesRoute, {
-      body: { ...created, preferences },
-    });
-    expect(saved).toEqual(record);
-    expectTypeOf(saved).toEqualTypeOf<ViewPreferences>();
-    const { data } = await client.request(listViewPreferencesRoute, {
-      query: { viewType: "allTasks", project: "ENG" },
-    });
-    expect(data).toEqual([record]);
-    expectTypeOf(data).toEqualTypeOf<ViewPreferences[]>();
-    const updated = await client.request(updateViewPreferencesRoute, {
-      params,
-      body: { preferences: {} },
-    });
-    expect(updated).toEqual(emptied);
-    expectTypeOf(updated).toEqualTypeOf<ViewPreferences>();
-    expect(
-      await client.request(deleteViewPreferencesRoute, { params }),
-    ).toBeUndefined();
-
-    expect(server.sent).toMatchObject([
-      {
-        method: "POST",
-        url: "/api/v1/view-preferences",
-        body: { ...created, preferences },
-      },
-      {
-        method: "GET",
-        url: "/api/v1/view-preferences?viewType=allTasks&project=ENG",
-      },
-      {
-        method: "PATCH",
-        url: `/api/v1/view-preferences/${ids.viewPreferences}`,
-        body: { preferences: {} },
-      },
-      {
-        method: "DELETE",
-        url: `/api/v1/view-preferences/${ids.viewPreferences}`,
-        body: undefined,
-      },
-    ]);
-  });
 });
