@@ -444,10 +444,11 @@ test("an earlier answer cannot return a deleted team to another tab or to saved 
     await release.promise;
     await route.fulfill({ response: before });
   });
-  const answer = other.evaluate(
-    async (path) => (await fetch(path)).json(),
-    url,
-  );
+  const answer = other.evaluate(async (path) => {
+    const { id } = await (await fetch("/api/v1/me")).json();
+    const headers = { "Resolay-Expected-User": id };
+    return (await fetch(path, { headers })).json();
+  }, url);
   try {
     await held.promise;
     await remove(api, team);

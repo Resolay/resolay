@@ -26,6 +26,8 @@ export const sessionRefused = (request: Request, type: unknown) =>
   request.credentials !== "omit" &&
   !request.headers.has("authorization");
 
+export const takeControl = "take-control";
+
 export const liveOnlyHeader = "resolay-live-only";
 
 export type OfflineRule =

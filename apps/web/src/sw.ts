@@ -14,6 +14,7 @@ import {
   savedAnswerReasonOf,
   sessionRefused,
   type TeamHandover,
+  takeControl,
   unauthenticated,
   withoutPullRequestDetails,
   withoutSavedAnswerHeader,
@@ -172,7 +173,8 @@ self.addEventListener("fetch", (event) => {
 
 self.addEventListener("message", (event) => {
   const { data } = event;
-  if (data === unauthenticated) endSession(event);
+  if (data === takeControl) event.waitUntil(claimOnceActivated());
+  else if (data === unauthenticated) endSession(event);
   else if (data.forget)
     event.waitUntil(afterPendingWrites(() => leaveTeam(data.forget)));
   else if (data.team) event.waitUntil(saveTeam(data, session));
@@ -216,6 +218,15 @@ self.addEventListener("pushsubscriptionchange", (event) => {
     ).catch(() => {}),
   );
 });
+
+async function claimOnceActivated(): Promise<void> {
+  const worker = self.registration.active;
+  if (worker?.state === "activating")
+    await new Promise((resolve) =>
+      worker.addEventListener("statechange", resolve, { once: true }),
+    );
+  if (worker?.state === "activated") await self.clients.claim();
+}
 
 async function openAt(url: string): Promise<void> {
   const target = new URL(url, self.location.origin);
@@ -368,6 +379,9 @@ async function save(
   await afterPendingWrites(async () => {
     let cache = await openSavedAnswers();
     if (startedIn !== session || personUnknown) return;
+    const owner = (await readSaved(cache, ownerKey))?.id;
+    const expected = request.headers.get("resolay-expected-user");
+    if (rule.kind !== "public" && expected !== owner) return;
     const teams = new URL(request.url).pathname === teamsPath;
     if (!teams && deletionsAtStart !== deletions) return;
     if (latestAnswers.get(request.url) !== response) return;
@@ -412,19 +426,18 @@ function saveSignedInUser(
     if (startedIn !== session) return;
     anotherPerson = changed;
     personUnknown = false;
-    let liveCache = cache;
-    if (anotherPerson) {
-      session += 1;
-      liveCache = await forgetThePerson(cache);
-    }
+    if (anotherPerson) session += 1;
+    const liveCache =
+      anotherPerson || owner === undefined
+        ? await forgetThePerson(cache)
+        : cache;
     const newest = anotherPerson || latestAnswers.get(request.url) === response;
     if (user.kind === "human" && newest) await saveOwner(liveCache, user);
   };
-  const saved = asLatestAnswer(request, response, order, () =>
-    response
-      .clone()
-      .json()
-      .then((user) => afterPendingWrites(() => compare(user))),
+  const saved = afterPendingWrites(() =>
+    asLatestAnswer(request, response, order, async () =>
+      compare(await response.clone().json()),
+    ),
   );
   event.waitUntil(saved);
   event.waitUntil(

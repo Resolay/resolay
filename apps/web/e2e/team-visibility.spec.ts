@@ -329,45 +329,49 @@ function savedOffline(page: Page): Promise<string> {
   })()`);
 }
 
-test("a person who loses access to an open team sees Not found at the next request, and a reload leaves nothing of the team in the offline store", async ({
-  page,
-}) => {
-  const { api, project, owner, team } = await newTeam("public");
-  const visitor = await newReader(api, project);
-  const { task } = await owner.api.request(createTaskRoute, {
-    body: { projectId: team.id, title: "Thin the apples" },
-  });
-  await openSignedIn(page, visitor.api, `/tasks/${task.identifier}`);
-  await expect.poll(() => savedOffline(page)).toContain(task.title);
-  await page.goto(`/teams/${team.key}`);
-  await expect(page.getByText(task.title)).toBeVisible();
-  await expect
-    .poll(() => savedOffline(page))
-    .toContain(`/projects/${team.key}/members`);
+test.describe("a page that reads again under control", () => {
+  test.use({ readsAgainUnderControl: true });
 
-  await owner.api.request(updateTeamRoute, {
-    params: { key: team.key },
-    body: { visibility: "private" },
-  });
-  await page.getByRole("button", { name: "Display options" }).click();
-  await page
-    .getByRole("menu", { name: "Display options" })
-    .getByRole("group", { name: "Ordering" })
-    .getByRole("menuitemradio", { name: "Newest created" })
-    .click();
-  const notFound = page.getByRole("heading", { name: "Not found" });
-  await expect(notFound).toBeVisible();
-  await expect(page.locator("body")).not.toContainText(team.name);
+  test("a person who loses access to an open team sees Not found at the next request, and a reload leaves nothing of the team in the offline store", async ({
+    page,
+  }) => {
+    const { api, project, owner, team } = await newTeam("public");
+    const visitor = await newReader(api, project);
+    const { task } = await owner.api.request(createTaskRoute, {
+      body: { projectId: team.id, title: "Thin the apples" },
+    });
+    await openSignedIn(page, visitor.api, `/tasks/${task.identifier}`);
+    await expect.poll(() => savedOffline(page)).toContain(task.title);
+    await page.goto(`/teams/${team.key}`);
+    await expect(page.getByText(task.title)).toBeVisible();
+    await expect
+      .poll(() => savedOffline(page))
+      .toContain(`/projects/${team.key}/members`);
 
-  await page.reload();
-  await expect(notFound).toBeVisible();
-  await expect
-    .poll(async () => {
-      const saved = await savedOffline(page);
-      return [team.id, team.key, team.name, task.title].filter((text) =>
-        saved.includes(text),
-      );
-    })
-    .toEqual([]);
-  expect(await savedOffline(page)).toContain(project.name);
+    await owner.api.request(updateTeamRoute, {
+      params: { key: team.key },
+      body: { visibility: "private" },
+    });
+    await page.getByRole("button", { name: "Display options" }).click();
+    await page
+      .getByRole("menu", { name: "Display options" })
+      .getByRole("group", { name: "Ordering" })
+      .getByRole("menuitemradio", { name: "Newest created" })
+      .click();
+    const notFound = page.getByRole("heading", { name: "Not found" });
+    await expect(notFound).toBeVisible();
+    await expect(page.locator("body")).not.toContainText(team.name);
+
+    await page.reload();
+    await expect(notFound).toBeVisible();
+    await expect
+      .poll(async () => {
+        const saved = await savedOffline(page);
+        return [team.id, team.key, team.name, task.title].filter((text) =>
+          saved.includes(text),
+        );
+      })
+      .toEqual([]);
+    expect(await savedOffline(page)).toContain(project.name);
+  });
 });
