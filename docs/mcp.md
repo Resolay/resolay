@@ -201,7 +201,7 @@ What the reading tools read is also available as MCP resources:
 
 A resource answers with the JSON of its tool, as text, and needs the same rights. `whoami`, `get_notifications`, `list_events` and `get_task_report` have no resource. Projects use `outcomes`, their name in API version 1. The older tools `list_projects` and `get_project` return Teams. A key the Team used before still reads the Team, and the answer carries the current `key`. The Team's `id` never changes.
 
-A URI takes the other arguments of its tool as a query, and the description of each template in `resources/templates/list` names them. Separate several values with commas and percent-encode special characters. A list holds up to 200 items unless `limit` says otherwise. While the answer has a `nextCursor`, pass it as `cursor` to get the next page:
+A URI takes the other arguments of its tool as a query, and the description of each template in `resources/templates/list` names them. Separate several values with commas and percent-encode special characters; a `+` is read as a space. A list holds up to 200 items unless `limit` says otherwise. While the answer has a `nextCursor`, pass it as `cursor` to get the next page:
 
 ```text
 resolay://tasks?team=ENG&statusType=unstarted,started
@@ -212,7 +212,7 @@ resolay://tasks?team=ENG&statusType=unstarted,started&cursor=<nextCursor>
 
 The `overdueCount` of a Project uses UTC unless the URI names a `timeZone`. Archived Projects, initiatives, and milestones are not listed by `resources/list`, but you can read one by its ID.
 
-Resources work on `/mcp`, `/mcp/readonly`, and stdio. They need the `read` scope and show only what the caller can see through the tools. Each page and each read makes one API call. A resource that does not exist, one hidden from the caller, and a malformed URI all return the JSON-RPC error `-32002`. An unknown query name, a name given twice, a wrong value and an invalid cursor return `-32602`. Any other API problem, such as a missing scope, returns `-32603` with the problem document in `data`.
+Resources work on `/mcp`, `/mcp/readonly`, and stdio. They need the `read` scope and show only what the caller can see through the tools. Each page and each read makes one API call. A resource that does not exist, one hidden from the caller, and a malformed URI all return the JSON-RPC error `-32002`. An unknown query name, a name given twice, an empty or wrong value and an invalid cursor return `-32602`. Any other API problem, such as a missing scope, returns `-32603` with the problem document in `data`.
 
 ## Administrative access
 

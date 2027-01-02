@@ -13,9 +13,7 @@ import {
   listTeamsRoute,
   listViewsRoute,
   listWorkspaceViewsRoute,
-  requiredWorkPagesNotice,
   ViewId,
-  visibleWorkNotice,
 } from "@resolay/schema";
 import { type Client, isProblem, ProblemError } from "@resolay/sdk";
 import { z } from "zod";
@@ -24,7 +22,6 @@ const mimeType = "application/json";
 const resourceNotFound = -32002;
 const formerTeamArgument = "project";
 const variable = /\{(\w+)(?:=(\w+))?\}/g;
-const requiredWork = `The first 200 required tasks. ${visibleWorkNotice} ${requiredWorkPagesNotice}`;
 
 export type Reads = Map<
   string,
@@ -49,12 +46,7 @@ type Source = {
   }>;
 };
 
-export const resourceTemplates: [
-  path: string,
-  read: string,
-  name: string,
-  description?: string,
-][] = [
+export const resourceTemplates: [path: string, read: string, name: string][] = [
   ["views/{id}", "view", "Team view"],
   ["workspace-views/{id}", "workspace_view", "Workspace view"],
   ["outcomes/{id}", "get_outcome", "Project"],
@@ -63,49 +55,33 @@ export const resourceTemplates: [
     "outcomes/{id=outcomeId}/initiatives",
     "list_initiatives",
     "Initiatives of a Project",
-    "The first 200 initiatives of a home project, newest first. Withdrawn ones are left out.",
   ],
-  [
-    "initiatives/{id}",
-    "get_initiative",
-    "Initiative",
-    "The name, goal, owner and target date of an initiative.",
-  ],
+  ["initiatives/{id}", "get_initiative", "Initiative"],
   [
     "initiatives/{id=initiativeId}/tasks",
     "list_initiative_tasks",
     "Tasks of an initiative",
-    requiredWork,
   ],
   [
     "initiatives/{id=initiativeId}/outcomes",
     "list_initiative_outcomes",
     "Projects of an initiative",
-    "The first 200 projects linked to an initiative that you can open, newest first.",
   ],
   [
     "outcomes/{id=outcomeId}/milestones",
     "list_milestones",
     "Milestones of a Project",
-    "The first 200 milestones of a project, newest first.",
   ],
-  [
-    "milestones/{id}",
-    "get_milestone",
-    "Milestone",
-    "The name and target date of a milestone.",
-  ],
+  ["milestones/{id}", "get_milestone", "Milestone"],
   [
     "milestones/{id=milestoneId}/tasks",
     "list_milestone_tasks",
     "Tasks of a milestone",
-    requiredWork,
   ],
   [
     "outcomes/{id=outcomeId}/commitments",
     "list_commitments",
     "Commitments of a Project",
-    "The first 200 commitments of a project, newest first, open and settled.",
   ],
   ["tasks", "list_tasks", "Tasks"],
   ["tasks/{id}", "get_task", "Task"],
@@ -204,7 +180,7 @@ function viewReads(client: Client): Reads {
 }
 
 function templatesOf(reads: Reads) {
-  return resourceTemplates.map(([path, read, name, about]) => {
+  return resourceTemplates.map(([path, read, name]) => {
     const found = reads.get(read);
     if (!found) throw new Error(`Nothing reads resolay://${path}.`);
     const args = Array.from(
@@ -215,7 +191,7 @@ function templatesOf(reads: Reads) {
       (key) => key !== formerTeamArgument && !args.includes(key),
     );
     const description = [
-      about,
+      `${name}.`,
       filters.length && `Optional query: ${filters.join(", ")}.`,
       filters.includes("cursor") && "Go on with the nextCursor of the answer.",
     ]
@@ -261,7 +237,7 @@ function argumentsOf(
   values: string[],
   search: string,
 ): unknown {
-  const query = new URLSearchParams(search.replaceAll("+", "%2B"));
+  const query = new URLSearchParams(search);
   const given: Record<string, unknown> = {
     ...(input?.shape.limit && { limit: 200 }),
   };
@@ -273,6 +249,7 @@ function argumentsOf(
       throw refused(`Unknown query name ${name}. ${accepted}`);
     }
     if (query.getAll(name).length > 1) throw refused(`Give ${name} once.`);
+    if (!text) throw refused(`Give ${name} a value.`);
     given[name] = typedValue(input.shape[name], text);
   }
   args.forEach((name, at) => {
@@ -301,7 +278,7 @@ export function registerResources(
     return {
       resourceTemplates: readable.map(({ name, description, uriTemplate }) => ({
         name,
-        ...(description && { description }),
+        description,
         uriTemplate,
         mimeType,
       })),

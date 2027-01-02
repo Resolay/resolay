@@ -253,7 +253,13 @@ test("a query reaches the API as the reading tool sends it", async () => {
     "resolay://tasks?limit=2&statusType=started,completed&rowContext=false",
   ])
     await mcp.readResource({ uri });
-  for (const query of ["limit=true", "limit=1&limit=2", "rowContext=yes"])
+  const wrong = [
+    "limit=true",
+    "limit=1&limit=2",
+    "rowContext=yes",
+    "priority=",
+  ];
+  for (const query of wrong)
     expect(
       await refusalOf(mcp.readResource({ uri: `resolay://tasks?${query}` })),
     ).toMatchObject({ code: -32602 });

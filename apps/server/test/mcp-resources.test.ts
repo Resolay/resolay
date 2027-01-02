@@ -394,6 +394,8 @@ test.each(transports)(
         { ...milestone, taskId: tasks.sign },
       ],
       ["tasks", "list_tasks", {}],
+      ["tasks?q=mail+send", "list_tasks", { q: "mail send" }],
+      ["tasks?q=mail%20send", "list_tasks", { q: "mail send" }],
       ["tasks/{id}", "get_task", { id: tasks.sign }],
       ["tasks/{id}/comments", "list_comments", { taskId: tasks.sign }],
       ["teams", "list_teams", {}],
@@ -427,7 +429,7 @@ test.each(transports)(
     expect(new Set(resourceTemplates.map((each) => each.uriTemplate))).toEqual(
       new Set(
         [
-          ...readable.map(([path]) => path),
+          ...readable.map(([path]) => path.replace(/\?.*/, "")),
           "views/{id}",
           "workspace-views/{id}",
         ].map((path) => `resolay://${path}`),
