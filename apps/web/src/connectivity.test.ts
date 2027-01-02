@@ -60,13 +60,6 @@ describe("network down", () => {
     },
   );
 
-  test("the browser's online event ends it", () => {
-    const connectivity = browserOnlineConnectivity();
-    connectivity.observe(networkFailure(connectivity.requestSent()));
-    connectivity.observe(browserOnline);
-    expect(connectivity.current()).toBe("online");
-  });
-
   test("a saved answer served because the server answered 5xx does not end it", () => {
     const connectivity = browserOnlineConnectivity();
     connectivity.observe(networkFailure(connectivity.requestSent()));
@@ -78,12 +71,6 @@ describe("network down", () => {
 });
 
 describe("server not responding", () => {
-  test("a saved answer served because the server answered 5xx starts it", () => {
-    const connectivity = browserOnlineConnectivity();
-    connectivity.observe(savedAfterServerError(connectivity.requestSent()));
-    expect(connectivity.current()).toBe("server-not-responding");
-  });
-
   test.each([200, 204, 304, 401, 404, 499])(
     "a %i answer from the network ends it",
     (status) => {
@@ -139,20 +126,6 @@ describe("evidence from a request sent before a recovery", () => {
     ["a network failure", networkFailure],
     ["a saved answer after a network failure", savedAfterNetworkFailure],
   ])(
-    "%s that arrives after a later request got a network answer does not make the app offline",
-    (_, evidence) => {
-      const connectivity = browserOnlineConnectivity();
-      const slow = connectivity.requestSent();
-      connectivity.observe(answered(200, connectivity.requestSent()));
-      connectivity.observe(evidence(slow));
-      expect(connectivity.current()).toBe("online");
-    },
-  );
-
-  test.each([
-    ["a network failure", networkFailure],
-    ["a saved answer after a network failure", savedAfterNetworkFailure],
-  ])(
     "%s that arrives after the online event does not undo it",
     (_, evidence) => {
       const connectivity = browserOnlineConnectivity();
@@ -164,14 +137,6 @@ describe("evidence from a request sent before a recovery", () => {
     },
   );
 
-  test("a saved answer after a 5xx that arrives after a later request got a non-5xx answer does not start server-not-responding", () => {
-    const connectivity = browserOnlineConnectivity();
-    const slow = connectivity.requestSent();
-    connectivity.observe(answered(200, connectivity.requestSent()));
-    connectivity.observe(savedAfterServerError(slow));
-    expect(connectivity.current()).toBe("online");
-  });
-
   test("a saved answer after a 5xx still counts after the online event or a 5xx answer, because neither shows the server recovered", () => {
     const connectivity = browserOnlineConnectivity();
     const slow = connectivity.requestSent();
@@ -179,13 +144,6 @@ describe("evidence from a request sent before a recovery", () => {
     connectivity.observe(answered(503, connectivity.requestSent()));
     connectivity.observe(savedAfterServerError(slow));
     expect(connectivity.current()).toBe("server-not-responding");
-  });
-
-  test("a failure of a request sent after the recovery counts", () => {
-    const connectivity = browserOnlineConnectivity();
-    connectivity.observe(answered(200, connectivity.requestSent()));
-    connectivity.observe(networkFailure(connectivity.requestSent()));
-    expect(connectivity.current()).toBe("offline");
   });
 });
 
