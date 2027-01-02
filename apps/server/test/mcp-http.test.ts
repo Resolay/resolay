@@ -1616,6 +1616,15 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
         accept: 'text/event-stream; profile=="v1, application/json, v2"',
       },
       {
+        reason:
+          "a malformed parameter value with an escaped quote before an apparent media range",
+        accept: 'text/event-stream; profile=="v1\\", application/json, v2"',
+      },
+      {
+        reason: "a control character in a quoted parameter",
+        accept: 'application/json; profile="v1\u007f", text/event-stream',
+      },
+      {
         reason: "a type token containing whitespace",
         accept: "application/ json, text/event-stream",
       },
