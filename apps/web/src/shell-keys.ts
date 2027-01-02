@@ -21,24 +21,34 @@ export type ShellKey =
   | "layout"
   | TaskKey;
 
-const goToDestinations = {
-  i: "inbox",
-  m: "myTasks",
-  a: "active",
-  b: "backlog",
-  p: "projects",
-  s: "settings",
-} as const;
-
 export type GoToDestination =
-  (typeof goToDestinations)[keyof typeof goToDestinations];
+  | "inbox"
+  | "myTasks"
+  | "active"
+  | "backlog"
+  | "projects"
+  | "settings";
+
+const goToDestinations = new Map<string, GoToDestination>([
+  ["i", "inbox"],
+  ["m", "myTasks"],
+  ["p", "projects"],
+  ["s", "settings"],
+]);
+const teamDestinations = new Map<string, GoToDestination>([
+  ["a", "active"],
+  ["b", "backlog"],
+]);
 
 export type GoToChordResult =
   | { kind: "ignored"; state: number | null }
   | { kind: "started"; state: number }
   | { kind: "completed"; state: null; destination: GoToDestination | null };
 
-const singleKeyActions: Partial<Record<string, ShellKey>> = {
+type Shortcuts = Partial<Record<string, ShellKey>>;
+
+const singleKeyActions: Shortcuts = {
+  "?": "shortcutHelp",
   c: "createTask",
   s: "status",
   p: "priority",
@@ -51,10 +61,30 @@ const singleKeyActions: Partial<Record<string, ShellKey>> = {
   " ": "peek",
 };
 
-const shiftActions: Partial<Record<string, ShellKey>> = {
+const shiftActions: Shortcuts = {
+  "?": "shortcutHelp",
   d: "due",
   p: "project",
   v: "display",
+};
+
+const commandActions: Shortcuts = {
+  k: "commandMenu",
+  b: "layout",
+  ".": "copyIdentifier",
+};
+
+const shiftCommandActions: Shortcuts = {
+  m: "move",
+  ",": "copyLink",
+  "<": "copyLink",
+  ".": "copyBranch",
+  ">": "copyBranch",
+};
+
+const shiftCommandCodes: Shortcuts = {
+  Comma: "copyLink",
+  Period: "copyBranch",
 };
 
 export type KeyPress = Pick<
@@ -90,6 +120,15 @@ export function composing(
   return event.isComposing || event.keyCode === 229;
 }
 
+function unavailable(event: KeyPress, scope?: Element): boolean {
+  return (
+    event.defaultPrevented ||
+    composing(event) ||
+    event.altKey ||
+    insideKeyOwner(event.target, scope)
+  );
+}
+
 export function goToChordOf(
   event: KeyPress,
   state: number | null,
@@ -103,31 +142,16 @@ export function goToChordOf(
     state,
   });
   if (event.repeat) return ignored(current);
-  if (
-    event.defaultPrevented ||
-    composing(event) ||
-    event.altKey ||
-    event.shiftKey ||
-    event.metaKey ||
-    event.ctrlKey ||
-    insideKeyOwner(event.target)
-  )
+  if (unavailable(event) || event.shiftKey || event.metaKey || event.ctrlKey)
     return ignored(null);
   if (current !== null) {
     if (!singleKeys()) return ignored(null);
     const key = event.key.toLowerCase();
-    const destination = Object.hasOwn(goToDestinations, key)
-      ? goToDestinations[key as keyof typeof goToDestinations]
-      : null;
-    return {
-      kind: "completed",
-      state: null,
-      destination:
-        (destination === "active" || destination === "backlog") &&
-        !teamAvailable
-          ? null
-          : destination,
-    };
+    const destination =
+      goToDestinations.get(key) ??
+      (teamAvailable ? teamDestinations.get(key) : null) ??
+      null;
+    return { kind: "completed", state: null, destination };
   }
   return event.key.toLowerCase() === "g" && singleKeys()
     ? { kind: "started", state: now + 1000 }
@@ -155,35 +179,17 @@ export function shellKeyOf(
   scope?: Element,
 ): ShellKey | null {
   if (
-    event.defaultPrevented ||
     event.repeat ||
-    composing(event) ||
-    event.altKey ||
-    insideKeyOwner(event.target, scope)
-  ) {
+    (event.metaKey && event.ctrlKey) ||
+    unavailable(event, scope)
+  )
     return null;
-  }
-  if (event.key === "?" && !event.metaKey && !event.ctrlKey) {
-    return singleKeys() ? "shortcutHelp" : null;
-  }
   const key = event.key.toLowerCase();
-  if (event.metaKey && event.ctrlKey) return null;
   if (event.metaKey || event.ctrlKey) {
-    if (event.shiftKey) {
-      if (key === "m") return "move";
-      if (key === "," || key === "<") return "copyLink";
-      if (key === "." || key === ">") return "copyBranch";
-      if (!/\p{L}/u.test(key)) {
-        if (event.code === "Comma") return "copyLink";
-        if (event.code === "Period") return "copyBranch";
-      }
-    } else {
-      if (key === "k") return "commandMenu";
-      if (key === "b") return "layout";
-      if (key === ".") return "copyIdentifier";
-    }
-    return null;
+    if (!event.shiftKey) return commandActions[key] ?? null;
+    const code = /\p{L}/u.test(key) ? "" : (event.code ?? "");
+    return shiftCommandActions[key] ?? shiftCommandCodes[code] ?? null;
   }
-  if (event.shiftKey) return singleKeys() ? (shiftActions[key] ?? null) : null;
-  return singleKeys() ? (singleKeyActions[key] ?? null) : null;
+  const actions = event.shiftKey ? shiftActions : singleKeyActions;
+  return singleKeys() ? (actions[key] ?? null) : null;
 }
