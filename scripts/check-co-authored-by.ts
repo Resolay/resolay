@@ -3,8 +3,7 @@ import { execFileSync } from "node:child_process";
 const coAuthoredByLine = /^\s*co-authored-by:/i;
 const commitSha = /^[0-9a-f]{7,64}$/i;
 const pullNumberPattern = /^\d+$/;
-const mergeGroupPrPattern = /\bpr-(\d+)-/g;
-const commitSubjectPrPattern = /(?:Merge pull request #(\d+)\b|\(#(\d+)\))/g;
+const mergeGroupPrPattern = /\bpr-(\d+)-/;
 
 function readCommits(baseSha: string, headSha: string) {
   if (!commitSha.test(baseSha) || !commitSha.test(headSha)) {
@@ -24,21 +23,54 @@ function readCommits(baseSha: string, headSha: string) {
   });
 }
 
-function mergeGroupPullNumbers(
-  headRef: string,
-  commits: readonly { msg: string }[],
-): string[] {
-  const numbers = new Set<string>();
-  for (const [, pr] of headRef.matchAll(mergeGroupPrPattern))
-    if (pr) numbers.add(pr);
-  for (const { msg } of commits) {
-    const subject = msg.split(/\r?\n/, 1)[0] ?? "";
-    for (const [, a, b] of subject.matchAll(commitSubjectPrPattern)) {
-      const pr = a ?? b;
-      if (pr) numbers.add(pr);
+function requiredEnv(env: NodeJS.ProcessEnv, name: string): string {
+  const value = env[name];
+  if (!value) throw new Error(`Missing required environment variable: ${name}`);
+  return value;
+}
+
+function resolvePullNumber(
+  event: "pull_request" | "merge_group",
+  env: NodeJS.ProcessEnv,
+): string {
+  if (event === "pull_request") {
+    const pr = requiredEnv(env, "PR_NUMBER");
+    if (!pullNumberPattern.test(pr)) {
+      throw new Error(`Invalid pull request number: ${JSON.stringify(pr)}`);
     }
+    return pr;
   }
-  return [...numbers];
+  const headRef = requiredEnv(env, "MERGE_GROUP_HEAD_REF");
+  const match = mergeGroupPrPattern.exec(headRef);
+  if (!match?.[1]) {
+    throw new Error(
+      `Cannot extract pull request number from MERGE_GROUP_HEAD_REF: ${JSON.stringify(headRef)}`,
+    );
+  }
+  return match[1];
+}
+
+async function fetchPullBody(
+  apiUrl: string,
+  repo: string,
+  token: string,
+  pr: string,
+): Promise<string> {
+  const res = await fetch(`${apiUrl}/repos/${repo}/pulls/${pr}`, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+    },
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to fetch pull request #${pr}: HTTP ${res.status}`);
+  }
+  const { body } = (await res.json()) as { body?: unknown };
+  if (body != null && typeof body !== "string") {
+    throw new Error(`Unexpected body type for pull request #${pr}`);
+  }
+  return body ?? "";
 }
 
 async function main(): Promise<void> {
@@ -59,44 +91,13 @@ async function main(): Promise<void> {
     /\/$/,
     "",
   );
-  const repo = env.GITHUB_REPOSITORY ?? "";
-  const token = env.GITHUB_TOKEN ?? "";
-  const fetchPullBody = async (pr: string): Promise<string> => {
-    if (!pullNumberPattern.test(pr)) {
-      throw new Error(`Invalid pull request number: ${JSON.stringify(pr)}`);
-    }
-    const res = await fetch(`${apiUrl}/repos/${repo}/pulls/${pr}`, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-      },
-    });
-    if (!res.ok) {
-      throw new Error(
-        `Failed to fetch pull request #${pr}: HTTP ${res.status}`,
-      );
-    }
-    const { body } = (await res.json()) as { body?: unknown };
-    if (body != null && typeof body !== "string") {
-      throw new Error(`Unexpected body type for pull request #${pr}`);
-    }
-    return body ?? "";
-  };
-
-  if (event === "pull_request") {
-    const pr = env.PR_NUMBER ?? "";
-    const body =
-      token && repo && pr ? await fetchPullBody(pr) : (env.PR_BODY ?? "");
-    check(pr ? `pull request #${pr} body` : "pull request body", body);
-  } else if (token && repo) {
-    for (const pr of mergeGroupPullNumbers(
-      env.MERGE_GROUP_HEAD_REF ?? "",
-      commits,
-    )) {
-      check(`pull request #${pr} body`, await fetchPullBody(pr));
-    }
-  }
+  const repo = requiredEnv(env, "GITHUB_REPOSITORY");
+  const token = requiredEnv(env, "GITHUB_TOKEN");
+  const pr = resolvePullNumber(event, env);
+  check(
+    `pull request #${pr} body`,
+    await fetchPullBody(apiUrl, repo, token, pr),
+  );
 
   if (violations.length === 0) return;
   process.stderr.write(

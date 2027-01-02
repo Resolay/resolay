@@ -25,6 +25,7 @@ jobs:
     permissions:
       contents: read
       packages: read
+      pull-requests: read
 
   publish:
     if: ${{ !cancelled() && (needs.ci.result == 'success' || needs.full.result == 'success') }}
