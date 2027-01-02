@@ -65,6 +65,8 @@ const allowedLabels: Record<string, readonly string[]> = {
     "The task may leave its project if the destination team does not participate.",
     "The task leaves the project .",
   ],
+  "/saved-view.ts": ["Project"],
+  "/task-list.ts": ["No project"],
   "/task-undo.ts": ["project"],
   "/ui/task-filters.tsx": ["Project", "No project"],
   "/ui/task-key-menu.tsx": [

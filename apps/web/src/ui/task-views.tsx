@@ -1636,7 +1636,10 @@ export function TaskBoard({
           <div ref={lanesRef} className="flex w-max items-start gap-3">
             {shown.map((group) => {
               const dragCard =
-                group.heading?.kind === "holder" ? null : onCardDrag;
+                group.heading?.kind === "holder" ||
+                group.heading?.kind === "outcome"
+                  ? null
+                  : onCardDrag;
               const label =
                 group.heading === null ? "" : headingLabel(group.heading);
               const start = group.heading && startOf(group.heading);

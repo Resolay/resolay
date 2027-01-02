@@ -1,13 +1,17 @@
 import {
+  archiveOutcomeRoute,
+  createOutcomeRoute,
   createProjectRoute,
   createTaskRoute,
   createWorkspaceViewRoute,
   getTaskRoute,
   getWorkspaceViewRoute,
   listStatusesRoute,
+  type OutcomeId,
   type Project,
   type StatusType,
   type Task,
+  updateOutcomeRoute,
   updateTaskRoute,
   updateWorkspaceViewRoute,
   ViewId,
@@ -509,25 +513,181 @@ test("a grouping by project stays for the others and with a new order", async ({
   }
 });
 
-test("a grouping chosen while another one replaces a grouping by project stays unsaved", async ({
+for (const [title, shared, first, then, left, group, saved] of [
+  ["from", byProject, "Team", "Status type", "team", "statusType", {}],
+  [
+    "to",
+    { taskGrouping: "team" },
+    "Priority",
+    "Project",
+    "priority",
+    "project",
+    byProject,
+  ],
+] as const)
+  test(`a grouping chosen on the way ${title} project while another one saves stays unsaved`, async ({
+    page,
+  }) => {
+    const { id, stored } = await openGrouped(page, shared);
+    await grouping(page, first).click();
+    const save = await holdNextSave(page, id);
+    await button(page, "Save").click();
+    await save.asked;
+    await grouping(page, then).click();
+    await expect(page).toHaveURL(`/views/${id}?group=${group}`);
+    save.release();
+    await expect(button(page, "Save")).toBeEnabled();
+    await expect(page).toHaveURL(`/views/${id}?group=${group}`);
+    expect((await stored()).display).toMatchObject({ taskGrouping: left });
+    await button(page, "Save").click();
+    await expect(button(page, "Save")).toHaveCount(0);
+    const { display } = await stored();
+    expect(display).toMatchObject({ taskGrouping: group, ...saved });
+    expect(display.groupByProject).toBe(saved === byProject || undefined);
+  });
+
+async function seedProjects(titles: string[], links: [string, number[]][]) {
+  const seeded = await seed(titles, []);
+  const { api, team, tasks } = seeded;
+  const ids: OutcomeId[] = [];
+  for (const [name, members] of links) {
+    const { id } = await api.request(createOutcomeRoute, {
+      body: { name, leadTeamId: team.id },
+    });
+    ids.push(id);
+    for (const at of members)
+      await api.request(updateTaskRoute, {
+        params: { ref: `${tasks[at]?.identifier}` },
+        body: { outcomeId: id },
+      });
+  }
+  return { ...seeded, ids };
+}
+
+test("a view groups by project in List and Board and follows a new name", async ({
   page,
 }) => {
-  const { id, stored } = await openGrouped(page, byProject);
-  await grouping(page, "Team").click();
-  const save = await holdNextSave(page, id);
-  await button(page, "Save").click();
-  await save.asked;
-  await grouping(page, "Status type").click();
-  await expect(page).toHaveURL(`/views/${id}?group=statusType`);
-  save.release();
-  await expect(button(page, "Save")).toBeEnabled();
-  await expect(page).toHaveURL(`/views/${id}?group=statusType`);
-  expect((await stored()).display).toMatchObject({ taskGrouping: "team" });
+  const { api, reader, view, ids } = await seedProjects(
+    ["Loose", "Beacon old", "Anchor only", "Beacon new"],
+    [
+      ["Beacon", [1, 3]],
+      ["Anchor", [2]],
+      ["Empty", []],
+    ],
+  );
+  const [beacon, anchor] = ids.map((id) => ({ id }));
+  if (!beacon || !anchor) throw new Error("The projects are missing.");
+  await api.request(archiveOutcomeRoute, { params: anchor });
+  const { id } = await view({ viewOrdering: "dateCreated" });
+  await page.clock.install();
+  await page.setViewportSize({ width: 390, height: 800 });
+  await openSignedIn(page, reader.api, `/views/${id}`);
+  await grouping(page, "Project").click();
+  for (const layout of ["List", "Board"]) {
+    await page.getByRole("link", { name: layout, exact: true }).click();
+    await expect(headings(page)).toHaveText([
+      /^Anchor\s*1$/,
+      /^Beacon\s*2$/,
+      /^No project\s*1$/,
+    ]);
+    await shows(page, "Anchor only", "Beacon new", "Beacon old", "Loose");
+    expect(
+      await page.evaluate(
+        () =>
+          document.documentElement.scrollWidth <=
+          document.documentElement.clientWidth,
+      ),
+    ).toBe(true);
+  }
+  await expect(page.locator('[draggable="true"]')).toHaveCount(0);
+  await api.request(updateOutcomeRoute, {
+    params: beacon,
+    headers: {},
+    body: { name: "Zenith" },
+  });
+  await page.clock.fastForward(30_000);
+  await expect(headings(page)).toHaveText([
+    /^Anchor/,
+    /^Zenith/,
+    /^No project/,
+  ]);
+});
+
+test("a grouping by project waits for the names and offers another try", async ({
+  page,
+}) => {
+  const { reader, view } = await seedProjects(["Lantern"], [["Beacon", [0]]]);
+  const { id } = await view({ layout: "list", ...byProject });
+  const names = "**/api/v1/outcomes?*archived=true*";
+  await page.route(names, (route) => route.fulfill({ status: 403 }));
+  await openSignedIn(page, reader.api, `/views/${id}`);
+  await expect(button(page, "Try again")).toBeVisible();
+  await expect(rows(page)).toHaveCount(0);
+  await page.unroute(names);
+  await button(page, "Try again").click();
+  await expect(headings(page)).toHaveText([/^Beacon/]);
+});
+
+test("a grouping by project pages, is saved and copied, and a person returns to it", async ({
+  page,
+}) => {
+  const titles = Array.from({ length: 51 }, (_, at) => `Page ${at}`);
+  const { reader, view } = await seedProjects(titles, [
+    ["Anchor", [0]],
+    ["Beacon", [50]],
+  ]);
+  const { id } = await view({
+    layout: "list",
+    taskGrouping: "team",
+    viewOrdering: "dateCreated",
+  });
+  const stored = (at = id) =>
+    reader.api.request(getWorkspaceViewRoute, { params: { id: at } });
+  await openSignedIn(page, reader.api, `/views/${id}`);
+  await grouping(page, "Project").click();
+  await expect(headings(page)).toHaveText([
+    /^Beacon\s*Loaded 1$/,
+    /^No project\s*Loaded 49$/,
+  ]);
+  await button(page, "Load more").click();
+  const all = [/^Anchor\s*1$/, /^Beacon\s*1$/, /^No project\s*49$/];
+  await expect(headings(page)).toHaveText(all);
+  await expect(rows(page).first()).toBeFocused();
   await button(page, "Save").click();
   await expect(button(page, "Save")).toHaveCount(0);
-  const { display } = await stored();
-  expect(display).toMatchObject({ taskGrouping: "statusType" });
-  expect(display).not.toHaveProperty("groupByProject");
+  await page.reload();
+  await expect(headings(page)).toHaveText([/^Beacon/, /^No project/]);
+  await expect(grouping(page, "Project")).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  expect(await stored()).toMatchObject({
+    display: byProject,
+    personalDisplay: {},
+  });
+
+  await grouping(page, "Team").click();
+  await button(page, "Reset").click();
+  await expect(headings(page)).toHaveText([/^Beacon/, /^No project/]);
+  await grouping(page, "Team").click();
+  await button(page, "Save for me").click();
+  await expect(button(page, "Save for me")).toHaveCount(0);
+  expect((await stored()).personalDisplay).toEqual({ taskGrouping: "team" });
+  await grouping(page, "Project").click();
+  await button(page, "Save for me").click();
+  await expect(button(page, "Save for me")).toHaveCount(0);
+  await expect(headings(page)).toHaveText([/^Beacon/, /^No project/]);
+  expect(await stored()).toMatchObject({ version: 2, personalDisplay: {} });
+
+  await button(page, "Save as new view").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox", { name: "Name" }).fill("By project");
+  await dialog.getByRole("button", { name: "Save as new view" }).click();
+  await expect(page.getByRole("heading", { name: "By project" })).toBeVisible();
+  await expect(headings(page)).toHaveText([/^Beacon/, /^No project/]);
+  const copy = ViewId.parse(new URL(page.url()).pathname.split("/").at(-1));
+  expect(copy).not.toBe(id);
+  expect((await stored(copy)).display).toMatchObject(byProject);
 });
 
 async function chooseCompleted(page: Page, name: "All" | "None") {
