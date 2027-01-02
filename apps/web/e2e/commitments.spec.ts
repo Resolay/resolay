@@ -3,6 +3,9 @@ import {
   createCommitmentRoute,
   createOutcomeRoute,
   listCommitmentsRoute,
+  type ProblemSlug,
+  problemCatalog,
+  problemType,
   settleCommitmentRoute,
 } from "@resolay/schema";
 import { idempotencyKey } from "@resolay/sdk";
@@ -34,6 +37,30 @@ async function projectFixture() {
   const path = `/project/${project.id}`;
   return { api, team, params, headers, list, write, path };
 }
+
+const lose = (page: Page) =>
+  page.route(
+    "**/commitments",
+    async (route) => {
+      await route.fetch();
+      await route.abort("connectionreset");
+    },
+    { times: 1 },
+  );
+
+const refuse = (page: Page, url: string, slug: ProblemSlug) =>
+  page.route(
+    url,
+    (route) => {
+      const { status, title } = problemCatalog[slug];
+      return route.fulfill({
+        status,
+        contentType: "application/problem+json",
+        json: { type: problemType(slug), title, status },
+      });
+    },
+    { times: 1 },
+  );
 
 const section = (page: Page) =>
   page.getByRole("region", { name: "Commitments" });
@@ -143,14 +170,7 @@ test("shows commitments to a person who can only read", async ({ page }) => {
 
 test("warns again after a reload about an earlier save", async ({ page }) => {
   const { api, path } = await projectFixture();
-  await page.route(
-    "**/commitments",
-    async (route) => {
-      await route.fetch();
-      await route.abort("connectionreset");
-    },
-    { times: 1 },
-  );
+  await lose(page);
   await openWithoutChanges(page, api, path);
   await button(page, "Write commitment").click();
   const own = field(page, "Commitment");
@@ -161,10 +181,50 @@ test("warns again after a reload about an earlier save", async ({ page }) => {
   const alert = dialog.getByRole("alert");
   await expect(alert).toContainText("unclear whether");
   await own.fill("Keep the port open all year.");
+  await expect(alert).toContainText("unclear whether");
+  await expect(alert.getByRole("listitem")).toHaveCount(0);
   await submit.click();
   await expect(alert.getByRole("listitem")).toHaveText("Keep the port open.");
   await page.reload();
   await button(page, "Write commitment").click();
   await expect(alert).toContainText("Your earlier save may be in this list");
   await expect(alert.getByRole("listitem")).toHaveText("Keep the port open.");
+  await lose(page);
+  await submit.click();
+  await expect(alert).toContainText(
+    "unclear whether your commitment was saved",
+  );
+  await expect(alert.getByRole("listitem")).toHaveCount(0);
+  for (const slug of ["planning-suspended", "rate-limited"] as const) {
+    await refuse(page, "**/commitments", slug);
+    await submit.click();
+    await expect(alert).toHaveText(problemCatalog[slug].title);
+  }
+  await refuse(page, "**/commitments", "not-found");
+  await submit.click();
+  await expect(alert).toHaveText("The project is no longer available.");
+});
+
+test("shows why a changed settlement failed after a lost one", async ({
+  page,
+}) => {
+  const { api, write, path } = await projectFixture();
+  await write("Keep the port open.");
+  const settle = "**/commitments/*/settle";
+  await page.route(settle, (route) => route.abort("connectionreset"), {
+    times: 1,
+  });
+  await openWithoutChanges(page, api, path);
+  await button(page, "Settle").click();
+  const own = field(page, "How it ended and why");
+  await own.fill("We stopped.");
+  await button(page, "Settle commitment").click();
+  const alert = page.getByRole("dialog").getByRole("alert");
+  await expect(alert).toContainText(
+    "unclear whether your settlement was saved",
+  );
+  await own.fill("We stopped for good.");
+  await refuse(page, settle, "rate-limited");
+  await button(page, "Settle commitment").click();
+  await expect(alert).toHaveText("Too many requests");
 });

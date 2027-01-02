@@ -160,30 +160,34 @@ function CommitmentDialog({
       keep({ ...sent, key: undefined, tag: latest ? tagIn(latest) : sent.tag });
     },
   });
-  const settled = target !== undefined && target.settlement !== null;
+  const settled = typeof target?.settlement === "string";
   const stopped = !draft.key && (!editable || settled);
   const moved = !id && isProblem(save.error, "precondition-failed");
-  const warns = !id && draft.unclear;
+  const warns = !id && draft.unclear && (save.isIdle || moved);
+  const whyRefused = () => {
+    const archived = `The project is archived${unclear ? "" : ", so nothing was saved"}.`;
+    const refused =
+      refusal(save.error, "project", unclear) ??
+      (editable || draft.key ? undefined : archived);
+    if (!refused || isProblem(save.error, "not-found")) return refused;
+    return `${refused} ${warns ? "Your earlier save may be in this list. " : ""}Your draft is kept.`;
+  };
+  const whyUnsaved = () => {
+    if (warns)
+      return "Your earlier save may be in this list. Your draft is kept. Save again only if it is not.";
+    if (moved)
+      return "The commitments of this project changed, so yours was not saved. Your draft is kept. Look at the current ones, then save again.";
+    const lost = draft.key || (save.error && unconfirmed(save.error));
+    if (!lost || isProblem(save.error, "planning-suspended")) return undefined;
+    return `It’s unclear whether your ${id ? "settlement" : "commitment"} was saved. Your draft is kept, and saving it again unchanged does not ${id ? "apply" : "create"} it twice.`;
+  };
   const explain = () => {
     if (save.isPending) return undefined;
     if (settled && !draft.key)
       return unclear
         ? "This commitment is settled, maybe by your earlier save. Your draft is kept."
         : "This commitment was settled meanwhile, so your text was not saved. Your draft is kept.";
-    const archived = `The project is archived${unclear ? "" : ", so nothing was saved"}.`;
-    const refused =
-      refusal(save.error, "project", unclear) ??
-      (editable || draft.key ? undefined : archived);
-    if (isProblem(save.error, "not-found")) return refused;
-    if (refused)
-      return `${refused} ${warns ? "Your earlier save may be in this list. " : ""}Your draft is kept.`;
-    if (warns)
-      return "Your earlier save may be in this list. Your draft is kept. Save again only if it is not.";
-    if (moved)
-      return "The commitments of this project changed, so yours was not saved. Your draft is kept. Look at the current ones, then save again.";
-    if (!unclear || isProblem(save.error, "planning-suspended"))
-      return undefined;
-    return `It’s unclear whether your ${id ? "settlement" : "commitment"} was saved. Your draft is kept, and saving it again unchanged does not ${id ? "apply" : "create"} it twice.`;
+    return whyRefused() ?? whyUnsaved();
   };
   const explanation = explain();
   const submit = () => {
