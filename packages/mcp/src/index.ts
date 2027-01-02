@@ -1158,7 +1158,7 @@ export function createMcpServer(
     "save_view",
     {
       description:
-        "Create a view of a team's tasks, or update the one named by `id` with the `version` you last read. To create, supply `teamId` and `name`. A new view is yours alone unless `shared` is true. An update changes only the fields you pass, and replaces `filter` and `display` whole. `teamId`, `viewType` and `timeZone` are only for a new view. For people only, pass `personalDisplay` alone to change your own display.",
+        "Create a view of a team's tasks, or update the one named by `id` with the `version` you last read. To create, supply `teamId` and `name`. A new view is yours alone unless `shared` is true. An update changes only the fields you pass, and replaces `filter` and `display` whole. `teamId`, `viewType` and `timeZone` are only for a new view. For people only, pass `personalDisplay`, alone or with other fields, to change your own display.",
       inputSchema: z
         .strictObject({
           ...savedViewFields,
@@ -1184,7 +1184,7 @@ export function createMcpServer(
     "save_workspace_view",
     {
       description:
-        "Create a personal view across your teams, or update the one named by `id` with the `version` you last read. To create, supply `name`. An update changes only the fields you pass: `filter` adds or replaces the conditions it names, `removeFields` removes conditions, and `display` is replaced whole. `viewType` and `timeZone` are only for a new view. Sharing a view, or changing a shared one, is refused here. For people only, pass `personalDisplay` alone to change your own display.",
+        "Create a personal view across your teams, or update the one named by `id` with the `version` you last read. To create, supply `name`. An update changes only the fields you pass: `filter` adds or replaces the conditions it names, `removeFields` removes conditions, and `display` is replaced whole. `viewType` and `timeZone` are only for a new view. Sharing a view, or changing a shared one, is refused here. For people only, pass `personalDisplay`, alone or with other fields, to change your own display.",
       inputSchema: z
         .strictObject({
           ...savedViewFields,

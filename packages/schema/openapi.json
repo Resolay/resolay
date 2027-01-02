@@ -10852,7 +10852,7 @@
           }
         },
         "additionalProperties": false,
-        "description": "Send personalDisplay alone to change your choices ({} resets them), or replace any other fields in full."
+        "description": "Send personalDisplay to change your choices ({} resets them). Any other fields are replaced in full. A request with both saves everything or nothing."
       },
       "Favorite": {
         "type": "object",

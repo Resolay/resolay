@@ -209,7 +209,7 @@ export const UpdateView = writable
   .extend({ personalDisplay: personalDisplay.optional() })
   .openapi("UpdateView", {
     description:
-      "Send personalDisplay alone to change your choices ({} resets them), or replace any other fields in full.",
+      "Send personalDisplay to change your choices ({} resets them). Any other fields are replaced in full. A request with both saves everything or nothing.",
   });
 export type UpdateView = z.infer<typeof UpdateView>;
 

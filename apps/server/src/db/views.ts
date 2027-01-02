@@ -263,7 +263,11 @@ const orderOf = (d: Display) =>
       ? "finished"
       : d.orderByTimeInStatus || d.viewOrdering;
 
-function choices(view: View, changes: Display = {}, next: Display = {}) {
+function choices(
+  view: { display: Display },
+  changes: Display = {},
+  next: Display = {},
+) {
   if (!Object.keys(changes).length) return {};
   const base = { orderReversed: false, ...optionalDefaults, ...view.display };
   function apply(choice: Display, same: boolean) {
@@ -439,13 +443,11 @@ export async function updateView(
   const held = await holdView(tx, authenticated, id, scope, patch.filter);
   if (!held) return notFound;
   const { caller, row, isMember, isOwn, unknown } = held;
-  if (
-    personalDisplay &&
-    (caller.actor.kind !== "human" || Object.keys(patch).length || removeFields)
-  )
-    return forbidden;
+  if (personalDisplay && caller.actor.kind !== "human") return forbidden;
+  const personalOnly =
+    personalDisplay && !Object.keys(patch).length && !removeFields;
   const { shared = row.shared } = patch;
-  if (!personalDisplay && (row.shared || shared) && !isMember) return forbidden;
+  if (!personalOnly && (row.shared || shared) && !isMember) return forbidden;
   if (shared !== row.shared && !isOwn) return forbidden;
   const { version } = row;
   if (expectedVersion !== null && expectedVersion !== version)
@@ -473,7 +475,8 @@ export async function updateView(
     const userId = caller.actor.id;
     const key = ownDisplay(id, userId);
     const [old] = await tx.delete(viewDisplay).where(key).returning();
-    const preferences = choices(before, personalDisplay, old?.preferences);
+    const next = { display: patch.display ?? before.display };
+    const preferences = choices(next, personalDisplay, old?.preferences);
     if (Object.keys(preferences).length)
       await tx.insert(viewDisplay).values({ viewId: id, userId, preferences });
   }

@@ -408,23 +408,18 @@ function useWorkspaceWrite(id: ViewId | undefined) {
   return useMutation({
     mutationFn: async ({
       body,
-      mine,
       version,
     }: {
       body?: UpdateWorkspaceView | undefined;
-      mine?: UpdateWorkspaceView["personalDisplay"];
       version: number;
       savedDraft?: string | undefined;
       entry?: string | undefined;
     }) => {
       const params = { id: ViewId.parse(id) };
       const headers = { "if-match": `"${version}"` };
-      const update = (body: UpdateWorkspaceView) =>
-        api.request(updateWorkspaceViewRoute, { params, headers, body });
-      if (!body)
-        return api.request(deleteWorkspaceViewRoute, { params, headers });
-      if (mine) await update({ personalDisplay: mine });
-      return update(body);
+      return body
+        ? api.request(updateWorkspaceViewRoute, { params, headers, body })
+        : api.request(deleteWorkspaceViewRoute, { params, headers });
     },
     onSuccess: async (saved, { savedDraft }) => {
       if (saved) {
@@ -654,24 +649,24 @@ function WorkspaceFilters({
     const filtered = !!(changes?.filter.length || changes?.removeFields.length);
     const order = ordered ? workspaceOrderOf(display) : undefined;
     const sharedAlready = displaySort(display) === displaySort(sharedDisplay);
-    const mine = !forEveryone || sharedAlready ? order : undefined;
-    const patch = {
+    const body = {
       ...(draft &&
         filtered && {
           filter: draft.filter,
           removeFields: draft.removeFields,
         }),
+      ...(order && { personalDisplay: order }),
       ...(order &&
-        !mine && {
+        forEveryone &&
+        !sharedAlready && {
           display: {
             ...view.display,
             ...order,
           } as UpdateWorkspaceView["display"],
         }),
     };
-    const alone = !Object.keys(patch).length;
-    const body = alone ? mine && { personalDisplay: mine } : patch;
-    if (!body) return void go({ ...search, draft: undefined }, true);
+    if (!Object.keys(body).length)
+      return void go({ ...search, draft: undefined }, true);
     const session = currentSession();
     const { pathname, state } = router.latestLocation;
     const entry = state.__TSR_key;
@@ -679,7 +674,6 @@ function WorkspaceFilters({
     write.mutate(
       {
         body,
-        mine: alone ? undefined : mine,
         version: view.version,
         savedDraft,
         entry,
