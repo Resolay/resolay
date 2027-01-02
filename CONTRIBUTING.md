@@ -74,6 +74,7 @@ To work on the web app with hot reload, start the server on port 3000 with `RESO
 - Return early for guard conditions, combine branches that do the same work, and remove fallbacks that validated inputs cannot reach.
 - Validate `unknown` inputs at the boundary and use discriminated unions to require the fields each variant needs. For decisions that must handle every variant, ensure a missing variant causes a type error. Use partial projections when omitted cases have a defined meaning.
 - In a refactor, preserve observable behavior and existing test assertions.
+- Do not add a file to the complexity exemptions in `biome.json`. Remove a file from them when its functions meet the limit.
 
 ## Checks that CI runs
 
@@ -83,6 +84,7 @@ To work on the web app with hot reload, start the server on port 3000 with `RESO
 | --------------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | Lint and format       | `pnpm lint`                                                                       | Biome reports a lint or format problem. `pnpm format` fixes most of them.                                   |
 | Comment lint          | `pnpm lint`                                                                       | A source file has a comment. Express the intent in names, types, or tests instead.                          |
+| Co-authored-by        | CI only (pull requests and merge queue)                                           | A commit message or pull request body has a `Co-authored-by:` line.                                         |
 | Types                 | `pnpm typecheck`                                                                  | TypeScript reports an error.                                                                                |
 | Tests                 | `pnpm test`                                                                       | A Vitest test fails.                                                                                        |
 | OpenAPI drift         | `pnpm --filter @resolay/schema openapi`                                           | The command changes `packages/schema/openapi.json`. Commit the regenerated file.                            |
@@ -91,7 +93,7 @@ To work on the web app with hot reload, start the server on port 3000 with `RESO
 | Migration drift       | `pnpm --filter @resolay/server db:generate`                                       | The command writes a new migration into `apps/server/drizzle`. Commit the generated migration.              |
 | Migration impact      | `pnpm test`                                                                       | A migration lacks its valid [impact file](#migration-impact) or exceeds it, or a file has no migration.     |
 | Documentation         | `pnpm docs:build`                                                                 | VitePress cannot build `docs/`, or a page links to a page that does not exist.                              |
-| Browser tests         | `scripts/e2e.sh`                                                                  | A Playwright test fails in Chromium.                                                                        |
+| Browser tests         | `scripts/e2e.sh --test-list=e2e/pull-request.txt`                                 | A Playwright test fails in Chromium.                                                                        |
 | Image and agent tests | `scripts/compose-smoke.sh`, `scripts/agent-e2e.sh`, and `scripts/agent-outage.sh` | The image does not build, the compose stack does not become ready, or an agent run against the stack fails. |
 | Upgrade test          | `scripts/upgrade-test.sh`, as [TESTING.md](TESTING.md#upgrade-test) describes     | Data, a session or a token fails after the upgrade, or the newest release fails on the updated database.    |
 
@@ -99,7 +101,8 @@ To work on the web app with hot reload, start the server on port 3000 with `RESO
 
 [`.github/workflows/full.yml`](.github/workflows/full.yml) runs every check of a pull request and these:
 
-- The Vitest tests with the tag `full`, as in `test("name", { tags: ["full"] }, …)`, and the browser tests with the tag `@full`, as in `test("name", { tag: "@full" }, …)`. Add the tag `migrations` to also run a Vitest test on pull requests that change a migration.
+- The Vitest tests with the tag `full`, as in `test("name", { tags: ["full"] }, …)`. Add the tag `migrations` to also run a Vitest test on pull requests that change a migration.
+- Every browser test in Chromium. A pull request runs only those that [`pull-request.txt`](apps/web/e2e/pull-request.txt) names, so put a test there only if its failure must stop a merge, and take out one that matters less.
 - The Inbox, push, offline, card drag and wide box tests in Firefox and WebKit.
 - The [acceptance tests](#web-acceptance-screens) of widths, accessibility and keyboard use.
 - The browser tests that changed since the previous release, with delayed API responses.
@@ -115,7 +118,7 @@ To check your commits with `main` merged into them, run `git fetch origin main` 
 
 To review new duration estimates for [the browser reporter](apps/web/scripts/shard.ts) and [the Vitest sequencer](vitest.config.ts), run `gh run list --workflow ci.yml --event pull_request --status success --limit 10 --json databaseId --jq '.[].databaseId' | xargs -I '{}' gh run view '{}' --log | node scripts/shard-weights.ts`. The output gives seconds per browser case and per server file.
 
-[Steadiness](.github/workflows/steadiness.yml) repeats browser, unit, and server tests at normal speed and with fewer CPUs, with a fresh instance for each first-run round. It runs nightly at 18:00 UTC, and the Actions tab lets you choose the round count and optionally narrow the run by file path. The summary lists failures, and the report artifact includes counts for every test.
+[Steadiness](.github/workflows/steadiness.yml) repeats browser, unit, and server tests at normal speed and with fewer CPUs, with a fresh instance for each first-run round. It runs nightly at 00:17 UTC, and the Actions tab lets you choose the round count and optionally narrow the run by file path. The summary lists failures, and the report artifact includes counts for every test.
 
 `pnpm preflight` exits with 0 when every selected check ran and passed, 1 when a check failed, 2 on a usage error, and 3 when nothing failed but a selected check did not run. It also selects checks that run only in the full checks.
 

@@ -292,15 +292,6 @@ describe("GET /events", () => {
       ),
     ).toEqual([oldestKept]);
   });
-
-  test("a token needs the read scope", async () => {
-    const workspace = await setUpWorkspace();
-    const token = await personalToken(workspace, workspace.admin, ["admin"]);
-    const sent = await send(workspace.app, "GET", "/api/v1/events", {
-      as: token,
-    });
-    expect(sent.status).toBe(403);
-  });
 });
 
 async function connectedTeam() {

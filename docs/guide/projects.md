@@ -4,7 +4,7 @@ Projects bring work from several teams together. Each Project has a lead team, a
 
 ## Find a Project
 
-Choose **Projects** in the sidebar to see Projects available to you. Search by name, filter by team or state, order by target date or name, or choose **Show archived** to see archived Projects. A team page also links to its Projects. Search, filters, and order are part of the page address, so you can share that view with another person. Each row also shows how many open tasks are overdue or blocked when either count is above zero.
+Choose **Projects** in the sidebar to see Projects available to you. Search by name, filter by team or state, order by target date or name, or choose **Show archived** to see archived Projects instead. Until you choose another **State**, the list leaves out completed and canceled Projects, also among archived ones. Choose **All states** to see every Project. A team page also links to its Projects. Search, filters, and order are part of the page address, so you can share that view with another person. Each row also shows how many open tasks are overdue or blocked when either count is above zero.
 
 Press **Ctrl+K** or **⌘K** and type a Project name to open it directly. Project results appear alongside matching tasks.
 
@@ -48,7 +48,11 @@ You can also work with milestones through the [CLI](../cli.md), the [API](../api
 
 When the work in a Project relies on a promise of another Team, write down what this Project itself commits to. The commitment stays in the Project when the other Team and its work are deleted. Settle it later with a reason. Everyone who can open the Project, now or later, reads both texts, and nobody can edit or delete them.
 
-Commitments have no page in the web app yet. Use the [CLI](../cli.md), the [API](../api.md#commitments) or an [agent](../mcp.md#commitments).
+On the Project page, under **Commitments**, choose **Write commitment** and write the text in Markdown. The open commitments are listed there, newest first. To end one, choose **Settle** on it and write how it ended and why. It then moves to **Settled commitments**, with both texts. In an archived Project you can only read them.
+
+If the form says that it is unclear whether your text was saved, save again without changing it. It is not saved twice. If you change it first, look for your earlier save before you save again. If someone else added a commitment in the meantime, the form shows the current ones and keeps your draft. If someone else settled the commitment first, your text is not saved, and **Show your unsaved text** under **Settled commitments** opens it again. The draft stays in this browser tab until you save it, discard it or sign out, or until the Project can no longer be found.
+
+You can also work with commitments through the [CLI](../cli.md), the [API](../api.md#commitments) or an [agent](../mcp.md#commitments).
 
 ## Share a Project update
 

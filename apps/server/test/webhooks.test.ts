@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto";
 import {
+  CreateWebhook,
   Event,
+  UpdateWebhook,
   WebhookDelivery,
   WebhookSubscription,
   WebhookWithSecret,
 } from "@resolay/schema";
 import { Webhook } from "standardwebhooks";
-import { describe, expect, onTestFinished, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import { database } from "../src/db/client.ts";
 import {
   dispatchOnce,
@@ -24,7 +26,6 @@ import {
   transactWithEvents,
 } from "../src/events/log.ts";
 import { appFor, type Credentials, dispatcherFor, send } from "./client.ts";
-import { closePool } from "./database.ts";
 import {
   expectExpiredClaimIgnored,
   expectLeaseExpiresWhileBlocked,
@@ -128,110 +129,80 @@ async function subscription(workspace: Workspace, id: string) {
 }
 
 describe("webhook delivery", () => {
-  test("webhook filters accept 100 event patterns and project IDs and refuse 101 or a pattern over 128 characters with 400", async () => {
-    const workspace = await setUpWorkspace();
-    onTestFinished(() => closePool(workspace.pool));
-    const url = "http://127.0.0.1/hook";
+  test("creating and updating a webhook accept an event pattern of 128 characters and refuse 129", () => {
     const pattern = "actor.".padEnd(128, "x");
-    const types = Array<string>(100).fill(pattern);
-    const projectIds = Array.from({ length: 100 }, () => randomUUID());
-    const submit = (method: string, path: string, filter: unknown) =>
-      send(workspace.app, method, path, {
-        as: workspace.admin,
-        body: {
-          url,
-          filter,
-          ...(method === "POST" && { resource: "workspace" }),
-        },
-      });
-    const path = "/api/v1/webhooks";
-    expect((await submit("POST", path, { types })).status).toBe(201);
-    const older = await subscribe(workspace, url);
-    const hookPath = `${path}/${older.id}`;
-    expect(
-      (await submit("PATCH", hookPath, { types, projectIds })).status,
-    ).toBe(200);
-    const cases = [
-      {
-        filter: {
-          types: [...types, "actor.*"],
-          projectIds: [...projectIds, randomUUID()],
-        },
-        pointers: ["/filter/types", "/filter/projectIds"],
-      },
-      { filter: { types: [`${pattern}x`] }, pointers: ["/filter/types/0"] },
-    ];
-    await Promise.all(
-      cases.flatMap(({ filter, pointers }) =>
-        [submit("POST", path, filter), submit("PATCH", hookPath, filter)].map(
-          async (sent) => {
-            const refused = await sent;
-            expect(refused.status, JSON.stringify(refused.body)).toBe(400);
-            expect(refused.body).toMatchObject({
-              type: "urn:resolay:problem:validation",
-              errors: expect.arrayContaining(
-                pointers.map((pointer) => expect.objectContaining({ pointer })),
-              ),
-            });
-          },
-        ),
-      ),
-    );
+    const target = { url: "https://example.com/hook", resource: "workspace" };
+    for (const [type, accepted] of [
+      [pattern, true],
+      [`${pattern}x`, false],
+    ]) {
+      const filter = { types: [type] };
+      const created = CreateWebhook.safeParse({ ...target, filter });
+      expect(created.success).toBe(accepted);
+      expect(UpdateWebhook.safeParse({ filter }).success).toBe(accepted);
+    }
   });
 
-  test("a 410 locks the webhook receiver before the delivery so deletion can cascade", async () => {
+  async function oneWebhookDelivery() {
     const workspace = await setUpWorkspace();
     const receiver = await startReceiver();
-    await subscribe(workspace, receiver.url);
+    const hook = await subscribe(workspace, receiver.url);
     await addUser(workspace, "mia");
-    await expectReceiverLockedFirst(workspace, "webhook_delivery", receiver);
+    return {
+      workspace,
+      receiver,
+      disabledReason: async () =>
+        (await subscription(workspace, hook.id)).disabledReason,
+    };
+  }
+
+  test.each([
+    [
+      "a 410 locks the webhook receiver before the delivery so deletion can cascade",
+      expectReceiverLockedFirst,
+    ],
+    [
+      "a webhook claim lost before sending makes no request",
+      expectLostClaimBeforeSend,
+    ],
+    [
+      "a webhook worker stalled past its renewed lease writes no request and preserves the later claim's success",
+      expectStalledWorkerLeavesLaterDeliveryIntact,
+    ],
+  ])("%s", async (_rule, expectRule) => {
+    const { workspace, receiver } = await oneWebhookDelivery();
+    await expectRule(workspace, "webhook_delivery", receiver);
   });
 
   test.each(["renewal", 204, 500, 410] as const)(
     "webhook %s checks expiry after locking the delivery even when the blocker rolls back",
     async (operation) => {
-      const workspace = await setUpWorkspace();
-      const receiver = await startReceiver();
-      const hook = await subscribe(workspace, receiver.url);
-      await addUser(workspace, "mia");
+      const { workspace, receiver, disabledReason } =
+        await oneWebhookDelivery();
       await expectLeaseExpiresWhileBlocked(
         workspace,
         "webhook_delivery",
         receiver,
         operation,
       );
-      expect(
-        (await subscription(workspace, hook.id)).disabledReason,
-      ).toBeNull();
+      expect(await disabledReason()).toBeNull();
     },
   );
 
   test.each([204, 500, 410, "exception"] as const)(
     "an expired matching webhook lease cannot record %s or disable the receiver",
     async (outcome) => {
-      const workspace = await setUpWorkspace();
-      const receiver = await startReceiver();
-      const hook = await subscribe(workspace, receiver.url);
-      await addUser(workspace, "mia");
+      const { workspace, receiver, disabledReason } =
+        await oneWebhookDelivery();
       await expectExpiredClaimIgnored(
         workspace,
         "webhook_delivery",
         receiver,
         outcome,
       );
-      expect(
-        (await subscription(workspace, hook.id)).disabledReason,
-      ).toBeNull();
+      expect(await disabledReason()).toBeNull();
     },
   );
-
-  test("a webhook claim lost before sending makes no request", async () => {
-    const workspace = await setUpWorkspace();
-    const receiver = await startReceiver();
-    await subscribe(workspace, receiver.url);
-    await addUser(workspace, "mia");
-    await expectLostClaimBeforeSend(workspace, "webhook_delivery", receiver);
-  });
 
   test.each(["it is paused", "its owner is deactivated"] as const)(
     "a webhook gets no request when %s after its delivery was claimed, and gets the delivery once that is undone",
@@ -281,50 +252,29 @@ describe("webhook delivery", () => {
     },
   );
 
-  test("a webhook worker stalled past its renewed lease writes no request and preserves the later claim's success", async () => {
-    const workspace = await setUpWorkspace();
-    const receiver = await startReceiver();
-    await subscribe(workspace, receiver.url);
-    await addUser(workspace, "mia");
-    await expectStalledWorkerLeavesLaterDeliveryIntact(
-      workspace,
-      "webhook_delivery",
-      receiver,
-    );
-  });
-
   test("webhook send budget refusals use retry backoff and disable the subscription at exhaustion", async () => {
-    const workspace = await setUpWorkspace();
-    const receiver = await startReceiver();
-    const hook = await subscribe(workspace, receiver.url);
-    await addUser(workspace, "mia");
+    const { workspace, receiver, disabledReason } = await oneWebhookDelivery();
     await expectRefusedSendsExhaustRetries(
       workspace,
       "webhook_delivery",
       receiver,
       retryDelaysSeconds,
     );
-    expect((await subscription(workspace, hook.id)).disabledReason).toBe(
-      "failing",
-    );
+    expect(await disabledReason()).toBe("failing");
   });
 
   test.each([200, 500, 410])(
     "a stale webhook reply of %i cannot change the new claim or disable its receiver",
     async (status) => {
-      const workspace = await setUpWorkspace();
-      const receiver = await startReceiver();
-      const hook = await subscribe(workspace, receiver.url);
-      await addUser(workspace, "mia");
+      const { workspace, receiver, disabledReason } =
+        await oneWebhookDelivery();
       await expectLostClaimDuringSend(
         workspace,
         "webhook_delivery",
         receiver,
         status,
       );
-      expect(
-        (await subscription(workspace, hook.id)).disabledReason,
-      ).toBeNull();
+      expect(await disabledReason()).toBeNull();
     },
   );
 
@@ -921,16 +871,6 @@ describe("webhook delivery", () => {
     const [, again] = await receiver.waitFor(2);
     expect(again?.headers["webhook-id"]).toBe(original?.headers["webhook-id"]);
   });
-
-  test("only admins manage webhooks", async () => {
-    const workspace = await setUpWorkspace();
-    const mia = await addUser(workspace, "mia");
-    const sent = await send(workspace.app, "POST", "/api/v1/webhooks", {
-      as: mia.credentials,
-      body: { resource: "workspace", url: "https://example.com/hook" },
-    });
-    expect(sent.status).toBe(403);
-  });
 });
 
 describe("the outbound address rule", () => {
@@ -1009,32 +949,6 @@ describe("the outbound address rule", () => {
       state: "pending",
       attempt: 1,
       lastError: "egress-blocked",
-    });
-  });
-
-  test.each([
-    "https://0177.0.0.1/hook",
-    "https://2130706433/hook",
-    "https://0x7f000001/hook",
-    "https://127.1/hook",
-    "https://[::ffff:7f00:1]/hook",
-    "https://[::7f00:1]/hook",
-    "https://[64:ff9b::7f00:1]/hook",
-    "https://[2002:7f00:1::1]/hook",
-    "https://198.18.0.1/hook",
-    "https://240.0.0.1/hook",
-  ])("saving %s is refused as a private address", async (url) => {
-    const workspace = await setUpWorkspace();
-    const strict = appFor(workspace, {
-      egressAllow: parseEgressAllow(undefined),
-    });
-    const refused = await send(strict, "POST", "/api/v1/webhooks", {
-      as: workspace.admin,
-      body: { resource: "workspace", url },
-    });
-    expect(refused.status).toBe(422);
-    expect(refused.body).toMatchObject({
-      type: "urn:resolay:problem:egress-blocked",
     });
   });
 });

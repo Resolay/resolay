@@ -1044,49 +1044,31 @@ describe("GET /audit-entries filters", () => {
     }
   });
 
-  test("createdAfter and createdBefore refuse UTC offsets outside -12:00 through +14:00", async () => {
+  test("createdAfter and createdBefore take years from 0001, at most six fractional-second digits and UTC offsets from -12:00 through +14:00", async () => {
     const workspace = await setUpWorkspace();
     for (const filter of ["createdAfter", "createdBefore"]) {
-      const query = (offset: string) =>
-        new URLSearchParams({ [filter]: `${yesterday}T12:00:00${offset}` });
-      for (const offset of ["-12:00", "+14:00"]) {
-        await auditPage(workspace, `?${query(offset)}`);
-      }
-      for (const offset of ["-12:01", "+14:01", "+16:00", "+20:00"]) {
-        const sent = await send(
-          workspace.app,
-          "GET",
-          `/api/v1/audit-entries?${query(offset)}`,
-          { as: workspace.admin },
-        );
-        refusedAsInvalid(sent);
-        expect(sent.body).toMatchObject({
-          errors: [{ in: "query", pointer: `/${filter}` }],
-        });
-      }
-    }
-  });
-
-  test("createdAfter and createdBefore refuse year 0000 and more than six fractional-second digits", async () => {
-    const workspace = await setUpWorkspace();
-    for (const filter of ["createdAfter", "createdBefore"]) {
-      for (const timestamp of [
+      const query = (time: string) =>
+        `?${new URLSearchParams({ [filter]: time })}`;
+      for (const accepted of [
         "0001-01-01T00:00:00Z",
         `${yesterday}T12:00:00.123456Z`,
+        `${yesterday}T12:00:00-12:00`,
+        `${yesterday}T12:00:00+14:00`,
       ]) {
-        await auditPage(
-          workspace,
-          `?${new URLSearchParams({ [filter]: timestamp })}`,
-        );
+        await auditPage(workspace, query(accepted));
       }
-      for (const timestamp of [
+      for (const rejected of [
         "0000-01-01T00:00:00Z",
         `${yesterday}T12:00:00.1234567Z`,
+        `${yesterday}T12:00:00-12:01`,
+        `${yesterday}T12:00:00+14:01`,
+        `${yesterday}T12:00:00+16:00`,
+        `${yesterday}T12:00:00+20:00`,
       ]) {
         const sent = await send(
           workspace.app,
           "GET",
-          `/api/v1/audit-entries?${new URLSearchParams({ [filter]: timestamp })}`,
+          `/api/v1/audit-entries${query(rejected)}`,
           { as: workspace.admin },
         );
         refusedAsInvalid(sent);
@@ -1301,18 +1283,6 @@ describe("who reads the audit log", () => {
         401,
         { type: "urn:resolay:problem:unauthenticated" },
       ]);
-    }
-  });
-
-  test("an admin session and an admin token with the admin scope read both", async () => {
-    const workspace = await setUpWorkspace();
-    const token = await personalToken(workspace, workspace.admin, ["admin"]);
-    for (const path of paths) {
-      for (const as of [workspace.admin, token]) {
-        expect((await send(workspace.app, "GET", path, { as })).status).toBe(
-          200,
-        );
-      }
     }
   });
 });

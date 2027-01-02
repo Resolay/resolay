@@ -192,101 +192,83 @@ test("adding an agent to a Team waits for its suspension and refuses the members
   expect(rows).toEqual([]);
 }, 30_000);
 
-test("removing a Team member waits when the caller is being removed and answers not-found", async () => {
-  const workspace = await setUpWorkspace();
-  const alice = await person(workspace, "alice");
-  const bob = await person(workspace, "bob");
-  const cara = await person(workspace, "cara");
-  const eng = await createProject(workspace, alice.credentials, "ENG");
-  await setMember(workspace, "ENG", bob.id, "admin", alice.credentials);
-  await setMember(workspace, "ENG", cara.id, "member", alice.credentials);
-  const head = await heldTransaction(workspace);
-  await head.query("SELECT FROM event_log_head FOR UPDATE");
-  const [removedBob, removedCara] = await runInLockOrder(
-    workspace,
-    head,
-    () =>
-      send(workspace.app, "DELETE", `/api/v1/teams/ENG/members/${bob.id}`, {
-        as: alice.credentials,
-      }),
-    () =>
-      send(workspace.app, "DELETE", `/api/v1/teams/ENG/members/${cara.id}`, {
-        as: bob.credentials,
-      }),
-  );
-  expect(removedBob.status, removedBob.text).toBe(204);
-  refused(removedCara, "not-found");
-  const { rows } = await workspace.pool.query(
-    "SELECT actor_id FROM project_member WHERE project_id = $1 ORDER BY actor_id",
-    [eng.id],
-  );
-  expect(rows.map((row) => row.actor_id)).toEqual(
-    [alice.id, cara.id].toSorted(),
-  );
-}, 30_000);
+const memberBodies = { DELETE: undefined, PUT: { role: "member" } };
 
-test("removing a Team member waits when the caller is being demoted and answers forbidden", async () => {
-  const workspace = await setUpWorkspace();
-  const alice = await person(workspace, "alice");
-  const bob = await person(workspace, "bob");
-  const cara = await person(workspace, "cara");
-  const eng = await createProject(workspace, alice.credentials, "ENG");
-  await setMember(workspace, "ENG", bob.id, "admin", alice.credentials);
-  await setMember(workspace, "ENG", cara.id, "member", alice.credentials);
-  const head = await heldTransaction(workspace);
-  await head.query("SELECT FROM event_log_head FOR UPDATE");
-  const [demotedBob, removedCara] = await runInLockOrder(
-    workspace,
-    head,
-    () =>
-      send(workspace.app, "PUT", `/api/v1/teams/ENG/members/${bob.id}`, {
-        as: alice.credentials,
-        body: { role: "member" },
-      }),
-    () =>
-      send(workspace.app, "DELETE", `/api/v1/teams/ENG/members/${cara.id}`, {
-        as: bob.credentials,
-      }),
-  );
-  expect(demotedBob.status, demotedBob.text).toBe(200);
-  refused(removedCara, "forbidden");
-  const { rows } = await workspace.pool.query(
-    "SELECT actor_id FROM project_member WHERE project_id = $1 AND actor_id = $2",
-    [eng.id, cara.id],
-  );
-  expect(rows).toEqual([{ actor_id: cara.id }]);
-}, 30_000);
-
-test("adding a Team member waits when the caller is being removed and answers not-found", async () => {
-  const workspace = await setUpWorkspace();
-  const alice = await person(workspace, "alice");
-  const bob = await person(workspace, "bob");
-  const cara = await person(workspace, "cara");
-  const eng = await createProject(workspace, alice.credentials, "ENG");
-  await setMember(workspace, "ENG", bob.id, "admin", alice.credentials);
-  const head = await heldTransaction(workspace);
-  await head.query("SELECT FROM event_log_head FOR UPDATE");
-  const [removedBob, addedCara] = await runInLockOrder(
-    workspace,
-    head,
-    () =>
-      send(workspace.app, "DELETE", `/api/v1/teams/ENG/members/${bob.id}`, {
-        as: alice.credentials,
-      }),
-    () =>
-      send(workspace.app, "PUT", `/api/v1/teams/ENG/members/${cara.id}`, {
-        as: bob.credentials,
-        body: { role: "member" },
-      }),
-  );
-  expect(removedBob.status, removedBob.text).toBe(204);
-  refused(addedCara, "not-found");
-  const { rows } = await workspace.pool.query(
-    "SELECT actor_id FROM project_member WHERE project_id = $1 AND actor_id = $2",
-    [eng.id, cara.id],
-  );
-  expect(rows).toEqual([]);
-}, 30_000);
+test.each([
+  {
+    name: "removing a Team member waits when the caller is being removed and answers not-found",
+    roles: { bob: "admin", cara: "member" },
+    callerChange: "DELETE",
+    callerStatus: 204,
+    memberChange: "DELETE",
+    answer: "not-found",
+    left: ["alice", "cara"],
+  },
+  {
+    name: "removing a Team member waits when the caller is being demoted and answers forbidden",
+    roles: { bob: "admin", cara: "member" },
+    callerChange: "PUT",
+    callerStatus: 200,
+    memberChange: "DELETE",
+    answer: "forbidden",
+    left: ["alice", "bob", "cara"],
+  },
+  {
+    name: "adding a Team member waits when the caller is being removed and answers not-found",
+    roles: { bob: "admin" },
+    callerChange: "DELETE",
+    callerStatus: 204,
+    memberChange: "PUT",
+    answer: "not-found",
+    left: ["alice"],
+  },
+] as const)(
+  "$name",
+  async ({ roles, callerChange, callerStatus, memberChange, answer, left }) => {
+    const workspace = await setUpWorkspace();
+    const people = {
+      alice: await person(workspace, "alice"),
+      bob: await person(workspace, "bob"),
+      cara: await person(workspace, "cara"),
+    };
+    const { alice, bob, cara } = people;
+    const eng = await createProject(workspace, alice.credentials, "ENG");
+    for (const [name, role] of Object.entries(roles)) {
+      const { id } = people[name as keyof typeof roles];
+      await setMember(workspace, "ENG", id, role, alice.credentials);
+    }
+    const head = await heldTransaction(workspace);
+    await head.query("SELECT FROM event_log_head FOR UPDATE");
+    const [caller, member] = await runInLockOrder(
+      workspace,
+      head,
+      () =>
+        send(
+          workspace.app,
+          callerChange,
+          `/api/v1/teams/ENG/members/${bob.id}`,
+          { as: alice.credentials, body: memberBodies[callerChange] },
+        ),
+      () =>
+        send(
+          workspace.app,
+          memberChange,
+          `/api/v1/teams/ENG/members/${cara.id}`,
+          { as: bob.credentials, body: memberBodies[memberChange] },
+        ),
+    );
+    expect(caller.status, caller.text).toBe(callerStatus);
+    refused(member, answer);
+    const { rows } = await workspace.pool.query(
+      "SELECT actor_id FROM project_member WHERE project_id = $1 ORDER BY actor_id",
+      [eng.id],
+    );
+    expect(rows.map((row) => row.actor_id)).toEqual(
+      left.map((name) => people[name].id).toSorted(),
+    );
+  },
+  30_000,
+);
 
 test("member routes refuse an unknown Team without waiting for the task graph lock", async () => {
   const workspace = await setUpWorkspace();
@@ -313,243 +295,131 @@ test("member routes refuse an unknown Team without waiting for the task graph lo
   await graph.end("COMMIT");
 }, 30_000);
 
-const webhookOps: [
+type TeamReceiver = {
+  path: string;
+  createPath: string;
+  createBody: (teamId: string) => object;
+  table: string;
+  stored: string;
+};
+
+const webhook: TeamReceiver = {
+  path: "/api/v1/webhooks",
+  createPath: "/api/v1/webhooks",
+  createBody: (teamId: string) => ({ ...hookBody, resource: "team", teamId }),
+  table: "webhook_subscription",
+  stored:
+    "SELECT id, description, signing_secret FROM webhook_subscription WHERE team_id = $1",
+};
+const chatChannel: TeamReceiver = {
+  path: "/api/v1/chat-integrations",
+  createPath: "/api/v1/teams/ENG/chat-integrations",
+  createBody: () => channelBody,
+  table: "chat_integration",
+  stored:
+    "SELECT id, url_hint, (SELECT count(*)::int FROM chat_ping WHERE integration_id = chat_integration.id) AS pings FROM chat_integration WHERE project_id = $1",
+};
+
+const receiverChanges: [
   name: string,
+  receiver: TeamReceiver,
   method: string,
-  path: (id: string) => string,
+  action: string,
   body?: unknown,
 ][] = [
-  [
-    "changing a Team webhook",
-    "PATCH",
-    (id) => `/api/v1/webhooks/${id}`,
-    { description: "Updated" },
-  ],
-  [
-    "rotating a Team webhook secret",
-    "POST",
-    (id) => `/api/v1/webhooks/${id}/rotate-secret`,
-  ],
-  ["deleting a Team webhook", "DELETE", (id) => `/api/v1/webhooks/${id}`],
-];
-
-test.each(webhookOps)(
-  "%s waits when the caller loses the Team and answers not-found",
-  async (_name, method, pathOf, body) => {
-    const workspace = await setUpWorkspace();
-    const alice = await person(workspace, "alice");
-    const bob = await person(workspace, "bob");
-    const eng = await createProject(workspace, alice.credentials, "ENG");
-    await setMember(workspace, "ENG", bob.id, "admin", alice.credentials);
-    const created = await send(workspace.app, "POST", "/api/v1/webhooks", {
-      as: bob.credentials,
-      body: { ...hookBody, resource: "team", teamId: eng.id },
-    });
-    expect(created.status, created.text).toBe(201);
-    const { id } = created.body as { id: string };
-    const { rows: before } = await workspace.pool.query(
-      "SELECT description, signing_secret FROM webhook_subscription WHERE id = $1",
-      [id],
-    );
-    const sent = await requestDuringChange(workspace, {
-      lock: (tx) =>
-        tx.execute(
-          sql`DELETE FROM project_member WHERE project_id = ${eng.id} AND actor_id = ${bob.id}`,
-        ),
-      request: () =>
-        send(workspace.app, method, pathOf(id), {
-          as: bob.credentials,
-          ...(body === undefined ? {} : { body }),
-        }),
-    });
-    refused(sent, "not-found");
-    const { rows: after } = await workspace.pool.query(
-      "SELECT description, signing_secret FROM webhook_subscription WHERE id = $1",
-      [id],
-    );
-    expect(after).toEqual(before);
-  },
-  30_000,
-);
-
-test("creating a Team webhook waits when the caller loses the Team and answers not-found", async () => {
-  const workspace = await setUpWorkspace();
-  const alice = await person(workspace, "alice");
-  const bob = await person(workspace, "bob");
-  const eng = await createProject(workspace, alice.credentials, "ENG");
-  await setMember(workspace, "ENG", bob.id, "admin", alice.credentials);
-  const sent = await requestDuringChange(workspace, {
-    lock: (tx) =>
-      tx.execute(
-        sql`DELETE FROM project_member WHERE project_id = ${eng.id} AND actor_id = ${bob.id}`,
-      ),
-    request: () =>
-      send(workspace.app, "POST", "/api/v1/webhooks", {
-        as: bob.credentials,
-        body: { ...hookBody, resource: "team", teamId: eng.id },
-      }),
-  });
-  refused(sent, "not-found");
-  const { rows } = await workspace.pool.query(
-    "SELECT id FROM webhook_subscription WHERE team_id = $1",
-    [eng.id],
-  );
-  expect(rows).toEqual([]);
-}, 30_000);
-
-test.each(webhookOps)(
-  "%s holds the caller's Team membership while waiting on the webhook row",
-  async (_name, method, pathOf, body) => {
-    const workspace = await setUpWorkspace();
-    const alice = await person(workspace, "alice");
-    const bob = await person(workspace, "bob");
-    const eng = await createProject(workspace, alice.credentials, "ENG");
-    await setMember(workspace, "ENG", bob.id, "admin", alice.credentials);
-    const created = await send(workspace.app, "POST", "/api/v1/webhooks", {
-      as: bob.credentials,
-      body: { ...hookBody, resource: "team", teamId: eng.id },
-    });
-    expect(created.status, created.text).toBe(201);
-    const { id } = created.body as { id: string };
-    const gate = await heldTransaction(workspace);
-    await gate.query(
-      "SELECT FROM webhook_subscription WHERE id = $1 FOR UPDATE",
-      [id],
-    );
-    const pending = send(workspace.app, method, pathOf(id), {
-      as: bob.credentials,
-      ...(body === undefined ? {} : { body }),
-    });
-    settledBeforeTeardown(pending);
-    await untilWaitingOnALock(workspace, {
-      waiters: [pending],
-      blockedBy: gate.pid,
-    });
-    await expect(
-      workspace.pool.query(
-        "SELECT FROM project_member WHERE project_id = $1 AND actor_id = $2 FOR NO KEY UPDATE NOWAIT",
-        [eng.id, bob.id],
-      ),
-    ).rejects.toMatchObject({ code: "55P03" });
-    await gate.end("COMMIT");
-    expect((await pending).status).toBeLessThan(300);
-  },
-  30_000,
-);
-
-const chatOps: [
-  name: string,
-  method: string,
-  path: (id: string) => string,
-  body?: unknown,
-][] = [
+  ["changing a Team webhook", webhook, "PATCH", "", { description: "Updated" }],
+  ["rotating a Team webhook secret", webhook, "POST", "/rotate-secret"],
+  ["deleting a Team webhook", webhook, "DELETE", ""],
   [
     "changing a Team chat channel",
+    chatChannel,
     "PATCH",
-    (id) => `/api/v1/chat-integrations/${id}`,
+    "",
     { url: "http://127.0.0.1/moved" },
   ],
-  [
-    "pinging a Team chat channel",
-    "POST",
-    (id) => `/api/v1/chat-integrations/${id}/ping`,
-  ],
-  [
-    "deleting a Team chat channel",
-    "DELETE",
-    (id) => `/api/v1/chat-integrations/${id}`,
-  ],
+  ["pinging a Team chat channel", chatChannel, "POST", "/ping"],
+  ["deleting a Team chat channel", chatChannel, "DELETE", ""],
 ];
 
-test.each(chatOps)(
-  "%s waits when the caller loses the Team and answers not-found",
-  async (_name, method, pathOf, body) => {
-    const workspace = await setUpWorkspace();
-    const alice = await person(workspace, "alice");
-    const bob = await person(workspace, "bob");
-    const eng = await createProject(workspace, alice.credentials, "ENG");
-    await setMember(workspace, "ENG", bob.id, "admin", alice.credentials);
-    const created = await send(
-      workspace.app,
-      "POST",
-      "/api/v1/teams/ENG/chat-integrations",
-      { as: bob.credentials, body: channelBody },
-    );
-    expect(created.status, created.text).toBe(201);
-    const { id } = ChatIntegration.parse(created.body);
-    const { rows: before } = await workspace.pool.query(
-      "SELECT url_hint, (SELECT count(*)::int FROM chat_ping WHERE integration_id = $1) AS pings FROM chat_integration WHERE id = $1",
-      [id],
-    );
-    const sent = await requestDuringChange(workspace, {
-      lock: (tx) =>
-        tx.execute(
-          sql`DELETE FROM project_member WHERE project_id = ${eng.id} AND actor_id = ${bob.id}`,
-        ),
-      request: () =>
-        send(workspace.app, method, pathOf(id), {
-          as: bob.credentials,
-          ...(body === undefined ? {} : { body }),
-        }),
-    });
-    refused(sent, "not-found");
-    const { rows: after } = await workspace.pool.query(
-      "SELECT url_hint, (SELECT count(*)::int FROM chat_ping WHERE integration_id = $1) AS pings FROM chat_integration WHERE id = $1",
-      [id],
-    );
-    expect(after).toEqual(before);
-  },
-  30_000,
-);
-
-test("creating a Team chat channel waits when the caller loses the Team and answers not-found", async () => {
+async function teamAdmin(receiver: TeamReceiver) {
   const workspace = await setUpWorkspace();
   const alice = await person(workspace, "alice");
   const bob = await person(workspace, "bob");
   const eng = await createProject(workspace, alice.credentials, "ENG");
   await setMember(workspace, "ENG", bob.id, "admin", alice.credentials);
-  const sent = await requestDuringChange(workspace, {
-    lock: (tx) =>
-      tx.execute(
-        sql`DELETE FROM project_member WHERE project_id = ${eng.id} AND actor_id = ${bob.id}`,
-      ),
-    request: () =>
-      send(workspace.app, "POST", "/api/v1/teams/ENG/chat-integrations", {
-        as: bob.credentials,
-        body: channelBody,
+  const create = () =>
+    send(workspace.app, "POST", receiver.createPath, {
+      as: bob.credentials,
+      body: receiver.createBody(eng.id),
+    });
+  return {
+    workspace,
+    bob,
+    eng,
+    create,
+    created: async () => {
+      const sent = await create();
+      expect(sent.status, sent.text).toBe(201);
+      return (sent.body as { id: string }).id;
+    },
+    stored: async () =>
+      (await workspace.pool.query(receiver.stored, [eng.id])).rows,
+    whileLosingTheTeam: (request: () => Promise<Sent>) =>
+      requestDuringChange(workspace, {
+        lock: (tx) =>
+          tx.execute(
+            sql`DELETE FROM project_member WHERE project_id = ${eng.id} AND actor_id = ${bob.id}`,
+          ),
+        request,
       }),
-  });
-  refused(sent, "not-found");
-  const { rows } = await workspace.pool.query(
-    "SELECT id FROM chat_integration WHERE project_id = $1",
-    [eng.id],
-  );
-  expect(rows).toEqual([]);
-}, 30_000);
+  };
+}
 
-test.each(chatOps)(
-  "%s holds the caller's Team membership while waiting on the chat channel row",
-  async (_name, method, pathOf, body) => {
-    const workspace = await setUpWorkspace();
-    const alice = await person(workspace, "alice");
-    const bob = await person(workspace, "bob");
-    const eng = await createProject(workspace, alice.credentials, "ENG");
-    await setMember(workspace, "ENG", bob.id, "admin", alice.credentials);
-    const created = await send(
-      workspace.app,
-      "POST",
-      "/api/v1/teams/ENG/chat-integrations",
-      { as: bob.credentials, body: channelBody },
+test.each(receiverChanges)(
+  "%s waits when the caller loses the Team and answers not-found",
+  async (_name, receiver, method, action, body) => {
+    const team = await teamAdmin(receiver);
+    const path = `${receiver.path}/${await team.created()}${action}`;
+    const before = await team.stored();
+    expect(before).toHaveLength(1);
+    const sent = await team.whileLosingTheTeam(() =>
+      send(team.workspace.app, method, path, {
+        as: team.bob.credentials,
+        body,
+      }),
     );
-    expect(created.status, created.text).toBe(201);
-    const { id } = ChatIntegration.parse(created.body);
+    refused(sent, "not-found");
+    expect(await team.stored()).toEqual(before);
+  },
+  30_000,
+);
+
+test.each([
+  ["webhook", webhook],
+  ["chat channel", chatChannel],
+])(
+  "creating a Team %s waits when the caller loses the Team and answers not-found",
+  async (_name, receiver) => {
+    const { create, stored, whileLosingTheTeam } = await teamAdmin(receiver);
+    refused(await whileLosingTheTeam(create), "not-found");
+    expect(await stored()).toEqual([]);
+  },
+  30_000,
+);
+
+test.each(receiverChanges)(
+  "%s holds the caller's Team membership while waiting on the row it changes",
+  async (_name, receiver, method, action, body) => {
+    const { workspace, bob, eng, created } = await teamAdmin(receiver);
+    const id = await created();
     const gate = await heldTransaction(workspace);
-    await gate.query("SELECT FROM chat_integration WHERE id = $1 FOR UPDATE", [
+    await gate.query(`SELECT FROM ${receiver.table} WHERE id = $1 FOR UPDATE`, [
       id,
     ]);
-    const pending = send(workspace.app, method, pathOf(id), {
+    const path = `${receiver.path}/${id}${action}`;
+    const pending = send(workspace.app, method, path, {
       as: bob.credentials,
-      ...(body === undefined ? {} : { body }),
+      body,
     });
     settledBeforeTeardown(pending);
     await untilWaitingOnALock(workspace, {

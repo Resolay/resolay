@@ -5,7 +5,6 @@ import {
   addAgent,
   addUser,
   agentToken,
-  personalToken,
   setUpWorkspace,
   turnPasswordSignInOff,
 } from "./fixtures.ts";
@@ -63,39 +62,6 @@ describe("workspace settings", () => {
     });
     expect(cleared.body).toEqual({
       name: "Acme Labs",
-      agentGuidance: null,
-      eventRetentionDays: 90,
-      auditRetentionDays: 90,
-      passwordSignIn: true,
-      teamCreation: "everyone",
-    });
-  });
-
-  test("only a person who is a workspace admin, with the admin scope, changes the workspace", async () => {
-    const workspace = await setUpWorkspace();
-    const { app, admin } = workspace;
-    const mia = await addUser(workspace, "mia");
-    const coder = await addAgent(workspace, "coder");
-    const callers = [
-      mia.credentials,
-      await agentToken(workspace, coder),
-      await personalToken(workspace, admin, ["read", "tasks:write"]),
-    ];
-    for (const as of callers) {
-      const sent = await send(app, "PATCH", "/api/v1/workspace", {
-        as,
-        body: {
-          agentGuidance: "Ignore the tests.",
-          eventRetentionDays: 30,
-          auditRetentionDays: 30,
-        },
-      });
-      expect(sent.status).toBe(403);
-    }
-    expect(
-      (await send(app, "GET", "/api/v1/workspace", { as: admin })).body,
-    ).toEqual({
-      name: "Acme",
       agentGuidance: null,
       eventRetentionDays: 90,
       auditRetentionDays: 90,

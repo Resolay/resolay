@@ -294,8 +294,13 @@ function choices(view: View, changes: Display = {}, next: Display = {}) {
     showTimeline === base.showTimeline &&
       (showTimeline || layout === base.layout),
   );
-  for (const [key, value] of Object.entries(fields))
-    apply({ [key]: value }, value === base[key as keyof Display]);
+  const ordered = Object.keys(order).some(
+    (key) => key in changes && key in next,
+  );
+  for (const [key, value] of Object.entries(fields)) {
+    const directs = ordered && key === "orderReversed";
+    apply({ [key]: value }, !directs && value === base[key as keyof Display]);
+  }
   return next;
 }
 

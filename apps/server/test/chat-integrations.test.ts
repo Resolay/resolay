@@ -1143,39 +1143,38 @@ describe("chat delivery", () => {
     expect(receiver.received).toHaveLength(channels);
   });
 
-  test.each(["chat_delivery", "chat_ping"] as const)(
-    "a 410 locks the receiver then %s and ignores a lease that expired while blocked",
-    async (table) => {
+  describe.each(["chat_delivery", "chat_ping"] as const)("%s", (table) => {
+    test.each([
+      [
+        "a lease that expired while the 410 waited for the receiver",
+        expectLeaseExpiresWhileBlocked,
+      ],
+      ["an expired lease", expectExpiredClaimIgnored],
+      ["a claim that a later worker replaced", expectLostClaimDuringSend],
+    ])("a 410 on %s disables no channel", async (_claim, expectIgnored) => {
       const { workspace, receiver, channel } = await oneChatDelivery(table);
-      await expectLeaseExpiresWhileBlocked(workspace, table, receiver, 410);
+      await expectIgnored(workspace, table, receiver, 410);
       expect(await reasonOf(workspace, "ENG", channel.id)).toBeNull();
-    },
-  );
+    });
 
-  test.each(["chat_delivery", "chat_ping"] as const)(
-    "a 410 locks the receiver before %s so deletion can cascade",
-    async (table) => {
+    test.each([
+      [
+        "a 410 locks the receiver first so deletion can cascade",
+        expectReceiverLockedFirst,
+      ],
+      [
+        "a claim lost before the request sends nothing",
+        expectLostClaimBeforeSend,
+      ],
+      [
+        "a stalled worker sends nothing and preserves the later claim's success",
+        expectStalledWorkerLeavesLaterDeliveryIntact,
+      ],
+    ])("%s", async (_rule, expectRule) => {
       const { workspace, receiver } = await oneChatDelivery(table);
-      await expectReceiverLockedFirst(workspace, table, receiver);
-    },
-  );
-
-  test.each(["chat_delivery", "chat_ping"] as const)(
-    "an expired matching %s lease cannot record a reply or disable the channel",
-    async (table) => {
-      const { workspace, receiver, channel } = await oneChatDelivery(table);
-      await expectExpiredClaimIgnored(workspace, table, receiver, 410);
-      expect(await reasonOf(workspace, "ENG", channel.id)).toBeNull();
-    },
-  );
-
-  test.each(["chat_delivery", "chat_ping"] as const)(
-    "%s does not send after losing its claim before the request",
-    async (table) => {
-      const { workspace, receiver } = await oneChatDelivery(table);
-      await expectLostClaimBeforeSend(workspace, table, receiver);
-    },
-  );
+      await expectRule(workspace, table, receiver);
+    });
+  });
 
   test.each(["chat_delivery", "chat_ping"] as const)(
     "a channel paused after its %s was claimed gets no request",
@@ -1201,18 +1200,6 @@ describe("chat delivery", () => {
   );
 
   test.each(["chat_delivery", "chat_ping"] as const)(
-    "a stalled %s worker writes no request and preserves the later claim's success",
-    async (table) => {
-      const { workspace, receiver } = await oneChatDelivery(table);
-      await expectStalledWorkerLeavesLaterDeliveryIntact(
-        workspace,
-        table,
-        receiver,
-      );
-    },
-  );
-
-  test.each(["chat_delivery", "chat_ping"] as const)(
     "%s send budget refusals use retry backoff and disable the channel at exhaustion",
     async (table) => {
       const { workspace, receiver, channel } = await oneChatDelivery(table);
@@ -1223,15 +1210,6 @@ describe("chat delivery", () => {
         chatRetryDelaysSeconds,
       );
       expect(await reasonOf(workspace, "ENG", channel.id)).toBe("failing");
-    },
-  );
-
-  test.each(["chat_delivery", "chat_ping"] as const)(
-    "a stale %s reply cannot change the new claim or disable its channel",
-    async (table) => {
-      const { workspace, receiver, channel } = await oneChatDelivery(table);
-      await expectLostClaimDuringSend(workspace, table, receiver, 410);
-      expect(await reasonOf(workspace, "ENG", channel.id)).toBeNull();
     },
   );
 

@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import type { Reporter, TestCase } from "@playwright/test/reporter";
+import type { Reporter, TestCase, TestResult } from "@playwright/test/reporter";
 import { balanceShards } from "../../../scripts/balance-shards.ts";
 
 type Plan = Parameters<NonNullable<Reporter["preprocess"]>>[0];
@@ -22,8 +22,23 @@ const secondsPerCase = new Map([
 
 export default class Shard implements Reporter {
   private selected: TestCase[] = [];
+  private skipped: string[] = [];
+  listed = process.argv.some((argument) => argument.startsWith("--test-list="));
+
+  onTestEnd(
+    { title }: Pick<TestCase, "title">,
+    { status }: Pick<TestResult, "status">,
+  ) {
+    if (this.listed && status === "skipped") this.skipped.push(title);
+  }
 
   async onEnd() {
+    if (this.skipped.length) {
+      console.error(
+        `Listed browser tests were skipped: ${this.skipped.join("; ")}`,
+      );
+      return { status: "failed" as const };
+    }
     if (
       this.selected.length &&
       this.selected.every((test) => test.outcome() === "skipped")

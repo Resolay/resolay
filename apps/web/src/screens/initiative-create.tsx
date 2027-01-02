@@ -65,7 +65,7 @@ type Ready = Partial<PlanDraft> & {
 
 export function refusal(error: unknown, missing: string, again?: boolean) {
   if (isProblem(error, "outcome-archived"))
-    return "The project is archived, so nothing was saved.";
+    return `The project is archived${again ? "" : ", so nothing was saved"}.`;
   if (isProblem(error, "task-archived"))
     return "The task is archived, so nothing was saved.";
   if (isProblem(error, "initiative-withdrawn"))
@@ -353,7 +353,11 @@ export function PlanDialog({
         .catch(() => undefined);
       if (!latest || !session.isCurrent()) return;
       setSeen(latest);
-      keep({ ...refused, tag: latest.etag, unclear: undefined });
+      keep({
+        ...refused,
+        tag: latest.etag,
+        unclear: id ? undefined : sent.unclear,
+      });
     },
   });
 
@@ -578,11 +582,12 @@ export function PlanDialog({
                 ` Nothing is saved yet. Press Create ${kind} again to confirm.`}
             </FormAlert>
           )}
-          {isProblem(save.error, "precondition-failed") ? (
+          {isProblem(save.error, "precondition-failed") ||
+          (!id && draft.unclear && save.isIdle) ? (
             <FormAlert>
               {current
                 ? `${save.variables?.unclear ? "Your earlier save may already be applied." : `This ${kind} changed, so nothing was saved.`} Your draft is kept. ${now?.withdrawn ? "This initiative is withdrawn and can be changed again after it is reinstated." : "Look at the current values, then save again."}`
-                : save.variables?.unclear
+                : draft.unclear
                   ? `Your earlier save may be in this list${owned ? ", or withdrawn since" : ""}. Your draft is kept. Save again only if it is ${owned ? "neither" : "not"}.`
                   : `The ${kind}s of this project changed, so yours was not saved. Your draft is kept. Look at the current ones, then save again.`}
               <ul className="mt-1 max-h-32 list-disc overflow-y-auto pl-5">

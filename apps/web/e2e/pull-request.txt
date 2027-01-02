@@ -1,0 +1,143 @@
+[first run] › first-run.spec.ts › set up the workspace and turn on two-factor authentication for its first admin, sign back in with a code, and after the server resets it see the banner and a task handed to you in My tasks
+[first run] › first-run.spec.ts › the break-glass banner disappears when two-factor authentication is enabled and returns on focus after a shell reset
+[first run] › first-run.spec.ts › a visible break-glass banner refreshes two-factor status after a minute and stops polling when it disappears
+[workspace] › agent-mentions.spec.ts › the Inbox and the group agree after a mention is marked as read or unread in the Inbox
+[workspace] › agents.spec.ts › an admin opens Administration > Agents after Security, and creating an agent there shows its client ID and secret once
+[workspace] › agents.spec.ts › rotating the secret revokes every listed token and the old secret stops working
+[workspace] › agents.spec.ts › a member sees no Agents item, /settings/admin/agents and its details show Not found inside the settings without asking for agents, and the API refuses the member's new agent with 403
+[workspace] › assignee-groups.spec.ts › the list of a team groups by assignee from the keyboard, shows members without a task on request, keeps the choice, and marks the blocked task
+[workspace] › audit-log.spec.ts › choosing a person and two types from the menu named Type keeps only that person's entries of those types, the URL holds the filters, and a reload keeps them
+[workspace] › audit-log.spec.ts › focus rechecks the user after demotion and restores access on the same route
+[workspace] › authorized-applications.spec.ts › Revoke access confirmed on an open page for a grant already revoked through the API removes its row with no error shown, and focus moves as after any revoke: to the next grant's Revoke access, and to the section heading when none is left
+[workspace] › board-card-drag.spec.ts › with controlled task writes › dragging a card moves it immediately between status columns, saves it, and clicking afterward opens the task
+[workspace] › board-card-drag.spec.ts › with server refusal › a server refusal returns the card and shows the reason, a drop is kept when someone else changed the priority, and refused when they changed the status
+[workspace] › chat-channels.spec.ts › a project admin adds a Slack channel that shows only the URL's host and last four characters, then pauses, resumes, and deletes it
+[workspace] › comment-drafts.spec.ts › sending on a slow connection clears the draft before the answer so returning shows an empty box and posts one comment
+[workspace] › comment-edits.spec.ts › a save that is refused before the page has read the newer text keeps the person's text and shows the newer one
+[workspace] › comment-replies.spec.ts › replies stand under the comment they answer, oldest first, and a new reply joins them
+[workspace] › compose-and-commands.spec.ts › the command menu opens from its button by pointer and by keyboard and with Ctrl+K or Meta+K; arrows move the active command, Enter runs it, Tab stays inside, and Escape closes it and returns focus to its button
+[workspace] › compose-and-commands.spec.ts › C and Ctrl+K are left to fields, editors, input methods, key repeats and open menus, and Escape closes an editor's suggestions before the dialog
+[workspace] › compose-and-commands.spec.ts › Ctrl+Enter and Meta+Enter create the task from every field of New task, once, and not while an input method composes
+[workspace] › compose-and-commands.spec.ts › a refused creation keeps everything typed and says why at the field, a second click or Enter while it is sent creates one task, closing keeps the draft until Discard, and signing out forgets it
+[workspace] › compose-draft.spec.ts › reloading the tab keeps the started new task draft without reopening the dialog
+[workspace] › compose-draft.spec.ts › sign-out and switching accounts after a session ends clear the earlier person's draft
+[workspace] › delegate-many.spec.ts › selected tasks in a list and on a board delegate with one note from the bar, the command menu and D, skip tasks already with that recipient, notify a person, and undo
+[workspace] › due-date.spec.ts › the due date is set, changed and cleared by keyboard, and nothing is saved until it is confirmed
+[workspace] › email.spec.ts › the unsubscribe page changes nothing until Unsubscribe is pressed, then says notification emails are off
+[workspace] › everyday-tasks.spec.ts › Peek shows a comment added while it stays open
+[workspace] › favorites.spec.ts › the star of a team, a view, a project and a task adds it at the end of Favorites, the open one is marked, and the last one removed takes the group away
+[workspace] › first-day.spec.ts › a person without a team can create one from My tasks and gets its toolbar without a reload
+[workspace] › follow-changes.spec.ts › a task page shows another person's changes and keeps the comment being typed, its focus and its place
+[workspace] › give-back.spec.ts › at 1280 px a returned task shows the note above the description, and Give back returns it with an answer
+[workspace] › give-work-beyond-team.spec.ts › a private team lists members only and explains when nobody else can take a delegation
+[workspace] › handed-back-waits.spec.ts › a person who delegates tasks that nobody has becomes their assignee in the same write, and Undo takes both back
+[workspace] › identity-providers.spec.ts › an admin adds an identity provider with its redirect URI known before saving, never sees the client secret again, and its sign-in button follows Enabled
+[workspace] › inbox.spec.ts › a notification shows in the Inbox when someone else assigns a task, and the group shows their comment once they comment
+[workspace] › inbox.spec.ts › U marks the selected notification read, and U again marks it unread
+[workspace] › inbox.spec.ts › H then 1 hour hides the notification, Show snoozed shows it with its wake time, and Unsnooze brings it back
+[workspace] › inbox.spec.ts › Ctrl+Z takes back the last archive or snooze and then the one before, and stays with the text in a field
+[workspace] › inbox.spec.ts › Alt+U marks every notification on the page read, and one that arrived after the page loaded stays unread
+[workspace] › inbox.spec.ts › the Inbox link shows the unread count and drops it once everything is read
+[workspace] › inbox.spec.ts › a preference cell and a channel switch hold after a reload, and a channel that is off keeps its cells
+[workspace] › initiatives.spec.ts › creates an initiative and opens it
+[workspace] › initiatives.spec.ts › withdraws and reinstates an initiative
+[workspace] › join-teams.spec.ts › a workspace owner finds a private team under Teams, joins it after the notice, and can join it again after leaving it in Settings
+[workspace] › leave-team.spec.ts › leaving a private team from its page opens Teams, and the team is gone from the lists
+[workspace] › link-tokens.spec.ts › an invite and a sign-in link keep their token out of request paths and queries, the Referer, the service worker's caches and the audit log, and opening a link keeps the saved answers of the person who is signed in
+[workspace] › login-methods.spec.ts › the break-glass admin turns password sign-in off after a dialog names the sessions that end, a single sign-on session stays, and that page, another open tab, the sign-in page and invites then ask for single sign-on
+[workspace] › login-methods.spec.ts › a break-glass link opens a page naming the admin, signs in only when its button is pressed, even while password sign-in is off, and works once
+[workspace] › markdown.spec.ts › a mention stores a person as @handle and a task as a link, and renders them by name and title
+[workspace] › markdown.spec.ts › the description saves after typing stops, and a 412 keeps the text and shows the newer version
+[workspace] › markdown.spec.ts › a description edit typed just before leaving the task is saved
+[workspace] › members.spec.ts › an admin invites a member and copies the link shown once, and after the person accepts it they are listed as an active member with no pending invite left
+[workspace] › members.spec.ts › suspending a person says what it ends and signs them out at once, and unsuspending lets them sign in again
+[workspace] › members.spec.ts › changing a member's role to Admin lists them as an admin
+[workspace] › my-tasks.spec.ts › Assigned shows every open task whose assignee or delegate the person is and says who works on a delegated one, Only what I hold narrows it by keyboard and back, and older addresses show everything
+[workspace] › my-tasks.spec.ts › Created lists the tasks the person created, newest first and without groups, completed ones included
+[workspace] › oauth-clients.spec.ts › an admin copies a new client secret once, sees its connection, and disables it
+[workspace] › oauth-sign-in.spec.ts › a test client that knows only the /mcp URL registers, sends the person to sign in and approve on a consent page that cannot be framed and describes Full access as everything the tools that write do, and calls whoami through /mcp as that person
+[workspace] › oauth-sign-in.spec.ts › a workspace admin must choose who a client acts as before Approve works, and one connected as an agent is that agent with its Teams and Read only access, while a member is offered no agent
+[workspace] › offline.spec.ts › after one online visit, My tasks and the Inbox open offline with their saved lists under the offline banner, which goes away back online
+[workspace] › offline.spec.ts › a comment written offline waits through a reload and is sent once back online
+[workspace] › offline.spec.ts › signing out clears the person's saved data
+[workspace] › offline.spec.ts › when a second person's session replaces the first person's, the first person's saved data is cleared before the second person's is saved
+[workspace] › personal-api-keys.spec.ts › a personal API key shows its secret once, works with the API, is stored nowhere in the browser, and stops working once revoked
+[workspace] › personal-api-keys.spec.ts › a member is offered only the permissions a member holds, and a full access key gets exactly those
+[workspace] › project-editing.spec.ts › signing out removes a draft even when the same person returns
+[workspace] › project-page.spec.ts › a teammate's changes update the project and the list while an open edit stays in place
+[workspace] › project-updates.spec.ts › retrying a post after the response is lost creates one update
+[workspace] › project-visibility.spec.ts › a member sees only the participating team and tasks available to them
+[workspace] › project-visibility.spec.ts › removing the last visible team clears the project before the list refreshes, even while detail reads fail
+[workspace] › projects.spec.ts › create, filter, edit, remove a team with tasks, archive and restore
+[workspace] › projects.spec.ts › project dates save once at the end of typing and clear with the button
+[workspace] › projects.spec.ts › status changes refresh progress on the project, its board, its list and after opening a task
+[workspace] › pull-requests.spec.ts › at 1440 pixels a pasted address becomes a link that opens in a new tab without an opener, takes a new title, and is removed
+[workspace] › push.spec.ts › with notifications allowed › Turn on push notifications subscribes with the instance's key and registers this browser, which the list shows as This device
+[workspace] › reactions.spec.ts › a second click removes a reaction while the first write is held
+[workspace] › relay.spec.ts › an admin sets up a project, delegates a task with a note, and closes it after the member hands it back
+[workspace] › resolve-thread.spec.ts › resolving collapses a thread to one line with focus kept on the line, ignores a second click while resolving, opens by click and by keyboard, leaves a replied thread resolved, and reopens
+[workspace] › saved-views.spec.ts › Me in a view is whoever opens it
+[workspace] › saved-views.spec.ts › someone who has not joined a public team opens its shared views
+[workspace] › saved-views.spec.ts › a filtered board is saved, opened by a second person elsewhere, renamed, made personal, shared and deleted by keyboard at 1280 px
+[workspace] › saved-views.spec.ts › a failed save keeps the name and says why, and sending again makes one view
+[workspace] › search-scope.spec.ts › task searches explain their scope and point to comment search
+[workspace] › security-headers.spec.ts › the main pages run without a content policy violation, and the form of the consent page posts with the server's origin
+[workspace] › select-tasks.spec.ts › X, Shift-click, Shift with an arrow, Ctrl+A and Esc select tasks in a list, and the number follows
+[workspace] › select-tasks.spec.ts › the selected tasks of a list change together, at most four at a time, stay selected, and leave when archived
+[workspace] › settings.spec.ts › a member sees only account pages and administered projects, hides Administration links, commands and main/create controls while keeping Ctrl+K and C, gets Not found on Administration routes and real or unknown details without admin-only API requests, and cannot edit another project's settings
+[workspace] › settings.spec.ts › a workspace admin sees Account, Administration and Your teams in order, each page opens at its own URL, and Back to app returns to the page Settings was opened from
+[workspace] › settings.spec.ts › a signed-out direct link to a webhook returns there after sign-in and survives reload
+[workspace] › shell.spec.ts › the sidebar lists personal and workspace links and the teams the person has joined, leaves out a team they have not joined, and reaches each page
+[workspace] › shell.spec.ts › / replaces its history entry with /my-tasks/assigned, which lists the open tasks the person holds under My tasks with the Assigned tab
+[workspace] › shell.spec.ts › below 768 pixels a drawer replaces the sidebar: focus stays inside it, Escape closes it and returns focus to its trigger, choosing a page closes it, and nothing scrolls sideways at 390 pixels
+[workspace] › shell.spec.ts › a direct task link opens the task after signing in, and Sign out in the workspace menu returns to the sign-in page
+[workspace] › shell.spec.ts › signing in with a return path that names another site opens the start page of this site
+[workspace] › shell.spec.ts › signing out in one tab takes the other tab from its task to the sign-in page, and signing in as another person there opens the task again for that person
+[workspace] › sign-in-again.spec.ts › a page whose session ended asks the same person to sign in with a password, keeps the typed comment, the focus and an open menu, and reads again
+[workspace] › sign-in-again.spec.ts › a new sign-in closes the question in the person's other tab, which keeps its text without loading again and still starts over when another person signs in
+[workspace] › sign-in-methods.spec.ts › a person links a provider by signing in there once, returns to Security & access with it listed, and unlinks it while their password still signs them in
+[workspace] › sign-in-refusals.spec.ts › while ten failed sign-ins from elsewhere refuse an email, the browser that signed in to its account before still signs in, and without its cookies the sign-in page says how many minutes to wait
+[workspace] › task-detail.spec.ts › a direct link and a previous identifier open the task under its project, identifier and title, and Back returns focus to the row it was opened from in the project list and My tasks
+[workspace] › task-detail.spec.ts › a notification opens its task from the Inbox with the comment in Activity, and Back returns focus to that notification
+[workspace] › task-detail.spec.ts › while the server is slow, a description save, a status change and two label toggles all save in turn: none is refused and no label is lost
+[workspace] › task-detail.spec.ts › a property change waits for the server: two quick changes both save, a change is kept when someone else changed another field and refused with the latest shown when they changed the same one, and offline it fails with the offline message and is never sent
+[workspace] › task-editing.spec.ts › the title is edited in place: Enter and leaving the field save it, Escape restores it, and an empty title is not saved
+[workspace] › task-editing.spec.ts › a title that someone else changed meanwhile is shown next to the typed one and only replaced on request, and another change to the task does not stop the save
+[workspace] › task-editing.spec.ts › at 390 pixels a person edits and deletes their own comment, cannot edit or delete the comment of someone else, and the draft of a new comment stays as it is
+[workspace] › task-editing.spec.ts › Archive task takes the task out of lists, its page still opens and says that it is archived, and Restore brings it back
+[workspace] › task-filters.spec.ts › menu filters by status, assignee, priority, labels, and due date without extra task requests
+[workspace] › task-filters.spec.ts › address keeps filters across reload, back, colleague link, layout switch, and clears on other tabs
+[workspace] › task-holder.spec.ts › at 1280 px the task page names the delegate, the newest progress and who has each sub-task
+[workspace] › task-keys.spec.ts › on a task page S, P, A, L and Shift+P open their menus, and I assigns the task when single-key shortcuts apply
+[workspace] › task-outcome-field.spec.ts › set, change and clear the project with the keyboard, and remove an archived option after refusal
+[workspace] › task-peek.spec.ts › Space on a task of a list shows it with one read, and Space or Esc goes back to the same place
+[workspace] › task-relations.spec.ts › a task links to its parent and lists its sub-tasks with status, assignee and how many of the readable ones are finished, hidden ones included
+[workspace] › task-relations.spec.ts › sub-tasks are added one after another with the team, priority, project and own assignment of the parent, and without its labels
+[workspace] › task-relations.spec.ts › by keyboard alone a parent, a blocker, a blocked task and a sub-task are added and removed, and focus stays on the page
+[workspace] › task-views.spec.ts › the Display menu switches layout, grouping, ordering and the priority and assignee properties; the list leaves out empty groups and the board keeps every status; the options come back after a reload and in another browser
+[workspace] › task-views.spec.ts › at 1280 pixels Active and Backlog show only the tasks and statuses of their view, and each view keeps its own Display options and shared default after a reload and in another browser
+[workspace] › task-views.spec.ts › a status changes from the keyboard through its labeled picker; a change is kept when someone else changed another field, and refused with the latest shown when they changed the same one; offline the pickers are unavailable
+[workspace] › team-create.spec.ts › suggests and validates a key, retains input on reserved keys, and opens the new team's settings
+[workspace] › team-create.spec.ts › a member without teams can create the first team and then create tasks
+[workspace] › team-members.spec.ts › a person who cannot open the team gets Not found at the address of its list
+[workspace] › team-recovery.spec.ts › Delete team › the keyboard deletes a team and returns to Teams at 1280 pixels
+[workspace] › team-visibility.spec.ts › Create team offers Public, already chosen, and Private, and creates the team that was chosen
+[workspace] › team-visibility.spec.ts › at 390 pixels and with the keyboard, Make public names the projects people can then read, and a refused request keeps the dialog and the setting
+[workspace] › team-visibility.spec.ts › a page that reads again under control › a person who loses access to an open team sees Not found at the next request, and a reload leaves nothing of the team in the offline store
+[workspace] › this-week.spec.ts › copy uses the displayed snapshot, refresh updates it, and By day survives unavailable reports
+[workspace] › timeline.spec.ts › the keyboard alone opens the timeline, moves through its rows, changes a status, selects, changes the days and opens a task
+[workspace] › two-factor.spec.ts › a person turns on two-factor authentication with a code from the shown setup key, signs out, and signs in with a fresh code
+[workspace] › two-factor.spec.ts › an admin resets a member's two-factor authentication from Members, the row then shows it off and offers no reset, and the member signs in with the password alone
+[workspace] › two-factor.spec.ts › sign-in request › after the password, the code field has focus; a wrong code is refused with the same error as a wrong password, Back keeps the email and moves focus to the password, and Enter with the right code signs in while Back is disabled
+[workspace] › undo-changes.spec.ts › in a list a status set by key shows a message, and Ctrl+Z puts the row back with the focus
+[workspace] › undo-changes.spec.ts › after someone else signed in in the tab Ctrl+Z changes nothing
+[workspace] › unsent-comment.spec.ts › a comment sent without a connection stands above the empty box until it is sent with the connection back
+[workspace] › unsent-comment.spec.ts › a comment whose answer was lost is posted once, and the same text written again is a new comment
+[workspace] › unsent-texts.spec.ts › texts that wait are counted in one line on every page, survive a reload, and are sent in the order written
+[workspace] › webhooks.spec.ts › an admin creates a team webhook to a local receiver and sees its signing secret once, a ping is delivered, the webhook is disabled and enabled again, edited, its secret rotated, a range replayed, and it is deleted
+[workspace] › workspace-roles.spec.ts › an admin who is not an owner manages members and agents, sees no owner-only settings, changes no owner, makes nobody an owner, and opens a private team only after joining it
+[workspace] › workspace-roles.spec.ts › an owner changes workspace roles without changing private team membership
+[workspace] › workspace-settings.spec.ts › an admin renames the workspace and the sidebar shows the new name
+[workspace] › workspace-settings.spec.ts › with Admins only, a member has no way to create a team in the sidebar or the command menu while an admin has both, and Everyone brings them back
+[workspace] › workspace-views.spec.ts › with a service worker › workspace views keep live answers out of offline storage and refuse saved answers
+[workspace] › writes-survive-reload.spec.ts › with the service worker blocked › a task priority sent before reload reaches the server

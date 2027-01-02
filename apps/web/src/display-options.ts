@@ -22,6 +22,13 @@ export type Layout = Display["layout"];
 export type ShownLayout = Layout | "timeline";
 export type Grouping = Display["taskGrouping"];
 export type Ordering = Display["viewOrdering"];
+export type DisplayOrder = Pick<
+  Display,
+  | "viewOrdering"
+  | "orderReversed"
+  | "orderByTimeInStatus"
+  | "orderByRecentlyFinished"
+>;
 
 export type DisplayView =
   | { viewType: TeamViewType; project: ProjectKey }

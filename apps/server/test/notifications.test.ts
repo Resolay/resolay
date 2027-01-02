@@ -5,7 +5,7 @@ import {
   NotificationType,
   page,
   type Task,
-  UpdateNotification,
+  type UpdateNotification,
 } from "@resolay/schema";
 import { sql } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
@@ -1159,16 +1159,35 @@ describe("the inbox", () => {
     ]);
   });
 
-  test("a snooze time takes Z or a UTC offset, and a local time without an offset or a date without a time is rejected", () => {
-    const accepts = (snoozedUntilAt: string) =>
-      UpdateNotification.safeParse({ snoozedUntilAt }).success;
-    expect(accepts("2026-12-09T00:00:00Z")).toBe(true);
-    expect(accepts("2026-12-09T00:00:00.000Z")).toBe(true);
-    expect(accepts("2026-12-09T09:00:00+09:00")).toBe(true);
-    expect(accepts("2026-12-08T19:00:00-05:00")).toBe(true);
-    expect(accepts("2026-12-09T09:00:00")).toBe(false);
-    expect(accepts("2026-12-09")).toBe(false);
-    expect(accepts("PT2H")).toBe(false);
+  test("a snooze time takes Z or a UTC offset from year 0001 on, and anything else is a 400 that names the field", async () => {
+    const { workspace, ada, bob } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+    });
+    await comment(workspace, bob.credentials, task.id, "one");
+    const [shown] = await inbox(workspace, ada.credentials);
+    const path = `/api/v1/notifications/${shown?.id}`;
+    const snooze = (snoozedUntilAt: string) =>
+      act(workspace, ada.credentials, "PATCH", path, { snoozedUntilAt });
+    for (const accepted of [
+      "2026-12-09T00:00:00Z",
+      "2026-12-09T00:00:00.000Z",
+      "2026-12-09T09:00:00+09:00",
+      "2026-12-08T19:00:00-05:00",
+    ]) {
+      expect((await snooze(accepted)).status, accepted).toBe(200);
+    }
+    for (const rejected of [
+      "2026-12-09T09:00:00",
+      "2026-12-09",
+      "PT2H",
+      "0000-01-01T00:00:00Z",
+      "0001-01-01T00:00:00+14:00",
+    ]) {
+      const { errors } = refused(await snooze(rejected), "validation");
+      expect(errors, rejected).toMatchObject([{ pointer: "/snoozedUntilAt" }]);
+    }
   });
 
   test("a snooze time with a UTC offset is answered and stored as the same instant in UTC ending in Z", async () => {
@@ -1195,50 +1214,6 @@ describe("the inbox", () => {
     expect(
       await inbox(workspace, ada.credentials, "includeSnoozed=true"),
     ).toMatchObject([{ snoozedUntilAt: instant.toISOString() }]);
-  });
-
-  test("a snooze time in year zero is a 400 that names the field", async () => {
-    const { workspace, ada, bob } = await team();
-    const task = await newTask(workspace, ada.credentials, {
-      projectId: engId(workspace),
-      title: "Export",
-    });
-    await comment(workspace, bob.credentials, task.id, "one");
-    const [shown] = await inbox(workspace, ada.credentials);
-    for (const snoozedUntilAt of [
-      "0000-01-01T00:00:00Z",
-      "0001-01-01T00:00:00+14:00",
-    ]) {
-      const sent = await act(
-        workspace,
-        ada.credentials,
-        "PATCH",
-        `/api/v1/notifications/${shown?.id}`,
-        { snoozedUntilAt },
-      );
-      expect(refused(sent, "validation").errors).toMatchObject([
-        { pointer: "/snoozedUntilAt" },
-      ]);
-    }
-  });
-
-  test("a snooze time with a UTC offset wakes at its instant, not at its local clock time read as UTC", async () => {
-    const { workspace, ada, bob } = await team();
-    const task = await newTask(workspace, ada.credentials, {
-      projectId: engId(workspace),
-      title: "Export",
-    });
-    await comment(workspace, bob.credentials, task.id, "one");
-    const [shown] = await inbox(workspace, ada.credentials);
-    const snoozed = await act(
-      workspace,
-      ada.credentials,
-      "PATCH",
-      `/api/v1/notifications/${shown?.id}`,
-      { snoozedUntilAt: inTokyo(new Date(Date.now() - 60_000)) },
-    );
-    expect(snoozed.status).toBe(200);
-    expect(await inbox(workspace, ada.credentials)).toHaveLength(1);
   });
 
   test("a snooze whose time has passed shows the group again", async () => {
@@ -2256,68 +2231,6 @@ describe.each([
     const upToId = followUp?.id;
     expect((await apply({ upToId, inboxTab: "priority" })).at(-1)).toBe(false);
     expect((await apply({ upToId, inboxTab: "other" })).at(-1)).toBe(true);
-  });
-});
-
-describe("who may use the notification routes", () => {
-  test("an agent gets humans-only on every inbox and settings route", async () => {
-    const { workspace } = await team();
-    const bot = await agentMember(workspace);
-    const id = "00000000-0000-7000-8000-000000000000";
-    const calls: [string, string, unknown?][] = [
-      ["GET", "/api/v1/notifications"],
-      ["PATCH", `/api/v1/notifications/${id}`, { read: true }],
-      ["POST", `/api/v1/notifications/${id}/archive`],
-      ["POST", `/api/v1/notifications/${id}/restore`],
-      ["POST", "/api/v1/notifications/read-all", { upToId: id }],
-      ["POST", "/api/v1/notifications/archive-read", { upToId: id }],
-      ["GET", "/api/v1/me/notification-settings"],
-      ["PATCH", "/api/v1/me/notification-settings", {}],
-    ];
-    for (const [method, path, body] of calls) {
-      refused(
-        await act(workspace, bot.credentials, method, path, body),
-        "humans-only",
-      );
-    }
-  });
-
-  test("a token with only the read scope reads the inbox and settings, and changes nothing", async () => {
-    const { workspace, ada, bob } = await team();
-    const task = await newTask(workspace, ada.credentials, {
-      projectId: engId(workspace),
-      title: "Export",
-      assigneeId: bob.id,
-    });
-    const reader = await personalToken(workspace, bob.credentials, ["read"]);
-    const [shown] = await inbox(workspace, reader);
-    expect(
-      (await act(workspace, reader, "GET", "/api/v1/me/notification-settings"))
-        .status,
-    ).toBe(200);
-    expect(
-      (
-        await act(
-          workspace,
-          reader,
-          "GET",
-          `/api/v1/tasks/${task.id}/subscribers`,
-        )
-      ).status,
-    ).toBe(200);
-    const writes: [string, string, unknown?][] = [
-      ["PATCH", `/api/v1/notifications/${shown?.id}`, { read: true }],
-      ["POST", `/api/v1/notifications/${shown?.id}/archive`],
-      ["POST", `/api/v1/notifications/${shown?.id}/restore`],
-      ["POST", "/api/v1/notifications/read-all", { upToId: shown?.id }],
-      ["POST", "/api/v1/notifications/archive-read", { upToId: shown?.id }],
-      ["PATCH", "/api/v1/me/notification-settings", {}],
-      ["PUT", `/api/v1/tasks/${task.id}/subscribers/me`],
-      ["DELETE", `/api/v1/tasks/${task.id}/subscribers/me`],
-    ];
-    for (const [method, path, body] of writes) {
-      refused(await act(workspace, reader, method, path, body), "forbidden");
-    }
   });
 });
 

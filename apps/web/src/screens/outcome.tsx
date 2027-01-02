@@ -144,8 +144,8 @@ function LoadedOutcome({
   }, [online, error, refetch]);
   useEffect(() => {
     if (outcomeNotFound(error))
-      for (const kind of ["initiative", "milestone"])
-        keepProjectDraft(me.id, `${kind}/${id}`);
+      for (const { projectSlot: slot } of projectDrafts(me.id))
+        if (slot.includes(`/${id}`)) keepProjectDraft(me.id, slot);
   }, [error, me.id, id]);
   const failure =
     error && !(data && networkFailures.has(error)) ? (

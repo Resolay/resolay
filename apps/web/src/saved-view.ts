@@ -6,10 +6,16 @@ import {
   type ViewCondition,
   ViewDisplay,
   ViewFilter,
+  viewPreferencesOf,
   WorkspaceView,
   WorkspaceViewFilter,
 } from "@resolay/schema";
-import { type Display, displayViews, shownLayout } from "./display-options.ts";
+import {
+  type Display,
+  type DisplayOrder,
+  displayViews,
+  shownLayout,
+} from "./display-options.ts";
 import {
   filterKeys,
   filtersFromSearch,
@@ -182,6 +188,22 @@ export const readWorkspaceDraft = (draft: unknown) =>
 export type WorkspaceDraft = NonNullable<
   ReturnType<typeof workspaceDraft.parse>
 >;
+
+const workspaceOrder = viewPreferencesOf.allTasks
+  .pick({
+    viewOrdering: true,
+    orderByTimeInStatus: true,
+    orderByRecentlyFinished: true,
+    orderReversed: true,
+  })
+  .required()
+  .strip();
+export const readWorkspaceOrder = (order: unknown) =>
+  workspaceOrder.safeParse(order).data;
+export const workspaceOrderOf = ({
+  orderReversed = false,
+  ...display
+}: DisplayOrder) => workspaceOrder.parse({ ...display, orderReversed });
 
 export const patchWorkspaceFilter = (
   base: WorkspaceViewFilter,

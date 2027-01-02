@@ -329,27 +329,26 @@ describe("the authorization request", () => {
     }
   });
 
-  test.each([
-    { case: "a plain challenge", fields: { code_challenge_method: "plain" } },
-    { case: "no challenge method", fields: { code_challenge_method: null } },
-    { case: "no challenge", fields: { code_challenge: null } },
-    { case: "a malformed challenge", fields: { code_challenge: "short" } },
-    { case: "no redirect URI", fields: { redirect_uri: null } },
-    { case: "an implicit grant", fields: { response_type: "token" } },
-    { case: "no client ID", fields: { client_id: null } },
-    { case: "a client ID that names no client", fields: { client_id: "x" } },
-  ])(
-    "$case shows the error page before and after sign-in and never redirects",
-    async ({ fields }) => {
-      const { app, mia } = await team();
-      const client = await registered(app);
-      const { challenge } = pkce();
+  test("a missing or unusable challenge, redirect URI, response type or client ID shows the error page before and after sign-in and never redirects", async () => {
+    const { app, mia } = await team();
+    const client = await registered(app);
+    const { challenge } = pkce();
+    for (const fields of [
+      { code_challenge_method: "plain" },
+      { code_challenge_method: null },
+      { code_challenge: null },
+      { code_challenge: "short" },
+      { redirect_uri: null },
+      { response_type: "token" },
+      { client_id: null },
+      { client_id: "x" },
+    ]) {
       const query = authorizeQuery(client.client_id, challenge, fields);
       for (const as of [{ kind: "anonymous" } as const, mia.credentials]) {
         refusalPage(await authorize(app, as, query));
       }
-    },
-  );
+    }
+  });
 
   test("an unknown client, or a redirect URI the client did not register, shows the error page with fixed text and never redirects", async () => {
     const { workspace, app, mia } = await team();
@@ -1165,11 +1164,11 @@ describe("an authorization end to end", () => {
     },
   );
 
-  test.each(responseParameters)(
-    "a metadata document that lists a redirect URI whose query already holds %s, which Resolay adds when it sends the browser back, shows the error page and grants nothing",
-    async (name) => {
-      const { workspace, app, mia } = await team();
-      const document = await startReceiver(trustLoopbackCertificate());
+  test("a metadata document that lists a redirect URI whose query already holds a parameter that Resolay adds when it sends the browser back shows the error page and grants nothing", async () => {
+    const { workspace, app, mia } = await team();
+    const document = await startReceiver(trustLoopbackCertificate());
+    const { challenge } = pkce();
+    for (const [fetched, name] of responseParameters.entries()) {
       document.respondWith([
         {
           status: 200,
@@ -1184,7 +1183,6 @@ describe("an authorization end to end", () => {
           }),
         },
       ]);
-      const { challenge } = pkce();
       refusalPage(
         await authorize(
           app,
@@ -1192,10 +1190,11 @@ describe("an authorization end to end", () => {
           authorizeQuery(document.url, challenge),
         ),
       );
-      expect(await count(workspace, "oauth_grant")).toBe(0);
-      expect(document.received).toHaveLength(1);
-    },
-  );
+      expect(await count(workspace, "oauth_client")).toBe(0);
+      expect(document.received).toHaveLength(fetched + 1);
+    }
+    expect(await count(workspace, "oauth_grant")).toBe(0);
+  });
 
   test("Approve and Cancel fetch a metadata document again once it expired, and when its new version drops the redirect URI both show the error page, never redirect, and grant nothing", async () => {
     const { workspace, app, mia } = await team();

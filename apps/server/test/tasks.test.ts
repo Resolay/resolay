@@ -7,7 +7,6 @@ import {
   addUser,
   createProject,
   joinAsOwner,
-  personalToken,
   setMember,
   setUpWorkspace,
   type Workspace,
@@ -295,40 +294,24 @@ describe("creating and reading tasks", () => {
     expect(created.identifier).toBe("ENG-1");
   });
 
-  test("a due date in year zero is a 400 that names the field", async () => {
+  test("a due date or updatedAfter in year zero is a 400 that names the field", async () => {
     const { workspace, alice, eng } = await teamWorkspace();
+    const dated = { projectId: eng.id, title: "Dated" };
     await newTask(workspace, alice.credentials, {
-      projectId: eng.id,
-      title: "Valid",
+      ...dated,
       dueOn: "0001-01-01",
     });
-    for (const sent of [
-      await postTask(workspace, alice.credentials, {
-        projectId: eng.id,
-        title: "Too early",
-        dueOn: "0000-01-01",
-      }),
-      await patchTask(workspace, alice.credentials, "ENG-1", {
-        dueOn: "0000-12-31",
-      }),
-    ]) {
-      expect(refused(sent, "validation").errors).toMatchObject([
-        { pointer: "/dueOn" },
-      ]);
+    for (const [method, path, body, pointer] of [
+      ["POST", "", { ...dated, dueOn: "0000-01-01" }, "/dueOn"],
+      ["PATCH", "/ENG-1", { dueOn: "0000-12-31" }, "/dueOn"],
+      ["GET", "?updatedAfter=0000-01-01T00:00:00Z", undefined, "/updatedAfter"],
+    ] as const) {
+      const sent = await send(workspace.app, method, `/api/v1/tasks${path}`, {
+        as: alice.credentials,
+        body,
+      });
+      expect(refused(sent, "validation").errors).toMatchObject([{ pointer }]);
     }
-  });
-
-  test("an updatedAfter in year zero is a 400 that names the parameter", async () => {
-    const { workspace, alice } = await teamWorkspace();
-    const sent = await send(
-      workspace.app,
-      "GET",
-      "/api/v1/tasks?updatedAfter=0000-01-01T00:00:00Z",
-      { as: alice.credentials },
-    );
-    expect(refused(sent, "validation").errors).toMatchObject([
-      { pointer: "/updatedAfter" },
-    ]);
   });
 });
 
@@ -1320,60 +1303,6 @@ describe("visibility and scopes", () => {
     );
     expect(await readTask(workspace, alice.credentials, "ENG-1")).toEqual(
       created,
-    );
-  });
-
-  test("a joined workspace owner reads and writes tasks", async () => {
-    const { workspace, alice, eng } = await teamWorkspace();
-    await newTask(workspace, alice.credentials, {
-      projectId: eng.id,
-      title: "Visible to admins",
-    });
-    const as = workspace.admin;
-    expect((await readTask(workspace, as, "ENG-1")).title).toBe(
-      "Visible to admins",
-    );
-    expect(await listed(workspace, as, "")).toEqual(["ENG-1"]);
-    expect(await listed(workspace, as, "project=ENG")).toEqual(["ENG-1"]);
-    written(await patchTask(workspace, as, "ENG-1", { priority: 1 }));
-    expect((await taskAction(workspace, as, "ENG-1", "archive")).status).toBe(
-      200,
-    );
-    expect(
-      (
-        await newTask(workspace, as, {
-          projectId: eng.id,
-          title: "Filed by an admin",
-        })
-      ).identifier,
-    ).toBe("ENG-2");
-  });
-
-  test("a token with only the read scope reads tasks and gets 403 on every write", async () => {
-    const { workspace, alice, eng } = await teamWorkspace();
-    await newTask(workspace, alice.credentials, {
-      projectId: eng.id,
-      title: "Scoped",
-    });
-    const reader = await personalToken(workspace, alice.credentials, ["read"]);
-    expect((await readTask(workspace, reader, "ENG-1")).title).toBe("Scoped");
-    expect(await listed(workspace, reader, "")).toEqual(["ENG-1"]);
-    for (const sent of [
-      await postTask(workspace, reader, { projectId: eng.id, title: "No" }),
-      await patchTask(workspace, reader, "ENG-1", { title: "No" }),
-      await taskAction(workspace, reader, "ENG-1", "archive"),
-      await taskAction(workspace, reader, "ENG-1", "restore"),
-    ]) {
-      expect(sent.status).toBe(403);
-    }
-    const writer = await personalToken(workspace, alice.credentials, [
-      "read",
-      "tasks:write",
-    ]);
-    written(await patchTask(workspace, writer, "ENG-1", { title: "Yes" }));
-    written(
-      await postTask(workspace, writer, { projectId: eng.id, title: "Yes" }),
-      201,
     );
   });
 

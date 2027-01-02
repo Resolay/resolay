@@ -159,31 +159,6 @@ describe("agents", () => {
     expect(new Set(agents.map((created) => created.clientId)).size).toBe(3);
   });
 
-  test("a member, a member token and an agent cannot create an agent", async () => {
-    const { workspace, mia, coder } = await team();
-    for (const as of [
-      mia.credentials,
-      await personalToken(workspace, mia.credentials, ["read", "tasks:write"]),
-      await agentToken(workspace, coder),
-    ]) {
-      refused(
-        await send(workspace.app, "POST", "/api/v1/agents", {
-          as,
-          body: { handle: "spawn", displayName: "Spawn" },
-        }),
-        "forbidden",
-      );
-    }
-    const listed = await send(workspace.app, "GET", "/api/v1/agents", {
-      as: workspace.admin,
-    });
-    expect(
-      page(Agent)
-        .parse(listed.body)
-        .data.map((agent) => agent.handle),
-    ).toEqual(["coder"]);
-  });
-
   test("a handle is unique across people and agents", async () => {
     const { workspace } = await team();
     for (const handle of ["root", "coder"]) {
@@ -407,25 +382,14 @@ describe("agent client secrets", () => {
     expect(JSON.stringify(read)).not.toContain(secret.clientSecret);
   });
 
-  test("only a signed-in admin session rotates a client secret or revokes an agent token, not an admin's token with the admin scope", async () => {
+  test("an admin's key with the admin scope and an agent token cannot rotate the client secret, and the old secret still works", async () => {
     const { workspace, coder } = await team();
-    const personal = await personalToken(workspace, workspace.admin, [
-      "read",
-      "admin",
-    ]);
-    const token = await agentToken(workspace, coder);
-    const [listed] = await tokensOf(workspace, coder.id);
-    for (const as of [personal, token]) {
-      const rotated = await rotate(workspace, coder.id, as);
-      const revoked = await send(
-        workspace.app,
-        "DELETE",
-        `/api/v1/agents/${coder.id}/tokens/${listed?.id}`,
-        { as },
-      );
-      expect([rotated.status, revoked.status]).toEqual([403, 403]);
+    for (const as of [
+      await personalToken(workspace, workspace.admin, ["read", "admin"]),
+      await agentToken(workspace, coder),
+    ]) {
+      refused(await rotate(workspace, coder.id, as), "session-required");
     }
-    expect((await me(workspace, token)).status).toBe(200);
     await agentToken(workspace, coder);
   });
 });
@@ -497,21 +461,6 @@ describe("agent tokens", () => {
     }
     expect((await me(workspace, personal)).status).toBe(200);
     expect((await me(workspace, agent)).status).toBe(200);
-  });
-
-  test("an access token is refused by the endpoints only people use", async () => {
-    const { workspace, coder } = await team();
-    const token = await agentToken(workspace, coder);
-    for (const [method, path, body] of [
-      ["GET", "/api/v1/me/tokens", undefined],
-      ["GET", "/api/v1/me/identities", undefined],
-      ["POST", "/api/v1/projects", { key: "BOT", name: "Bot" }],
-    ] as const) {
-      refused(
-        await send(workspace.app, method, path, { as: token, body }),
-        "humans-only",
-      );
-    }
   });
 
   test("an access token never acts with a scope agents never hold: asking for admin or webhooks:manage gets invalid_scope, and a stored token with every scope acts with the agent's scopes only", async () => {

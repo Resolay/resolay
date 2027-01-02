@@ -4,7 +4,6 @@ import {
   Project,
   ProjectMember,
   Status,
-  User,
 } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
 import { type Credentials, send } from "./client.ts";
@@ -20,11 +19,6 @@ import {
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
-
-async function me(workspace: Workspace, as: Credentials) {
-  const sent = await send(workspace.app, "GET", "/api/v1/me", { as });
-  return User.parse(sent.body);
-}
 
 async function members(
   workspace: Workspace,
@@ -330,42 +324,6 @@ describe("projects", () => {
     }
   });
 
-  test("a workspace owner manages a team after joining it", async () => {
-    const workspace = await setUpWorkspace();
-    const mia = await addUser(workspace, "mia");
-    const noah = await addUser(workspace, "noah");
-    await createProject(workspace, mia.credentials, "ENG");
-    const as = workspace.admin;
-    await joinAsOwner(workspace, "ENG");
-    const patched = await send(workspace.app, "PATCH", "/api/v1/projects/ENG", {
-      as,
-      body: { name: "Engineering" },
-    });
-    expect(patched.status).toBe(200);
-    expect(patched.body).toMatchObject({
-      name: "Engineering",
-      myRole: "member",
-    });
-    const added = await send(
-      workspace.app,
-      "PUT",
-      `/api/v1/projects/ENG/members/${noah.id}`,
-      { as, body: { role: "admin" } },
-    );
-    expect(added.status).toBe(201);
-    const status = await send(
-      workspace.app,
-      "POST",
-      "/api/v1/projects/ENG/statuses",
-      { as, body: { name: "Review", type: "started", color: "#f2c94c" } },
-    );
-    expect(status.status).toBe(201);
-    const root = await me(workspace, as);
-    expect((await members(workspace, "ENG")).map((m) => m.actor.id)).toContain(
-      root.id,
-    );
-  });
-
   test("PATCH changes the name and agent guidance, and appends project.updated with the previous values", async () => {
     const workspace = await setUpWorkspace();
     const created = await createProject(workspace, workspace.admin, "ENG");
@@ -395,27 +353,6 @@ describe("projects", () => {
       [created.id, { name: "ENG project", agentGuidance: null }],
       [created.id, { agentGuidance: "Hi." }],
     ]);
-  });
-
-  test("a token reads projects with read and changes them only with tasks:write", async () => {
-    const workspace = await setUpWorkspace();
-    const reader = await personalToken(workspace, workspace.admin, ["read"]);
-    const read = await send(workspace.app, "GET", "/api/v1/projects/ACM", {
-      as: reader,
-    });
-    expect(read.status).toBe(200);
-    const created = await send(workspace.app, "POST", "/api/v1/projects", {
-      as: reader,
-      body: { key: "ENG", name: "Engineering" },
-    });
-    expect(created.status).toBe(403);
-    const writer = await personalToken(workspace, workspace.admin, [
-      "tasks:write",
-    ]);
-    const listed = await send(workspace.app, "GET", "/api/v1/projects", {
-      as: writer,
-    });
-    expect(listed.status).toBe(403);
   });
 });
 

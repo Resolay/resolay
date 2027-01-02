@@ -748,6 +748,34 @@ describe("approving a client for an agent", () => {
     expect(await grantRows(workspace)).toEqual({ grants: 0, tokens: 0 });
   });
 
+  test("approve-as-agent without the ID of an agent, and approve with an agent, connect nothing", async () => {
+    const { workspace, app, mia, coder, client } = await agentTeam();
+    for (const [status, fields] of [
+      [403, { decision: "approve-as-agent", agent: mia.id }],
+      [403, { decision: "approve-as-agent", agent: crypto.randomUUID() }],
+      [400, { decision: "approve-as-agent" }],
+      [400, { decision: "approve-as-agent", agent: "coder" }],
+      [400, { decision: "approve", agent: coder.id }],
+    ] as const) {
+      const { request } = await consentRequest(
+        app,
+        mia.credentials,
+        client.client_id,
+      );
+      const answer = await decide(app, mia.credentials, {
+        request,
+        access: "full",
+        ...fields,
+      });
+      expect([fields, answer.status, answer.headers.get("location")]).toEqual([
+        fields,
+        status,
+        null,
+      ]);
+      expect(await grantRows(workspace)).toEqual({ grants: 0, tokens: 0 });
+    }
+  });
+
   type Answer = Record<string, string>;
   const refusals: {
     answer: string;
@@ -769,34 +797,6 @@ describe("approving a client for an agent", () => {
         await change(workspace, `agents/${coder.id}`, { deactivated: true });
         return { decision: "approve-as-agent", agent: coder.id };
       },
-    },
-    {
-      answer: "approve-as-agent for an ID that is a person's",
-      status: 403,
-      fields: ({ mia }) => ({ decision: "approve-as-agent", agent: mia.id }),
-    },
-    {
-      answer: "approve-as-agent for an unknown ID",
-      status: 403,
-      fields: () => ({
-        decision: "approve-as-agent",
-        agent: crypto.randomUUID(),
-      }),
-    },
-    {
-      answer: "approve-as-agent without an agent",
-      status: 400,
-      fields: () => ({ decision: "approve-as-agent" }),
-    },
-    {
-      answer: "approve-as-agent with a handle in place of the ID",
-      status: 400,
-      fields: () => ({ decision: "approve-as-agent", agent: "coder" }),
-    },
-    {
-      answer: "approve with an agent",
-      status: 400,
-      fields: ({ coder }) => ({ decision: "approve", agent: coder.id }),
     },
   ];
 
