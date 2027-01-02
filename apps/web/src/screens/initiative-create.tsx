@@ -65,7 +65,7 @@ type Ready = Partial<PlanDraft> & {
 
 export function refusal(error: unknown, missing: string, again?: boolean) {
   if (isProblem(error, "outcome-archived"))
-    return "The project is archived, so nothing was saved.";
+    return `The project is archived${again ? "" : ", so nothing was saved"}.`;
   if (isProblem(error, "task-archived"))
     return "The task is archived, so nothing was saved.";
   if (isProblem(error, "initiative-withdrawn"))

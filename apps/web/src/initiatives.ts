@@ -89,7 +89,7 @@ export const emptyDraft: PlanDraft = {
 };
 
 type DraftKind = PlanKind | "commitment";
-type FormId = OutcomeId | PlanId | CommitmentId;
+type FormId = OutcomeId | PlanId | `${OutcomeId}/${CommitmentId}`;
 
 const slot = (kind: DraftKind, form: FormId) => `${kind}/${form}`;
 

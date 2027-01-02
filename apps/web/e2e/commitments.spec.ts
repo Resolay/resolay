@@ -140,3 +140,31 @@ test("shows commitments to a person who can only read", async ({ page }) => {
   await expect(button(page, "Write commitment")).toHaveCount(0);
   await expect(button(page, "Settle")).toHaveCount(0);
 });
+
+test("warns again after a reload about an earlier save", async ({ page }) => {
+  const { api, path } = await projectFixture();
+  await page.route(
+    "**/commitments",
+    async (route) => {
+      await route.fetch();
+      await route.abort("connectionreset");
+    },
+    { times: 1 },
+  );
+  await openWithoutChanges(page, api, path);
+  await button(page, "Write commitment").click();
+  const own = field(page, "Commitment");
+  await own.fill("Keep the port open.");
+  const dialog = page.getByRole("dialog");
+  const submit = dialog.getByRole("button", { name: "Write commitment" });
+  await submit.click();
+  const alert = dialog.getByRole("alert");
+  await expect(alert).toContainText("unclear whether");
+  await own.fill("Keep the port open all year.");
+  await submit.click();
+  await expect(alert.getByRole("listitem")).toHaveText("Keep the port open.");
+  await page.reload();
+  await button(page, "Write commitment").click();
+  await expect(alert).toContainText("Your earlier save may be in this list");
+  await expect(alert.getByRole("listitem")).toHaveText("Keep the port open.");
+});

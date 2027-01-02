@@ -59,12 +59,12 @@ const commitmentsQuery = (person: ActorId, id: OutcomeId) =>
   });
 
 type Draft = {
-  text?: string;
-  tag?: string | undefined;
-  key?: string | undefined;
-  unclear?: boolean | undefined;
+  text: string;
+  tag: string;
+  key: string | undefined;
+  unclear: boolean;
 };
-type Ready = Draft & { text: string; tag: string; key: string };
+type Shown = { rows: Commitment[]; etag: string };
 type Opened = { id?: CommitmentId | undefined; opener: HTMLElement };
 
 const headingId = "project-commitments";
@@ -94,7 +94,7 @@ function CommitmentDialog({
 }: {
   outcome: Outcome;
   editable: boolean;
-  list: { rows: Commitment[]; etag: string };
+  list: Shown;
   form: Opened;
   onClose: () => void;
 }) {
@@ -102,19 +102,27 @@ function CommitmentDialog({
   const mentions = useWorkspaceMentionSource();
   const { announce } = useCommandHost();
   const { data: me } = useSuspenseQuery(meQuery);
-  const slot = id ?? outcome.id;
+  const slot = id ? (`${outcome.id}/${id}` as const) : outcome.id;
   const target = list.rows.find((row) => row.id === id);
-  const [draft, setDraft] = useState(
-    () => keptPlanDraft<Draft>(me.id, "commitment", slot) ?? {},
+  const tagIn = (shown: Shown) =>
+    (shown.rows.find((row) => row.id === id) ?? shown).etag;
+  const [draft, setDraft] = useState<Draft>(
+    () =>
+      keptPlanDraft<Draft>(me.id, "commitment", slot) ?? {
+        text: "",
+        tag: tagIn(list),
+        key: undefined,
+        unclear: false,
+      },
   );
-  const [seen] = useState((target ?? list).etag);
   const keep = (next: Draft) => {
     keepPlanDraft(me.id, "commitment", slot, next);
     setDraft(next);
   };
-  const { queryKey } = commitmentsQuery(me.id, outcome.id);
+  const unclear = draft.unclear || draft.key !== undefined;
+  const query = commitmentsQuery(me.id, outcome.id);
   const save = useMutation({
-    mutationFn: async ({ text, tag, key }: Ready) => {
+    mutationFn: async ({ text, tag, key }: Draft & { key: string }) => {
       if (connectivity.current() === "offline")
         await api.request(meRoute).catch(() => undefined);
       const headers = { "idempotency-key": key, "if-match": tag };
@@ -134,7 +142,7 @@ function CommitmentDialog({
     onSuccess: async (_, __, session) => {
       if (!session?.isCurrent()) return;
       keepPlanDraft(me.id, "commitment", slot);
-      await client.invalidateQueries({ queryKey });
+      await client.invalidateQueries(query);
     },
     onError: async (error, sent, session) => {
       if (
@@ -146,47 +154,41 @@ function CommitmentDialog({
       if (isProblem(error, "outcome-archived"))
         invalidateOutcomeProgress(client, session, outcome.id);
       const latest = isProblem(error, "precondition-failed")
-        ? await client
-            .fetchQuery(commitmentsQuery(me.id, outcome.id))
-            .catch(() => null)
+        ? await client.fetchQuery(query).catch(() => null)
         : undefined;
       if (latest === null || !session.isCurrent()) return;
-      const seenNow = latest && !id && { tag: latest.etag, unclear: undefined };
-      keep({ ...sent, key: undefined, ...seenNow });
+      keep({ ...sent, key: undefined, tag: latest ? tagIn(latest) : sent.tag });
     },
   });
   const settled = target !== undefined && target.settlement !== null;
   const stopped = !draft.key && (!editable || settled);
-  const unclear = save.variables?.unclear || draft.unclear;
   const moved = !id && isProblem(save.error, "precondition-failed");
+  const warns = !id && draft.unclear;
   const explain = () => {
     if (save.isPending) return undefined;
-    if (moved)
-      return unclear
-        ? "Your earlier save may be in this list. Your draft is kept. Save again only if it is not."
-        : "The commitments of this project changed, so yours was not saved. Your draft is kept. Look at the current ones, then save again.";
     if (settled && !draft.key)
       return unclear
         ? "This commitment is settled, maybe by your earlier save. Your draft is kept."
         : "This commitment was settled meanwhile, so your text was not saved. Your draft is kept.";
-    const lost = draft.key || (save.error && unconfirmed(save.error));
-    if (lost && !isProblem(save.error, "planning-suspended"))
-      return `It’s unclear whether your ${id ? "settlement" : "commitment"} was saved. Your draft is kept, and saving it again unchanged does not ${id ? "apply" : "create"} it twice.`;
+    const archived = `The project is archived${unclear ? "" : ", so nothing was saved"}.`;
     const refused =
       refusal(save.error, "project", unclear) ??
-      (editable ? undefined : "The project is archived, so nothing was saved.");
-    return refused && `${refused} Your draft is kept.`;
+      (editable || draft.key ? undefined : archived);
+    if (isProblem(save.error, "not-found")) return refused;
+    if (refused)
+      return `${refused} ${warns ? "Your earlier save may be in this list. " : ""}Your draft is kept.`;
+    if (warns)
+      return "Your earlier save may be in this list. Your draft is kept. Save again only if it is not.";
+    if (moved)
+      return "The commitments of this project changed, so yours was not saved. Your draft is kept. Look at the current ones, then save again.";
+    if (!unclear || isProblem(save.error, "planning-suspended"))
+      return undefined;
+    return `It’s unclear whether your ${id ? "settlement" : "commitment"} was saved. Your draft is kept, and saving it again unchanged does not ${id ? "apply" : "create"} it twice.`;
   };
   const explanation = explain();
   const submit = () => {
-    const { text = "" } = draft;
-    if (stopped || !text.trim()) return;
-    const ready = {
-      text,
-      tag: draft.tag ?? seen,
-      key: draft.key ?? idempotencyKey(),
-      unclear: draft.unclear || draft.key !== undefined,
-    };
+    if (stopped || !draft.text.trim()) return;
+    const ready = { ...draft, key: draft.key ?? idempotencyKey(), unclear };
     keep(ready);
     save.mutate(ready, {
       onSuccess: () => {
@@ -199,10 +201,8 @@ function CommitmentDialog({
     event?.preventDefault();
     if (save.isPending) return;
     const what = id ? "your settlement" : "this commitment";
-    if (Object.keys(draft).length) {
-      if (!window.confirm(`Discard ${what}?`)) return;
-      keepPlanDraft(me.id, "commitment", slot);
-    }
+    if ((draft.text || unclear) && !window.confirm(`Discard ${what}?`)) return;
+    keepPlanDraft(me.id, "commitment", slot);
     onClose();
   };
   const action = id ? "Settle commitment" : "Write commitment";
@@ -210,7 +210,7 @@ function CommitmentDialog({
     <Dialog open>
       <DialogContent
         title={action}
-        description="Everyone who can open this project, now or later, reads this text. A commitment can be settled, but never edited or deleted."
+        description={`Everyone who can open this project, now or later, reads this text. ${id ? "Neither the commitment nor its settlement can be edited or deleted." : "A commitment can be settled, but never edited or deleted."}`}
         onEscapeKeyDown={dismiss}
         onInteractOutside={dismiss}
         onCloseAutoFocus={(event) => {
@@ -234,21 +234,17 @@ function CommitmentDialog({
           >
             <MarkdownField
               label={id ? "How it ended and why" : "Commitment"}
-              defaultValue={draft.text ?? ""}
+              defaultValue={draft.text}
               mentions={mentions}
               onChange={(text) =>
-                keep({
-                  text,
-                  tag: draft.tag ?? seen,
-                  unclear: draft.unclear || draft.key !== undefined,
-                })
+                keep({ ...draft, text, key: undefined, unclear })
               }
               focusOnMount
             />
             {explanation ? (
               <FormAlert>
                 {explanation}
-                {moved && (
+                {(moved || warns) && (
                   <ul className="mt-1 max-h-32 list-disc overflow-y-auto pl-5">
                     {list.rows.map((row) => (
                       <li key={row.id}>
@@ -266,7 +262,7 @@ function CommitmentDialog({
               <Button
                 variant="primary"
                 type="submit"
-                disabled={stopped || !draft.text?.trim()}
+                disabled={stopped || !draft.text.trim()}
               >
                 {action}
               </Button>
@@ -308,7 +304,11 @@ export function Commitments({
           <Texts commitment={commitment} />
           {editable &&
             (commitment.settlement === null ||
-              keptPlanDraft(me.id, "commitment", commitment.id)) && (
+              keptPlanDraft(
+                me.id,
+                "commitment",
+                `${outcome.id}/${commitment.id}`,
+              )) && (
               <Button
                 {...writeTrigger}
                 className="justify-self-start"

@@ -25,8 +25,8 @@ const allowedLabels: Record<string, readonly string[]> = {
   ],
   "/screens/commitments.tsx": [
     "The commitments of this project changed, so yours was not saved. Your draft is kept. Look at the current ones, then save again.",
-    "The project is archived, so nothing was saved.",
-    "Everyone who can open this project, now or later, reads this text. A commitment can be settled, but never edited or deleted.",
+    "The project is archived.",
+    "Everyone who can open this project, now or later, reads this text.",
     "No open commitments. A commitment is what this project itself promises, in its own words.",
   ],
   "/screens/delete-team.tsx": [
