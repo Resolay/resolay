@@ -1393,22 +1393,15 @@ export function useOpenedNotification(
     if (!id || !here() || done.startsWith("Unsnoozed ")) return;
     return go(neighbors[1], focusStayed);
   });
-  const nearby = useRef<Notification[]>([]);
+  const held = useRef(false);
   useEffect(() => {
-    if (item)
-      nearby.current = [
-        ...visible.slice(index + 1),
-        ...visible.slice(0, index).reverse(),
-      ];
-    else if (snoozing && here()) {
-      setSnoozing(false);
-      from.current = null;
-      void go(
-        nearby.current
-          .map(({ task }) => visible.find((each) => each.task.id === task.id))
-          .find(Boolean),
-      );
-    }
+    if (item || inbox.pending || !(snoozing || held.current)) return;
+    held.current = false;
+    setSnoozing(false);
+    from.current = null;
+    const { scrollX, scrollY } = window;
+    focusPageHeading();
+    window.scrollTo(scrollX, scrollY);
   });
   useKeyDown((event) => {
     const command =
@@ -1466,6 +1459,9 @@ export function useOpenedNotification(
   const actions = item && id && (
     <>
       <fieldset
+        ref={(buttons) => () => {
+          held.current = !!buttons?.contains(document.activeElement);
+        }}
         aria-label={narrow ? "Inbox navigation" : "Notification actions"}
         className={`flex gap-1 any-pointer-coarse:[&_a]:h-11 any-pointer-coarse:[&_button]:h-11 ${narrow ? "items-center any-pointer-coarse:[&_button]:min-w-11" : "flex-wrap"}`}
         disabled={inbox.pending}
