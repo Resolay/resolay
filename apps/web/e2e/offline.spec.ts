@@ -2216,6 +2216,7 @@ test.describe("projects offline", () => {
     await expect(page.getByText(projectName)).toHaveCount(0);
     await expect(page.getByText(updateBody)).toHaveCount(0);
     await page.goto("/projects");
+    await expect(notAvailable(page)).toBeVisible();
     await expect(page.getByText(projectName)).toHaveCount(0);
   });
 });

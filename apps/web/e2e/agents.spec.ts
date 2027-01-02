@@ -105,18 +105,16 @@ test("an admin opens Administration > Agents after Security, and creating an age
       { message: "the shown secret is the copied one" },
     )
     .toBe(true);
-  await expect(
-    page
-      .getByRole("list", { name: "Agents" })
-      .getByRole("listitem")
-      .filter({ hasText: coder.displayName }),
-  ).toContainText("Added by: Ada Admin");
+  const listed = page
+    .getByRole("list", { name: "Agents" })
+    .getByRole("listitem")
+    .filter({ hasText: coder.displayName });
+  await expect(listed).toContainText("Added by: Ada Admin");
   await agentApi({ clientId, clientSecret });
 
   await page.reload();
-  await expect(
-    page.getByRole("region", { name: "New agent" }).getByRole("status"),
-  ).toHaveCount(0);
+  await expect(listed).toBeVisible();
+  await expect(shown).toHaveCount(0);
   expect(
     await onThePage(page, clientSecret),
     "the reloaded page shows no secret",

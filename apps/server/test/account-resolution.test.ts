@@ -105,15 +105,50 @@ const newcomerSignIn: fc.Arbitrary<ResolutionInput> = input.map((given) => ({
   emailOwner: null,
 }));
 
+const uninvitedNewcomer: fc.Arbitrary<ResolutionInput> = newcomerSignIn.map(
+  (given) => ({ ...given, pendingInvite: null }),
+);
+
+const trustedEmailSignIn: fc.Arbitrary<ResolutionInput> = input.map(
+  (given) => ({
+    ...given,
+    intent: { kind: "sign-in" },
+    provider: { ...given.provider, emailTrust: "always" },
+    identityOwner: null,
+  }),
+);
+
+const everyDecision = new Set<Resolution["kind"]>([
+  "known-identity",
+  "link-by-email",
+  "link-to-caller",
+  "accept-invite",
+  "provision",
+  "deny",
+]);
+
 const property = (
   check: (given: ResolutionInput, decision: Resolution) => void,
-) =>
+) => {
+  const reached = new Set<Resolution["kind"]>();
   fc.assert(
-    fc.property(fc.oneof(input, newcomerSignIn), (given) =>
-      check(given, resolveAccount(given)),
+    fc.property(
+      fc.oneof(
+        { weight: 2, arbitrary: input },
+        newcomerSignIn,
+        uninvitedNewcomer,
+        trustedEmailSignIn,
+      ),
+      (given) => {
+        const decision = resolveAccount(given);
+        reached.add(decision.kind);
+        check(given, decision);
+      },
     ),
     { numRuns: 2000 },
   );
+  expect(reached).toEqual(everyDecision);
+};
 
 describe("account resolution", () => {
   test("the break-glass admin is never signed in or linked by SSO, whatever the claims", () => {
@@ -226,6 +261,7 @@ describe("account resolution", () => {
   });
 
   test("JIT creates an account only when enabled and with no account at the email, and a domain list admits only a trusted email in a listed domain", () => {
+    let admittedByList = 0;
     property((given, decision) => {
       if (decision.kind !== "provision") return;
       const { jit } = given.provider;
@@ -234,9 +270,11 @@ describe("account resolution", () => {
       expect(decision.emailTrusted).toBe(emailIsTrusted(given));
       expect(given.emailOwner).toBeNull();
       if (jit.allowedDomains.length === 0) return;
+      admittedByList++;
       expect(emailIsTrusted(given)).toBe(true);
       expect(jit.allowedDomains).toContain(domainOfEmail[decision.email]);
     });
+    expect(admittedByList).toBeGreaterThan(0);
   });
 
   function newcomer(

@@ -136,15 +136,18 @@ describe("notification settings", () => {
       },
       withEmail,
     );
-    expect(merged).toEqual(
-      mergedSettings(defaultNotificationSettings, {
-        notificationCategoryPreferences: {
-          mentions: { mobile: false },
-          statusChanges: { email: false },
-        },
-        notificationChannelPreferences: { desktop: false },
-      }),
-    );
+    expect(merged).toEqual({
+      notificationCategoryPreferences: {
+        ...defaultNotificationSettings.notificationCategoryPreferences,
+        mentions: { desktop: true, mobile: false, email: true },
+        statusChanges: { desktop: true, mobile: true, email: false },
+      },
+      notificationChannelPreferences: {
+        desktop: false,
+        mobile: true,
+        email: true,
+      },
+    });
     expect(await settingsOf(workspace, workspace.admin, withEmail)).toEqual(
       merged,
     );

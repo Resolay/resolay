@@ -1,4 +1,9 @@
-import { createInviteRoute, createProjectRoute } from "@resolay/schema";
+import {
+  createInviteRoute,
+  createProjectRoute,
+  createTaskRoute,
+  meRoute,
+} from "@resolay/schema";
 import { signedInApi } from "./api.ts";
 import { admin, uniqueSuffix } from "./instance.ts";
 import { boxesOf, resizeApp } from "./layout.ts";
@@ -184,6 +189,7 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
   await expect(bobActivity).toContainText("Ready to ship.");
 
   await bob.goto(`/teams/${project.key}`);
+  await expect(bob.getByRole("link", { name: identifier })).toBeVisible();
   await expect(
     bob.getByRole("link", { name: "Team settings", exact: true }),
   ).toHaveCount(0);
@@ -207,7 +213,17 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
     "moved the task from Backlog to Done",
   );
 
+  const next = await api.request(createTaskRoute, {
+    body: {
+      projectId: project.id,
+      title: "Send the launch notes",
+      assigneeId: (await api.request(meRoute)).id,
+    },
+  });
   await ada.goto("/");
+  await expect(
+    ada.getByRole("link", { name: next.task.identifier }),
+  ).toBeVisible();
   await expect(ada.getByRole("link", { name: identifier })).toHaveCount(0);
 
   await ada.goto(`/teams/${project.key}?view=board`);

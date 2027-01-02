@@ -66,7 +66,7 @@ A spec that creates or shows an API key or its prefix, an agent token or client 
 
 To work on the web app with hot reload, start the server on port 3000 with `RESOLAY_PUBLIC_URL=http://localhost:5173`, then run `pnpm --filter @resolay/web dev`. Vite serves the app on port 5173 and forwards `/api` to the server.
 
-[TESTING.md](TESTING.md) describes the agent end-to-end test across two hosts and the agent outage test. [RELEASING.md](RELEASING.md) describes versions, image tags, and how a release is cut.
+[TESTING.md](TESTING.md) has the rules for tests and describes the tests that need a running server. [RELEASING.md](RELEASING.md) describes versions, image tags, and how a release is cut.
 
 ## Code guidance
 
@@ -101,9 +101,9 @@ To work on the web app with hot reload, start the server on port 3000 with `RESO
 
 [`.github/workflows/full.yml`](.github/workflows/full.yml) runs every check of a pull request and these:
 
-- The Vitest tests with the tag `full`, as in `test("name", { tags: ["full"] }, …)`. Add the tag `migrations` to also run a Vitest test on pull requests that change a migration.
+- The Vitest tests with the tag `full`, as in `test("name", { tags: ["full"] }, …)`. Tag a Vitest test `full` only when its failure does not have to stop a merge. Add the tag `migrations` to also run a Vitest test on pull requests that change a migration.
 - Every browser test in Chromium. In a pull request, CI runs the cases that [`pull-request.txt`](apps/web/e2e/pull-request.txt) names and every case of the spec files that the change adds or edits, except `captures.spec.ts` and `authentik-checklist.spec.ts`. The job warns when one of these two or a shared file changes, since they add no cases. Deleted files add nothing and give no warning. A change of many files can take longer than five minutes. Put a test in the list only if its failure must stop a merge, and take out one that matters less.
-- The Inbox, push, offline, card drag and wide box tests in Firefox and WebKit.
+- In Firefox and WebKit, only the spec files that `testMatch` selects for the `firefox` and `webkit` projects in [`playwright.config.ts`](apps/web/playwright.config.ts). A new spec runs only in Chromium until you add it there.
 - The [acceptance tests](#web-acceptance-screens) of widths, accessibility and keyboard use.
 - The browser tests that changed since the previous release, with delayed API responses.
 - The upgrade from the newest patch of every earlier minor release.
@@ -130,7 +130,7 @@ The comment lint allows two directives: `@ts-expect-error` with a reason, and `b
 
 - Say in the description what behavior the pull request changes. Reviewers read the description to learn what users and API clients will see, so name each changed route, field, command, and setting.
 - For a simplification, report before and after counts of branches and nonblank production lines in the pull request description, using the pull request base for the before counts. Use the same scope and counting rules, including moved code and extracted helpers.
-- Add or change tests with the behavior. Tests assert what a user or an API client can observe.
+- Add or change tests with the behavior, by the rules in [TESTING.md](TESTING.md).
 - Update the page under [`docs/`](docs/index.md) that describes the behavior, in the same pull request.
 
 ## API changes

@@ -328,6 +328,7 @@ test("the form creates a workspace webhook without a team, and the list names it
       .getByRole("checkbox", { name: project.key }),
   ).toBeChecked();
   await page.goto(`/settings/admin/webhooks/${ofTeam.id}`);
+  await expect(page.getByText(`Team webhook: ${project.name}`)).toBeVisible();
   await expect(
     page.getByRole("form", { name: "Edit webhook" }).getByRole("group", {
       name: "Teams",

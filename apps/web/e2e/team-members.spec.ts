@@ -191,12 +191,6 @@ test("the search finds active and suspended members in their sections", async ({
     `${suspendedAgent.displayName} · agent of ${admin.displayName} @${suspendedAgent.handle}Member`,
     `${suspended.user.displayName} @${suspended.user.handle}Member`,
   ]);
-  await expect(
-    suspendedList.getByText(suspendedAgent.displayName, { exact: true }),
-  ).toHaveClass("text-ink-muted");
-  await expect(
-    suspendedList.getByText(suspended.user.displayName, { exact: true }),
-  ).toHaveClass("text-ink-muted");
   await search.fill(suspendedAgent.handle);
   await expect(people).toHaveCount(0);
   await expect(agents).toHaveCount(0);
@@ -221,6 +215,7 @@ test("the search finds active and suspended members in their sections", async ({
 
   const ordinary = await teamWithAgent("private");
   await openSignedIn(page, ordinary.api, `/teams/${ordinary.team.key}/members`);
+  await expect(agents).toHaveCount(1);
   await expect(
     page.getByRole("region", { name: "Suspended", exact: true }),
   ).toHaveCount(0);

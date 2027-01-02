@@ -49,4 +49,4 @@ The documentation is at https://docs.resolay.com; its source is in [`docs/`](doc
 - [CONTRIBUTING.md](CONTRIBUTING.md) covers the development setup, the checks that CI runs, and the rules for API changes.
 - [SECURITY.md](SECURITY.md) says how to report a vulnerability.
 - [RELEASING.md](RELEASING.md) lists the image tags and how versions change.
-- [TESTING.md](TESTING.md) describes the agent end-to-end test across two hosts and the agent outage test.
+- [TESTING.md](TESTING.md) has the rules for tests and describes the tests that need a running server.
