@@ -9,6 +9,23 @@ test.each([
   ["a navigation", `await page.goto("/teams"); ${absent}`],
   ["a reload", `await page.reload(); await expect(row).toBeHidden();`],
   ["a signed-in page", `await openSignedIn(page, api, "/teams"); ${absent}`],
+  ["openSignedIn without a path", `await openSignedIn(page, api); ${absent}`],
+  [
+    "openWithoutChanges without a path",
+    `await openWithoutChanges(page, api); ${absent}`,
+  ],
+  [
+    "a navigation and its address",
+    `await page.goto("/teams"); await expect(page).toHaveURL("/teams"); ${absent}`,
+  ],
+  [
+    "a navigation and its title",
+    `await page.goto("/teams"); await expect(page).toHaveTitle("Teams"); ${absent}`,
+  ],
+  [
+    "a navigation and a new viewport",
+    `await page.goto("/teams"); await page.setViewportSize(phone); ${absent}`,
+  ],
   [
     "a navigation, before a later wait",
     `await page.goto("/teams"); await expect(row).not.toBeVisible(); ${visible}`,
@@ -20,8 +37,8 @@ test.each([
 test.each([
   ["visible content", `await page.goto("/teams"); ${visible} ${absent}`],
   [
-    "a page that waits for its heading",
-    `await openSignedIn(page, api); ${absent}`,
+    "the address and visible content",
+    `await openSignedIn(page, api); await expect(page).toHaveURL("/"); ${visible} ${absent}`,
   ],
   ["an action", `await button.click(); ${absent}`],
 ])("absence after %s is accepted", (_, source) => {

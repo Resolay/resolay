@@ -4,20 +4,21 @@ A test protects behavior that a person, an API client or an operator relies on, 
 
 ## Choose the test
 
-| What can break                                                   | Where the test belongs                                                      |
-| ---------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| A calculation, parser, cache or the service worker of the app    | `*.test.ts` beside the code in `apps/web/src`                               |
-| The contract, the SDK, the MCP tools or a repository script      | `*.test.ts` in `packages/*/test` or `scripts`                               |
-| A route, a permission, a stored value, an event or a migration   | `apps/server/test`, which calls the real server with a real PostgreSQL      |
-| What a person sees, focuses or does, or a browser difference     | `*.spec.ts` in `apps/web/e2e`                                               |
-| An order of requests or workers that no product test can arrange | A bounded [formal model](formal/README.md) with a mutant for each invariant |
-| The image, the compose stack or an upgrade                       | The scripts in [Checks that CI runs](CONTRIBUTING.md#checks-that-ci-runs)   |
+| What can break                                                   | Where the test belongs                                                             |
+| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| A calculation, parser, cache or the service worker of the app    | `*.test.ts` beside the code in `apps/web/src`                                      |
+| The contract, the SDK, the MCP tools or a repository script      | `*.test.ts` in `packages/*/test` or `scripts`                                      |
+| A route, a permission, a stored value, an event or a migration   | `apps/server/test`, which calls the real server with a real PostgreSQL             |
+| What a person sees, focuses or does                              | `*.spec.ts` in `apps/web/e2e`                                                      |
+| A difference in Firefox or WebKit                                | A spec that [`playwright.config.ts`](apps/web/playwright.config.ts) selects for it |
+| An order of requests or workers that no product test can arrange | A bounded [formal model](formal/README.md) with a mutant for each invariant        |
+| The image, the compose stack or an upgrade                       | The scripts in [Checks that CI runs](CONTRIBUTING.md#checks-that-ci-runs)          |
 
 Use the lowest level that runs the code which can fail. Repeat a case at a higher level only for what the lower one cannot see, such as focus or a real connection.
 
 ## Write the test
 
-- Run the production code and check its result, stored state, side effects, access or error. Do not check source text, private calls or the order of internal steps.
+- Run the production code and check its result, stored state, side effects, access or error. Do not check private calls, the order of internal steps, or source text in place of behavior. A test may read repository files when the contract is about the files, such as the words in labels, the links in the documentation or the steps of a workflow.
 - Cover the boundary on both sides, and the refusals: another role, a missing membership, a stale version, an invalid value. Check the problem type of a refusal and that nothing was written, not only that something failed.
 - Work out the expected value without the code under test. Write the literal result, or use an independent oracle such as a published test vector.
 - Read a lookup from the real catalog or configuration. For a calculation or a threshold, set the value in the test, so a new default does not break it. Pin a default only when the documentation promises it.
@@ -27,7 +28,7 @@ Use the lowest level that runs the code which can fail. Repeat a case at a highe
 ## Prove that the test can fail
 
 - Show that a new regression test fails on the unmodified code. Do not break product code to test the test.
-- Show that the fixture takes the intended path. Before you check that something is absent, wait for content that arrives with it. Before you check every item of a list, check the list itself.
+- Show that the fixture takes the intended path. Before you check that something is absent, wait for content that arrives with it, not for a heading or an address that is there first. `pnpm lint` reports the direct form in browser specs, an absence right after a page load. It does not follow nested blocks or helpers and does not prove that a page is ready. Before you check every item of a list, check the list itself.
 - Put no assertion where it may be skipped: a `catch`, a callback that may not run, or a branch that no case takes. In a property test, make sure the generator reaches each branch.
 - Await every promise that carries an assertion, and do not swallow an error that the test did not expect.
 
@@ -41,7 +42,10 @@ Use the lowest level that runs the code which can fail. Repeat a case at a highe
 ## Change or remove a test
 
 - A failing or slow test is a reason to find the cause, not to weaken or delete the test.
-- Remove a test only when another one fails for the same regression, and name that test in the pull request. Cases that fail for different reasons at different levels are not duplicates.
+- Remove a test or an assertion for one of three reasons, and give the reason in the pull request:
+  - Another test fails for the same regression. Name it. Cases that fail for different reasons at different levels are not duplicates.
+  - The behavior was removed on purpose.
+  - The assertion breaks a rule above. Keep or replace any behavior that only it protects.
 - Do not disable a test. A skip is for a missing prerequisite, such as a browser without the feature, and states that condition.
 
 ## Run the tests
@@ -52,7 +56,7 @@ pnpm test apps/web/src/due.test.ts -t 'shortDay'
 scripts/e2e.sh --project=workspace relay.spec.ts
 ```
 
-Run the tests you changed and those of the code you changed, then `pnpm preflight`, which selects the other checks that the change needs. [CONTRIBUTING.md](CONTRIBUTING.md#checks-that-ci-runs) lists what a pull request runs. [The full checks](CONTRIBUTING.md#the-full-checks) add the Vitest tests tagged `full`, the browser cases that [`pull-request.txt`](apps/web/e2e/pull-request.txt) does not name, the other browsers and the formal models. They run every night and must pass before a release is tagged. Tag a Vitest test `full`, or leave a browser case out of the list, only when its failure does not have to stop a merge.
+Run the tests you changed and those of the code you changed, then `pnpm preflight`, which selects the other checks that the change needs. CONTRIBUTING.md lists [what a pull request runs](CONTRIBUTING.md#checks-that-ci-runs) and [what the full checks add](CONTRIBUTING.md#the-full-checks).
 
 ## Testing agents against a running server
 
