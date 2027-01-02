@@ -418,6 +418,118 @@ test("a grouping adds a second page to its groups and is saved", async ({
   });
 });
 
+const byProject = { taskGrouping: "none", groupByProject: true } as const;
+const ungrouped = { taskGrouping: "none", groupByProject: false } as const;
+async function openGrouped(page: Page, shared: object, own = {}) {
+  const { api, team, reader, view } = await seed(["Lantern"]);
+  const other = await newReader(api, team);
+  const { id, version } = await view({ layout: "list", ...shared });
+  await reader.api.request(updateWorkspaceViewRoute, {
+    params: { id },
+    headers: { "if-match": `"${version}"` },
+    body: { personalDisplay: { fieldTimeInStatus: false, ...own } },
+  });
+  await openSignedIn(page, reader.api, `/views/${id}`);
+  await shows(page, "Lantern");
+  const stored = (by = reader) =>
+    by.api.request(getWorkspaceViewRoute, { params: { id } });
+  return { id, other, stored };
+}
+
+for (const [title, shared, own] of [
+  ["by project", byProject, {}],
+  [
+    "by project and by team for the person",
+    byProject,
+    { taskGrouping: "team" },
+  ],
+  [
+    "by nothing and by team for the person",
+    ungrouped,
+    { taskGrouping: "team" },
+  ],
+] as const)
+  test(`a view grouped ${title} is saved by status type for everyone`, async ({
+    page,
+    browser,
+  }) => {
+    const { id, other, stored } = await openGrouped(page, shared, own);
+    await expect(button(page, "Save")).toHaveCount(0);
+    await grouping(page, "Status type").click();
+    await button(page, "Save").click();
+    await expect(button(page, "Save")).toHaveCount(0);
+    await page.reload();
+    await expect(grouping(page, "Status type")).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await expect(button(page, "Save")).toHaveCount(0);
+    const saved = await stored();
+    expect(saved.display).toMatchObject({ taskGrouping: "statusType" });
+    expect(saved.display).not.toHaveProperty("groupByProject");
+    expect(saved.personalDisplay).toEqual({ fieldTimeInStatus: false });
+    expect(await stored(other)).toMatchObject({
+      display: saved.display,
+      personalDisplay: {},
+    });
+    const elsewhere = await browser.newPage();
+    await openSignedIn(elsewhere, other.api, `/views/${id}`);
+    await expect(grouping(elsewhere, "Status type")).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await elsewhere.close();
+  });
+
+test("a grouping by project stays for the others and with a new order", async ({
+  page,
+}) => {
+  const { stored } = await openGrouped(page, byProject);
+  await choose(page, "Newest created");
+  await button(page, "Save").click();
+  await expect(button(page, "Save")).toHaveCount(0);
+  const ordered = await stored();
+  expect(ordered).toMatchObject({
+    display: { ...byProject, viewOrdering: "dateCreated" },
+    personalDisplay: { fieldTimeInStatus: false },
+  });
+  for (const [name, taskGrouping] of [
+    ["Team", "team"],
+    ["Status type", "statusType"],
+  ] as const) {
+    await grouping(page, name).click();
+    await button(page, "Save for me").click();
+    await expect(button(page, "Save for me")).toHaveCount(0);
+    const saved = await stored();
+    expect(saved.display).toEqual(ordered.display);
+    expect(saved.personalDisplay).toEqual({
+      fieldTimeInStatus: false,
+      taskGrouping,
+    });
+  }
+});
+
+test("a grouping chosen while another one replaces a grouping by project stays unsaved", async ({
+  page,
+}) => {
+  const { id, stored } = await openGrouped(page, byProject);
+  await grouping(page, "Team").click();
+  const save = await holdNextSave(page, id);
+  await button(page, "Save").click();
+  await save.asked;
+  await grouping(page, "Status type").click();
+  await expect(page).toHaveURL(`/views/${id}?group=statusType`);
+  save.release();
+  await expect(button(page, "Save")).toBeEnabled();
+  await expect(page).toHaveURL(`/views/${id}?group=statusType`);
+  expect((await stored()).display).toMatchObject({ taskGrouping: "team" });
+  await button(page, "Save").click();
+  await expect(button(page, "Save")).toHaveCount(0);
+  const { display } = await stored();
+  expect(display).toMatchObject({ taskGrouping: "statusType" });
+  expect(display).not.toHaveProperty("groupByProject");
+});
+
 async function chooseCompleted(page: Page, name: "All" | "None") {
   await button(page, "Display options").click();
   await page

@@ -19238,6 +19238,10 @@
                   "all",
                   "none"
                 ]
+              },
+              "groupByProject": {
+                "type": "boolean",
+                "description": "With `taskGrouping` `none`, `true` groups by project and `false` does not. `none` without this field keeps a grouping by project. Without `taskGrouping`, or as `true` with another one, it returns `400`."
               }
             }
           },
@@ -19318,6 +19322,10 @@
                   "all",
                   "none"
                 ]
+              },
+              "groupByProject": {
+                "type": "boolean",
+                "description": "With `taskGrouping` `none`, `true` groups by project and `false` does not. `none` without this field keeps a grouping by project. Without `taskGrouping`, or as `true` with another one, it returns `400`."
               }
             }
           },
@@ -19465,6 +19473,10 @@
                   "none"
                 ],
                 "default": "all"
+              },
+              "groupByProject": {
+                "type": "boolean",
+                "description": "With `taskGrouping` `none`, `true` groups by project and `false` does not. `none` without this field keeps a grouping by project. Without `taskGrouping`, or as `true` with another one, it returns `400`."
               }
             },
             "default": {
@@ -19598,6 +19610,10 @@
                   "none"
                 ],
                 "default": "all"
+              },
+              "groupByProject": {
+                "type": "boolean",
+                "description": "With `taskGrouping` `none`, `true` groups by project and `false` does not. `none` without this field keeps a grouping by project. Without `taskGrouping`, or as `true` with another one, it returns `400`."
               }
             },
             "additionalProperties": false
@@ -19699,6 +19715,10 @@
                   "all",
                   "none"
                 ]
+              },
+              "groupByProject": {
+                "type": "boolean",
+                "description": "With `taskGrouping` `none`, `true` groups by project and `false` does not. `none` without this field keeps a grouping by project. Without `taskGrouping`, or as `true` with another one, it returns `400`."
               }
             },
             "additionalProperties": false

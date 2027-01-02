@@ -246,7 +246,7 @@ async function forReader(db: Queryable, caller: Caller, view: View) {
   if (!("teamId" in view))
     return WorkspaceView.parse({
       ...view,
-      personalDisplay: row?.preferences ?? {},
+      personalDisplay: ownChoices(row?.preferences),
     });
   const personalDisplay = acceptedPreferences(view.viewType, row?.preferences);
   return SavedView.parse({ ...view, personalDisplay });
@@ -255,7 +255,22 @@ async function forReader(db: Queryable, caller: Caller, view: View) {
 type Display = View["display"] & {
   orderManually?: boolean | undefined;
   showTimeline?: boolean | undefined;
+  groupByProject?: boolean | undefined;
 };
+const groupsByProject = (d: Pick<Display, "taskGrouping" | "groupByProject">) =>
+  d.taskGrouping === "none" && !!d.groupByProject;
+function ownChoices({ groupByProject, ...own }: Display = {}): Display {
+  return own.taskGrouping === "none"
+    ? { ...own, groupByProject: !!groupByProject }
+    : own;
+}
+function keepProject<T extends Display>(choice: T, current: Display): T {
+  const unmarked =
+    choice.taskGrouping === "none" && choice.groupByProject === undefined;
+  return unmarked && groupsByProject(current)
+    ? { ...choice, groupByProject: true }
+    : choice;
+}
 const orderOf = (d: Display) =>
   d.orderManually
     ? "manual"
@@ -283,8 +298,15 @@ function choices(
     orderByTimeInStatus,
     orderByRecentlyFinished,
     orderManually,
+    taskGrouping,
+    groupByProject,
     ...fields
-  } = { ...view.display, ...optionalDefaults, ...changes };
+  } = {
+    ...view.display,
+    ...optionalDefaults,
+    groupByProject: undefined,
+    ...changes,
+  };
   const order = {
     viewOrdering,
     orderByTimeInStatus,
@@ -297,6 +319,12 @@ function choices(
     { layout, showTimeline },
     showTimeline === base.showTimeline &&
       (showTimeline || layout === base.layout),
+  );
+  const grouping = { taskGrouping, groupByProject };
+  apply(
+    grouping,
+    taskGrouping === base.taskGrouping &&
+      groupsByProject(grouping) === groupsByProject(base),
   );
   const ordered = Object.keys(order).some(
     (key) => key in changes && key in next,
@@ -469,6 +497,7 @@ export async function updateView(
     patch.filter = [...next.values()];
   }
   if (patch.display) {
+    patch.display = keepProject(patch.display, before.display);
     const display = {
       orderReversed: false,
       ...optionalDefaults,
@@ -481,7 +510,9 @@ export async function updateView(
     const key = ownDisplay(id, userId);
     const [old] = await tx.delete(viewDisplay).where(key).returning();
     const next = { display: patch.display ?? before.display };
-    const preferences = choices(next, personalDisplay, old?.preferences);
+    const current = { ...before.display, ...ownChoices(old?.preferences) };
+    const own = personalDisplay && keepProject(personalDisplay, current);
+    const preferences = choices(next, own, old?.preferences);
     if (Object.keys(preferences).length)
       await tx.insert(viewDisplay).values({ viewId: id, userId, preferences });
   }

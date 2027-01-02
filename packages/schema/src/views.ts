@@ -368,6 +368,10 @@ const workspaceDisplay = z
       .enum(["statusType", "team", "priority", "assignee", "holder", "none"])
       .default("statusType"),
     showCompletedTasks: z.enum(["all", "none"]).default("all"),
+    groupByProject: z.boolean().optional().openapi({
+      description:
+        "With `taskGrouping` `none`, `true` groups by project and `false` does not. `none` without this field keeps a grouping by project. Without `taskGrouping`, or as `true` with another one, it returns `400`.",
+    }),
   })
   .omit({ orderManually: true, showTimeline: true });
 const personal = personalDisplay
@@ -377,6 +381,7 @@ const personal = personalDisplay
     showCompletedTasks: workspaceDisplay.shape.showCompletedTasks
       .unwrap()
       .optional(),
+    groupByProject: workspaceDisplay.shape.groupByProject,
   });
 export const WorkspaceView = SavedView.omit({ teamId: true })
   .extend({
@@ -389,11 +394,26 @@ export const WorkspaceView = SavedView.omit({ teamId: true })
   .openapi("WorkspaceView");
 export type WorkspaceView = z.infer<typeof WorkspaceView>;
 
+const withWholeGrouping = <Display extends z.ZodType>(display: Display) =>
+  z.preprocess((sent: z.input<Display>, ctx) => {
+    const { taskGrouping, groupByProject } = Object(sent);
+    const whole = groupByProject
+      ? taskGrouping === "none"
+      : groupByProject === undefined || taskGrouping !== undefined;
+    if (!whole)
+      ctx.addIssue({
+        code: "custom",
+        path: ["groupByProject"],
+        message: "Send it with `taskGrouping`, and `true` only with `none`.",
+      });
+    return sent;
+  }, display);
+const wholeDisplay = withWholeGrouping(workspaceDisplay);
 const createWorkspace = CreateView.omit({ teamId: true })
   .extend({
     viewType: z.literal("allTasks").default("allTasks"),
     filter: WorkspaceViewFilter.default([]),
-    display: workspaceDisplay.default(workspaceDisplay.parse({})),
+    display: wholeDisplay.default(workspaceDisplay.parse({})),
   })
   .openapi("CreateWorkspaceView");
 export type CreateWorkspaceView = z.infer<typeof createWorkspace>;
@@ -404,8 +424,8 @@ const updateWorkspace = writable
     removeFields: z
       .array(z.enum([...workspaceFields, "team", "statusType"]))
       .optional(),
-    display: workspaceDisplay.optional(),
-    personalDisplay: personal.optional(),
+    display: wholeDisplay.optional(),
+    personalDisplay: withWholeGrouping(personal).optional(),
     saveTogether,
   })
   .openapi("UpdateWorkspaceView");
