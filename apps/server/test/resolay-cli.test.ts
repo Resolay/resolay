@@ -1155,6 +1155,8 @@ describe("writing tasks and comments", { timeout: 60_000 }, () => {
     [`${change} --description-file - --handoff-note-file -`, "no UTF-8 text"],
     ["comment create ENG-1 --body-file /dev/null", "no UTF-8 text"],
     ["comment create --body Hi", "one task"],
+    ["event list --after=", "--after"],
+    ["event list --after 0 --since 2027-01-01T00:00:00Z", "after or since"],
   ])("%s is refused before any request and names %s", (args, part) => {
     const ran = run(args.split(" "), {}, "Text");
     expect(ran).toMatchObject({ status: 2, stdout: "" });

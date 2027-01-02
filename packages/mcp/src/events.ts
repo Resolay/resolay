@@ -86,7 +86,7 @@ export async function eventsForMe(
   const from =
     after === undefined
       ? (since ?? new Date(Date.now() - 86_400_000).toISOString())
-      : since;
+      : undefined;
   let unreadableCount = 0;
   const page = await client.request(listEventsRoute, {
     query: {

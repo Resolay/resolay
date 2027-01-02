@@ -43,6 +43,9 @@ function listEvents(args: string[]): Call {
   const options = { after: text, since: text, limit: text };
   const { values } = argumentsOf({ args, options });
   const { after, since, limit = "50" } = values;
+  if (after?.trim() === "") throw new UsageError("Pass a position in --after.");
+  if (after !== undefined && since !== undefined)
+    throw new UsageError("Pass either after or since, not both.");
   const given = { after, since, limit };
   const query = checked(listEventsRoute.request.query, given);
   const input = {
