@@ -21,16 +21,13 @@ type Job = {
 };
 const jobsOf = (workflow: string): Record<string, Job> =>
   parse(readFileSync(join(scripts, "..", workflow), "utf8")).jobs;
-const mainWorkflow = ".github/workflows/main.yml";
 const ci = jobsOf(".github/workflows/ci.yml");
-const filesOfCIOnMain = [
-  mainWorkflow,
-  ...[jobsOf(mainWorkflow).ci, ...Object.values(ci)]
-    .flatMap((job) => [job, ...(job?.steps ?? [])])
-    .flatMap((step) =>
-      step?.uses?.startsWith("./") ? step.uses.slice(2) : [],
-    ),
-];
+const localUses = (jobs: Record<string, Job>) =>
+  Object.entries(jobs).flatMap(([name, { uses, steps = [] }]) =>
+    [{ uses }, ...steps]
+      .filter((step) => step.uses?.startsWith("./"))
+      .map((step) => `${name}: ${step.uses}`),
+  );
 const needed = Object.values(ci).flatMap(({ needs = [] }) => needs);
 const jobsThatNothingNeeds = Object.keys(ci).filter(
   (job) => !needed.includes(job),
@@ -175,6 +172,14 @@ test("CI is skipped for a commit whose jobs all passed in the merge queue", () =
   expect(result.text).toMatch(/^::notice::.* in merge queue run 123\.$/m);
 });
 
+test("Main calls CI directly and uses no other local workflow or action outside a release", () => {
+  expect(localUses(jobsOf(".github/workflows/main.yml")).toSorted()).toEqual([
+    "ci: ./.github/workflows/ci.yml",
+    "full: ./.github/workflows/full.yml",
+  ]);
+  expect(localUses(ci)).toEqual([]);
+});
+
 test("CI is skipped when only a workflow that CI on main does not use changed", () => {
   const result = pushed([
     parent,
@@ -316,10 +321,14 @@ test.each(["RUNS_EXIT", "JOBS_EXIT"])(
 test.each([
   { kind: "a re-run", env: { GITHUB_RUN_ATTEMPT: "2" } },
   { kind: "a commit without a parent", commits: [parent] },
-  ...filesOfCIOnMain.map((file) => ({
-    kind: `a changed ${file}`,
-    commits: [parent, { [file]: "name: Changed\n" }],
-  })),
+  {
+    kind: "a changed Main workflow",
+    commits: [parent, { ".github/workflows/main.yml": "name: Changed\n" }],
+  },
+  {
+    kind: "a changed CI workflow",
+    commits: [parent, { ".github/workflows/ci.yml": "name: Changed\n" }],
+  },
   {
     kind: "a changed version",
     commits: [parent, { "package.json": version("0.6.0") }],
