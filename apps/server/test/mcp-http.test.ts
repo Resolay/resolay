@@ -1,4 +1,3 @@
-import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -24,7 +23,7 @@ import {
   Timeline,
 } from "@resolay/schema";
 import { createClient } from "@resolay/sdk";
-import { describe, expect, onTestFinished, test, vi } from "vitest";
+import { describe, expect, inject, onTestFinished, test, vi } from "vitest";
 import { mcpClientOptionsFromEnv } from "../../../packages/cli/src/mcp-client.ts";
 import { base62Length, sha256 } from "../src/auth/secrets.ts";
 import { listen, publicUrl, send, sendForm, type TestApp } from "./client.ts";
@@ -115,9 +114,7 @@ const callWhoami = {
   params: { name: "whoami", arguments: {} },
 };
 
-const cliMain = fileURLToPath(
-  new URL("../../../packages/cli/src/main.ts", import.meta.url),
-);
+const cliMain = inject("resolayCli");
 
 async function team() {
   const workspace = await setUpWorkspace();
@@ -290,7 +287,7 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     const stdio = await connected(
       new StdioClientTransport({
         command: process.execPath,
-        args: ["--conditions=@resolay/source", cliMain, "mcp"],
+        args: [cliMain, "mcp"],
         env: { RESOLAY_URL: await listen(app), RESOLAY_TOKEN: key.secret },
         stderr: "pipe",
       }),
@@ -541,7 +538,7 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     const stdio = await connected(
       new StdioClientTransport({
         command: process.execPath,
-        args: ["--conditions=@resolay/source", cliMain, "mcp"],
+        args: [cliMain, "mcp"],
         env: { RESOLAY_URL: url, RESOLAY_TOKEN: key.secret },
         stderr: "pipe",
       }),
@@ -655,7 +652,7 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     const stdio = await connected(
       new StdioClientTransport({
         command: process.execPath,
-        args: ["--conditions=@resolay/source", cliMain, "mcp"],
+        args: [cliMain, "mcp"],
         env: { RESOLAY_URL: url, RESOLAY_TOKEN: asMia.secret },
         stderr: "pipe",
       }),
@@ -674,7 +671,7 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
       const stdio = await connected(
         new StdioClientTransport({
           command: process.execPath,
-          args: ["--conditions=@resolay/source", cliMain, "mcp"],
+          args: [cliMain, "mcp"],
           env: { RESOLAY_URL: url, RESOLAY_TOKEN: asMia.secret },
           stderr: "pipe",
         }),
@@ -2104,7 +2101,7 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     const agentStdio = await connected(
       new StdioClientTransport({
         command: process.execPath,
-        args: ["--conditions=@resolay/source", cliMain, "mcp"],
+        args: [cliMain, "mcp"],
         env: {
           RESOLAY_URL: url,
           RESOLAY_CLIENT_ID: coder.clientId,
@@ -2303,7 +2300,7 @@ test("HTTP /mcp and CLI stdio enforce ifMatch contention, idempotencyKey replay,
   const stdio = await connected(
     new StdioClientTransport({
       command: process.execPath,
-      args: ["--conditions=@resolay/source", cliMain, "mcp"],
+      args: [cliMain, "mcp"],
       env: { RESOLAY_URL: url, RESOLAY_TOKEN: asMia.secret },
       stderr: "pipe",
     }),
@@ -2470,7 +2467,7 @@ test("only team managers can change the merge rule and both MCP transports read 
   const stdio = await connected(
     new StdioClientTransport({
       command: process.execPath,
-      args: ["--conditions=@resolay/source", cliMain, "mcp"],
+      args: [cliMain, "mcp"],
       env: { RESOLAY_URL: url, RESOLAY_TOKEN: asMia.secret },
       stderr: "pipe",
     }),
