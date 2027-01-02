@@ -139,7 +139,7 @@ export type TaskWrite = {
   links?: LinkPlan;
 };
 
-const blankFields: { [Field in TaskField]: Task[Field] | null } = {
+const blankFields = {
   title: null,
   description: "",
   statusId: null,
@@ -150,7 +150,7 @@ const blankFields: { [Field in TaskField]: Task[Field] | null } = {
   labelIds: [],
   dueOn: null,
   outcomeId: null,
-};
+} satisfies { [Field in TaskField]: Task[Field] | null };
 
 const unreportedKeys: ReadonlySet<string> = new Set([
   "version",
@@ -227,13 +227,6 @@ function statusOf(
   const found = statuses.find((status) => status.id === id);
   if (!found) throw new Error(`The status ${id} was not loaded`);
   return found;
-}
-
-function statusTypeOf(
-  statuses: readonly StatusOption[],
-  id: StatusId,
-): StatusType {
-  return statusOf(statuses, id).type;
 }
 
 function carriedInto(
@@ -372,24 +365,21 @@ export function applyTaskPatch(
     labelIds && labelRefusal(labelIds, projectId, context.labels);
   if (refusedLabels) return refusedLabels;
 
-  const taskId = target.kind === "update" ? target.task.id : target.seed.id;
-  if (requested.parentId && context.graph.parentLine.includes(taskId)) {
+  const origin =
+    target.kind === "update"
+      ? target.task
+      : { ...target.seed, createdAt: at, archivedAt: null };
+  if (requested.parentId && context.graph.parentLine.includes(origin.id)) {
     return { problem: "task-tree-cycle" };
   }
 
   const current: TaskFieldValues = before
     ? fieldsOf(before)
     : {
+        ...blankFields,
         title: "",
-        description: "",
         statusId: requireStatus(enteredStatus).id,
-        priority: 0,
-        assigneeId: null,
-        delegateId: null,
-        parentId: null,
         labelIds: [],
-        dueOn: null,
-        outcomeId: null,
       };
   const carried = moved
     ? carriedInto(
@@ -464,10 +454,7 @@ export function applyTaskPatch(
           completedAt: before?.completedAt ?? null,
           canceledAt: before?.canceledAt ?? null,
         };
-  const origin =
-    target.kind === "update"
-      ? target.task
-      : { ...target.seed, createdAt: at, archivedAt: null };
+  const statusType = statusOf(context.statuses, applied.statusId).type;
   const task: Task = {
     id: origin.id,
     identifier: place.identifier,
@@ -479,10 +466,7 @@ export function applyTaskPatch(
     ...applied,
     ...resolution,
     holderId: applied.delegateId ?? applied.assigneeId,
-    isBlocked: blockedState(
-      statusTypeOf(context.statuses, applied.statusId),
-      context.graph.waitsOnBlocker,
-    ),
+    isBlocked: blockedState(statusType, context.graph.waitsOnBlocker),
     childCounts: before?.childCounts ?? noChildren,
     pullRequestCount: links?.live.length ?? before?.pullRequestCount ?? 0,
     version: (before?.version ?? 0) + 1,
@@ -490,7 +474,7 @@ export function applyTaskPatch(
   };
   const standing = standingAfter(
     target.kind === "update" ? { ...target.task, ...target.standing } : null,
-    { ...task, statusType: statusTypeOf(context.statuses, task.statusId) },
+    { ...task, statusType },
     { by, at },
     requestedStatus !== undefined,
   );
@@ -606,8 +590,8 @@ export function applyTaskPatch(
       ...graphEvents(
         before,
         task,
-        statusTypeOf(context.statuses, before.statusId),
-        statusTypeOf(context.statuses, task.statusId),
+        statusOf(context.statuses, before.statusId).type,
+        statusType,
         context.graph,
         by,
       ),
