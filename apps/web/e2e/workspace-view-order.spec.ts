@@ -51,6 +51,10 @@ async function choose(page: Page, ordering: string) {
   await page.getByRole("menuitemradio", { name: ordering }).click();
   await page.keyboard.press("Escape");
 }
+const grouping = (page: Page, name: string) =>
+  page
+    .getByRole("group", { name: "Group by" })
+    .getByRole("link", { name, exact: true });
 
 test("a workspace view shows its saved order in List and Board", async ({
   page,
@@ -130,6 +134,13 @@ test("a person saves an order for everybody or only for themselves", async ({
   await openSignedIn(other, reader.api, `/views/${id}`);
   await shows(other, "alpha", "cobalt", "bravo");
   await other.close();
+  await grouping(page, "Assignee").click();
+  await button(page, "Save").click();
+  await expect(button(page, "Save")).toHaveCount(0);
+  expect(await stored()).toMatchObject({
+    display: { taskGrouping: "assignee" },
+    personalDisplay: { viewOrdering: "dateUpdated" },
+  });
   await choose(page, "Newest created");
   await button(page, "Save").click();
   await expect.poll(async () => (await stored()).personalDisplay).toEqual({});
@@ -231,10 +242,6 @@ test("51 tied tasks page without gaps in both directions", async ({ page }) => {
 
 const headings = (page: Page) =>
   page.getByRole("main").getByRole("heading", { level: 2 });
-const grouping = (page: Page, name: string) =>
-  page
-    .getByRole("group", { name: "Group by" })
-    .getByRole("link", { name, exact: true });
 
 test("a view groups by assignee, priority and Project in List and Board", async ({
   page,
@@ -257,11 +264,17 @@ test("a view groups by assignee, priority and Project in List and Board", async 
     await api.request(updateTaskRoute, { params, body });
   }
   const { id } = await view({ viewOrdering: "dateCreated" });
+  await page.setViewportSize({ width: 2400, height: 900 });
   await openSignedIn(page, reader.api, `/views/${id}`);
   const inOrder = ["Mine new", "Mine old", "Theirs", "Loose"];
-  for (const [name, groups, shown] of [
+  for (const [name, groups, shown, columns = groups] of [
     ["Assignee", [reader.user.displayName, "Aaron", "Unassigned"], inOrder],
-    ["Priority", ["Urgent", "Medium", "No priority"], inOrder],
+    [
+      "Priority",
+      ["Urgent", "Medium", "No priority"],
+      inOrder,
+      ["Urgent", "High", "Medium", "Low", "No priority"],
+    ],
     [
       "Project",
       ["Aardvark", "Zulu", "No project"],
@@ -269,10 +282,13 @@ test("a view groups by assignee, priority and Project in List and Board", async 
     ],
   ] as const) {
     await grouping(page, name).click();
-    for (const layout of ["List", "Board"]) {
+    for (const [layout, expected] of [
+      ["List", groups],
+      ["Board", columns],
+    ] as const) {
       await page.getByRole("link", { name: layout, exact: true }).click();
       await expect(headings(page)).toHaveText(
-        groups.map((group) => new RegExp(`^${group}`)),
+        expected.map((group) => new RegExp(`^${group}`)),
       );
       await shows(page, ...shown);
     }

@@ -1651,7 +1651,12 @@ export function TaskBoard({
                 const ok = typeof drop !== "string";
                 if (ok || workspace) e.preventDefault();
                 e.dataTransfer.dropEffect =
-                  ok || (workspace && drop === "refused") ? "move" : "none";
+                  ok ||
+                  (workspace &&
+                    drop === "refused" &&
+                    group.heading?.kind !== "outcome")
+                    ? "move"
+                    : "none";
                 if (!over) setDrag((d) => d && { ...d, over: group.key });
               };
               return (
@@ -1670,11 +1675,7 @@ export function TaskBoard({
                     e.preventDefault();
                     setDrag(null);
                     if (typeof drop === "string") {
-                      if (
-                        workspace &&
-                        drop === "refused" &&
-                        group.heading?.kind !== "outcome"
-                      )
+                      if (workspace && drop === "refused")
                         reportRefusal(
                           group.heading?.kind === "statusType"
                             ? "This team has no status of that type."

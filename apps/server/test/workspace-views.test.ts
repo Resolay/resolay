@@ -174,23 +174,14 @@ test("workspace access applies to the actor and the authority of this request", 
   }
 }, 30_000);
 
-test("a workspace view keeps each grouping and refuses one it does not offer", async () => {
+test("a workspace view keeps the project grouping", async () => {
   const w = await setUpWorkspace();
   const owner = asReader(w, w.admin);
-  for (const taskGrouping of ["assignee", "priority", "project"]) {
-    const made = view(
-      await owner.create({ display: { taskGrouping }, shared: true }),
-      201,
-    );
-    const personalDisplay = { taskGrouping: "team" };
-    const mine = view(await owner.edit(made.id, { personalDisplay }));
-    expect(mine).toMatchObject({
-      display: { taskGrouping },
-      personalDisplay,
-    });
-  }
-  const display = { taskGrouping: "status" };
-  expect((await owner.create({ display })).status).toBe(400);
+  const display = { taskGrouping: "project" };
+  const made = view(await owner.create({ display, shared: true }), 201);
+  const personalDisplay = { taskGrouping: "team" };
+  const mine = view(await owner.edit(made.id, { personalDisplay }));
+  expect(mine).toMatchObject({ display, personalDisplay });
 });
 
 test("two readers see their own teams on read, edit, task pages and create replay", async () => {

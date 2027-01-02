@@ -410,22 +410,36 @@ function useWorkspaceWrite(id: ViewId | undefined) {
     mutationFn: async ({
       body,
       mine,
+      personal,
+      choice,
       version,
     }: {
       body?: UpdateWorkspaceView | undefined;
       mine?: UpdateWorkspaceView["personalDisplay"];
+      personal?: WorkspaceView["personalDisplay"];
+      choice?: UpdateWorkspaceView["personalDisplay"];
       version: number;
       savedDraft?: string | undefined;
       entry?: string | undefined;
     }) => {
       const params = { id: ViewId.parse(id) };
-      const headers = { "if-match": `"${version}"` };
-      const update = (body: UpdateWorkspaceView) =>
-        api.request(updateWorkspaceViewRoute, { params, headers, body });
+      const ifMatch = (at: number) => ({ "if-match": `"${at}"` });
+      const update = (body: UpdateWorkspaceView, at = version) =>
+        api.request(updateWorkspaceViewRoute, {
+          params,
+          headers: ifMatch(at),
+          body,
+        });
       if (!body)
-        return api.request(deleteWorkspaceViewRoute, { params, headers });
+        return api.request(deleteWorkspaceViewRoute, {
+          params,
+          headers: ifMatch(version),
+        });
       if (mine) await update({ personalDisplay: mine });
-      return update(body);
+      const saved = await update(body);
+      if (!body.display || !Object.keys(personal ?? {}).length) return saved;
+      const personalDisplay = { ...personal, ...choice };
+      return update({ personalDisplay }, saved.version);
     },
     onSuccess: async (saved, { savedDraft }) => {
       if (saved) {
@@ -692,6 +706,8 @@ function WorkspaceFilters({
       {
         body,
         mine: alone ? undefined : mine,
+        personal: view.personalDisplay,
+        choice,
         version: view.version,
         savedDraft,
         entry,
@@ -1216,7 +1232,12 @@ function WorkspaceTasks({
   };
   const groups = split
     ? splitGroups()
-        .filter(({ rows }) => rows.length > 0)
+        .filter(
+          ({ key, heading, rows }) =>
+            rows.length > 0 ||
+            (search.layout === "board" &&
+              (heading?.kind === "priority" || key === "unassigned")),
+        )
         .map((each) => ({
           ...each,
           count: oneStream.hasNextPage
