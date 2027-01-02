@@ -21,6 +21,7 @@ import {
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import {
+  type QueryState,
   type UseQueryResult,
   useInfiniteQuery,
   useMutation,
@@ -33,6 +34,7 @@ import { DropdownMenu } from "radix-ui";
 import type { ReactNode } from "react";
 import {
   useContext,
+  useEffect,
   useEffectEvent,
   useId,
   useLayoutEffect,
@@ -429,6 +431,12 @@ function OpenWorkspaceView(at: WorkspaceLocation & { teams: Project[] }) {
   );
 }
 
+type NamesRead = {
+  state: Pick<QueryState, "status" | "dataUpdatedAt" | "errorUpdatedAt">;
+};
+const namesDue = ({ dataUpdatedAt, errorUpdatedAt }: NamesRead["state"]) =>
+  Math.max(dataUpdatedAt, errorUpdatedAt) + 30_000 - Date.now();
+
 function useWorkspaceWrite(id: ViewId | undefined) {
   const cache = useQueryClient();
   return useMutation({
@@ -572,7 +580,12 @@ function WorkspaceFilters({
     queries: [false, true].map((archived) => ({
       queryKey: ["outcomes", "workspace-views", scope, archived],
       enabled: readProjects || !!filters.project.length || group === "project",
-      refetchInterval: group === "project" ? 30_000 : (false as const),
+      staleTime: ({ state }: NamesRead) =>
+        group === "project" && state.status === "success" && namesDue(state) > 0
+          ? ("static" as const)
+          : 30_000,
+      refetchInterval: ({ state }: NamesRead) =>
+        group === "project" && Math.max(1_000, namesDue(state)),
       queryFn: ({ signal }: { signal: AbortSignal }) =>
         workspaceReads.requestAll(listOutcomesRoute, {
           query: { limit: 200, archived: archived ? "true" : "false" },
@@ -1199,6 +1212,24 @@ function WorkspaceTasks({
     statuses.flatMap(({ data }) => data ?? []),
     me?.id,
   ).filter(({ status }) => all || !status || !isClosed(status.type));
+  const projectNames = new Map(
+    projectLists.flatMap(({ data = [] }) =>
+      data.map(({ id, name }) => [id, name] as const),
+    ),
+  );
+  const unlisted =
+    group === "project" && projectLists.every(({ data }) => data)
+      ? [...new Set(rows.flatMap(({ task }) => task.outcomeId ?? []))]
+          .filter((id) => !projectNames.has(id))
+          .sort()
+          .join()
+      : "";
+  const readNames = useEffectEvent(() => {
+    for (const { refetch } of projectLists) void refetch();
+  });
+  useEffect(() => {
+    if (unlisted) readNames();
+  }, [unlisted]);
   const { announce } = useCommandHost();
   const undo = useContext(UndoNotice);
   const forget = useEffectEvent(() => undo?.forgetScope(scope));
@@ -1268,15 +1299,7 @@ function WorkspaceTasks({
           heading: { kind: "text", label: `${key} · ${name}` } as const,
           rows: rows.filter(({ task }) => task.projectId === id),
         }));
-    if (group === "project")
-      return groupByProject(
-        rows,
-        new Map(
-          projectLists.flatMap(({ data = [] }) =>
-            data.map(({ id, name }) => [id, name] as const),
-          ),
-        ),
-      );
+    if (group === "project") return groupByProject(rows, projectNames);
     return groupRows(rows, group, {
       statuses: [],
       activityDate: localActivityDate,
