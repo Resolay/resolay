@@ -5,9 +5,7 @@ type Write = Change & { seen: Task; step: "send" | "read" | "repeat" };
 
 const mutation = {};
 const repeatOptions = {
-  compareValue: true,
   sendVersion: true,
-  keepPageAfterRepeat: true,
   ...mutation,
 };
 
@@ -72,13 +70,9 @@ export const repeat = () => {
   const { field, seen } = write;
   const sameValue = latest[field] === seen[field];
   const sameVersion = latest.version === task.version;
-  if (
-    (sameValue || !repeatOptions.compareValue) &&
-    (sameVersion || !repeatOptions.sendVersion)
-  ) {
+  if (sameValue && (sameVersion || !repeatOptions.sendVersion)) {
     save(write);
     savedByRepeat = true;
-    if (!repeatOptions.keepPageAfterRepeat) page = { ...task };
   }
   write = null;
   latest = null;

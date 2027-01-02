@@ -4,9 +4,7 @@ type Removal = { name: Name; repository: Repository | null };
 
 const mutation = {};
 const githubLinksOptions = {
-  checkRemoval: true,
   checkUnderLock: true,
-  keepRepository: true,
   ...mutation,
 };
 
@@ -44,7 +42,7 @@ export const commitLink = () => {
   const name = nameOfFirst();
   if (name === null || link) return;
   const known = githubLinksOptions.checkUnderLock ? firstWasRemoved() : removed;
-  if (githubLinksOptions.checkRemoval && known) return;
+  if (known) return;
   link = { by: "reader", name };
 };
 
@@ -52,10 +50,7 @@ export const removeLink = () => {
   if (!link || removal) return;
   const repository = repositoryOf(link.name);
   if (repository === "second") return;
-  removal = {
-    name: link.name,
-    repository: githubLinksOptions.keepRepository ? repository : null,
-  };
+  removal = { name: link.name, repository };
   removedByPerson = true;
   link = null;
 };

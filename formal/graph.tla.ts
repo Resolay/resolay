@@ -42,8 +42,6 @@ const graphOptions = {
   lockBlockingGraph: true,
   lockParentGraph: true,
   immediateParentOnly: false,
-  wrongParent: false,
-  wrongCreated: false,
   publishRolledBackParent: false,
   omitFromOrder: false,
   ...mutation,
@@ -133,9 +131,6 @@ function blockingResult(
   const result =
     realWrites.dependency[dependencyKey(from, to, existing, cycle, blockers)];
   if (!result) throw new Error("Missing dependency case. Run pnpm formal.");
-  if (graphOptions.wrongCreated && "created" in result && result.created) {
-    return { ...result, created: false };
-  }
   return result;
 }
 
@@ -152,13 +147,6 @@ function parentResult(from: Vertex, to: Parent): ParentCase {
   const current = parents[from][0] ?? "none";
   const result = realWrites.parent[parentKey(from, to, current, ancestors)];
   if (!result) throw new Error("Missing parent case. Run pnpm formal.");
-  if (
-    graphOptions.wrongParent &&
-    "parent" in result &&
-    result.parent !== current
-  ) {
-    return { ...result, parent: current };
-  }
   return result;
 }
 
