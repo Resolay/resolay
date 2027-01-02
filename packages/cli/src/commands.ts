@@ -21,6 +21,7 @@ import {
   ProblemError,
 } from "@resolay/sdk";
 import { z } from "zod";
+import { activityCommands, activityUsage } from "./activity-commands.ts";
 import {
   argumentsOf,
   type Call,
@@ -35,7 +36,9 @@ import {
   text,
   UsageError,
 } from "./command-input.ts";
+import { commentCommands, commentUsage } from "./comment-commands.ts";
 import { commitmentCommands, commitmentUsage } from "./commitment-commands.ts";
+import { directoryCommands, directoryUsage } from "./directory-commands.ts";
 import { initiativeCommands, initiativeUsage } from "./initiative-commands.ts";
 import {
   initiativeOutcomeCommands,
@@ -47,6 +50,7 @@ import {
 } from "./initiative-task-commands.ts";
 import { mcpClientOptionsFromEnv } from "./mcp-client.ts";
 import { milestoneCommands, milestoneUsage } from "./milestone-commands.ts";
+import { projectCommands, projectUsage } from "./project-commands.ts";
 import {
   requiredWorkCommands,
   requiredWorkUsage,
@@ -70,7 +74,11 @@ ${requiredWorkUsage}
 ${initiativeTaskUsage}
 ${initiativeOutcomeUsage}
 ${milestoneUsage}
-${commitmentUsage}`;
+${commitmentUsage}
+${projectUsage}
+${commentUsage}
+${directoryUsage}
+${activityUsage}`;
 
 const createHeaders = z.object({ "idempotency-key": printableKey });
 
@@ -200,6 +208,10 @@ const commands = new Map<string, (args: string[]) => Call | Promise<Call>>([
   ...initiativeOutcomeCommands,
   ...milestoneCommands,
   ...commitmentCommands,
+  ...projectCommands,
+  ...commentCommands,
+  ...directoryCommands,
+  ...activityCommands,
 ]);
 
 export const commandNames = [...commands.keys()];
@@ -266,7 +278,8 @@ export async function runCommand(
     return client.request(route, ...rest);
   };
   try {
-    process.stdout.write(jsonLine(await call({ ...client, request })));
+    const answer = await call({ ...client, request });
+    process.stdout.write(jsonLine(answer ?? {}));
   } catch (error) {
     const failure = failureOf(error);
     const unknown = writing && mayHaveSaved(error);
