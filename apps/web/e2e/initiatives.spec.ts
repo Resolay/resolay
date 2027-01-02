@@ -5,6 +5,7 @@ import {
   createOutcomeRoute,
   createProjectRoute,
   createTaskRoute,
+  getInitiativeOutcomeRoute,
   getInitiativeRoute,
   type Initiative,
   listInitiativesRoute,
@@ -17,6 +18,8 @@ import {
   problemType,
   type RequiredWorkPage,
   type RequiredWorkTask,
+  removeProjectMemberRoute,
+  saveInitiativeOutcomeRoute,
   type UpdateInitiative,
   updateInitiativeRoute,
   updateTaskRoute,
@@ -123,10 +126,14 @@ async function openPlanning(page: Page, { project }: Fixture) {
   let loseNextAnswer = false;
   await page.route("**/api/v1/outcomes/*/initiatives*", async (route) => {
     const request = route.request();
-    if (request.method() === "GET")
+    if (request.method() === "GET") {
+      const { searchParams } = new URL(request.url());
+      const withdrawn = searchParams.get("withdrawn") === "true";
+      const data = saved.filter((item) => item.withdrawn === withdrawn);
       return route.fulfill({
-        json: { data: saved, nextCursor: null, etag: etag() },
+        json: { data, nextCursor: null, etag: etag() },
       });
+    }
     const headers = request.headers();
     const key = headers["idempotency-key"] ?? "";
     const tag = headers["if-match"] ?? "";
@@ -156,6 +163,10 @@ async function openPlanning(page: Page, { project }: Fixture) {
       json: saved.find(({ id }) => route.request().url().endsWith(id)),
     }),
   );
+  await page.route("**/api/v1/initiatives/*/outcomes*", (route) => {
+    const home = { ...project, linked: true, etag: '"link.1"' };
+    return route.fulfill({ json: { data: [home], nextCursor: null } });
+  });
   let work = (_: URLSearchParams): RequiredWorkPage | ProblemSlug =>
     workPage([]);
   await page.route("**/api/v1/initiatives/*/tasks*", (route) => {
@@ -184,7 +195,7 @@ const dialogOf = (page: Page) =>
 const save = (page: Page) =>
   dialogOf(page).getByRole("button", { name: "Create initiative" });
 
-async function fillIn(page: Page) {
+async function fillFields(page: Page) {
   await section(page)
     .getByRole("button", { name: "Create initiative" })
     .press("Enter");
@@ -195,6 +206,11 @@ async function fillIn(page: Page) {
   await page.keyboard.type("Anyone can sign up.");
   await dialog.getByLabel("Owner").selectOption({ label: "Ada Admin" });
   await dialog.getByLabel("Target date").fill("2031-03-31");
+}
+
+async function fillIn(page: Page) {
+  await fillFields(page);
+  const dialog = dialogOf(page);
   await expect(dialog.getByRole("checkbox", { checked: true })).toHaveCount(0);
   await expect(save(page)).toBeDisabled();
   await dialog.getByRole("checkbox", { name: "Sign up" }).press("Space");
@@ -477,7 +493,8 @@ async function savedInitiative() {
     const headers = { "idempotency-key": idempotencyKey(), "if-match": etag };
     return api.request(updateInitiativeRoute, { params, headers, body });
   };
-  return { ...fixture, read, changeByAnother, path: `/initiative/${saved.id}` };
+  const path = `/initiative/${saved.id}`;
+  return { ...fixture, id: saved.id, read, changeByAnother, path };
 }
 
 const editDialog = (page: Page) =>
@@ -738,4 +755,195 @@ test("saves a move once, and not at all after a change", async ({ page }) => {
   expect(sent).toHaveLength(3);
   expect(sent[2]).toEqual(sent[1]);
   expect(await counts(launch)).toMatchObject({ added: 1, required: 2 });
+});
+
+async function secondProject(
+  { api, tasks }: Fixture,
+  teamId = tasks[0].task.projectId,
+) {
+  const name = `Marketing ${uniqueSuffix()}`;
+  const project = await api.request(createOutcomeRoute, {
+    body: { name, leadTeamId: teamId },
+  });
+  const { task } = await api.request(createTaskRoute, {
+    body: { title: "Write copy", projectId: teamId, outcomeId: project.id },
+  });
+  return { project, task };
+}
+
+const projectsOf = (page: Page) =>
+  page.getByRole("region", { name: "Projects" });
+
+async function link(page: Page, name: string) {
+  await projectsOf(page)
+    .getByRole("button", { name: "Link project" })
+    .press("Enter");
+  await page.getByRole("button", { name, exact: true }).press("Enter");
+}
+
+const unlink = (page: Page, name: string) =>
+  page.getByRole("button", { name: `Unlink ${name}` }).press("Enter");
+
+test("links a project, requires its task and unlinks it", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const fixture = await savedInitiative();
+  const { project, task } = await secondProject(fixture);
+  const linked = projectsOf(page).getByRole("link", { name: project.name });
+  const asked: string[] = [];
+  page.on("dialog", (dialog) => {
+    asked.push(dialog.message());
+    void dialog.accept();
+  });
+  await openSignedIn(page, fixture.api, fixture.path);
+  await link(page, project.name);
+  await expect(linked).toBeVisible();
+  await page.getByRole("button", { name: "Add task" }).press("Enter");
+  const offered = page.getByRole("button", { name: task.identifier });
+  await expect(offered).toContainText(project.name);
+  await offered.press("Enter");
+  await expect(count(page, "Remaining 3")).toBeVisible();
+  await expectNoHorizontalScroll(page);
+  await unlink(page, project.name);
+  await expect(count(page, "Needs review 1")).toBeVisible();
+  await expect(linked).toHaveCount(0);
+  await expect(
+    projectsOf(page).getByRole("link", { name: "Customer portal" }),
+  ).toBeFocused();
+  expect(asked).toEqual([expect.stringContaining("need review")]);
+  await link(page, project.name);
+  await expect(count(page, "Needs review 0")).toBeVisible();
+});
+
+test("saves a link change once, and not at all after a change", async ({
+  page,
+}) => {
+  const fixture = await savedInitiative();
+  const { api, id, path } = fixture;
+  const { project } = await secondProject(fixture);
+  const params = { id, outcomeId: project.id };
+  const read = () => api.request(getInitiativeOutcomeRoute, { params });
+  const change = async (linked: boolean) => {
+    const { etag } = await read();
+    const headers = { "idempotency-key": idempotencyKey(), "if-match": etag };
+    const body = { linked };
+    await api.request(saveInitiativeOutcomeRoute, { params, headers, body });
+  };
+  const sent: unknown[] = [];
+  await page.route("**/api/v1/initiatives/*/outcomes/*", async (route) => {
+    const request = route.request();
+    if (request.method() !== "PUT") return route.fallback();
+    const headers = request.headers();
+    sent.push([
+      headers["idempotency-key"],
+      headers["if-match"],
+      request.postDataJSON(),
+    ]);
+    if (sent.length === 1) {
+      await change(true);
+      await change(false);
+    }
+    if (sent.length !== 3) return route.fallback();
+    await route.fetch();
+    return route.abort("connectionreset");
+  });
+  await openSignedIn(page, api, path);
+  await link(page, project.name);
+  await expect(page.getByRole("alert")).toContainText(
+    `${project.name} changed meanwhile, so nothing was saved.`,
+  );
+  expect((await read()).linked).toBe(false);
+  await link(page, project.name);
+  await unlink(page, project.name);
+  await expect(page.getByRole("alert")).toContainText(
+    `It’s unclear whether ${project.name} was unlinked.`,
+  );
+  const { etag } = await read();
+  const replayed = page.waitForResponse("**/api/v1/initiatives/*/outcomes/*");
+  await page.getByRole("button", { name: "Try again" }).press("Enter");
+  await replayed;
+  expect(sent).toHaveLength(4);
+  expect(sent[3]).toEqual(sent[2]);
+  expect(await read()).toMatchObject({ linked: false, etag });
+});
+
+test("creates an initiative for a project without tasks", async ({ page }) => {
+  const fixture = await projectWithTasks();
+  const { api, tasks } = fixture;
+  const home = await api.request(createOutcomeRoute, {
+    body: { name: "Empty home", leadTeamId: tasks[0].task.projectId },
+  });
+  const unticked = await secondProject(fixture);
+  const { project, task } = await secondProject(fixture);
+  await openSignedIn(page, api, `/project/${home.id}`);
+  await fillFields(page);
+  const dialog = dialogOf(page);
+  await expect(dialog).toContainText("No tasks yet.");
+  const tick = (name: string, exact = true) =>
+    dialog.getByRole("checkbox", { name, exact }).press("Space");
+  await tick(unticked.project.name);
+  await tick(project.name);
+  await tick(unticked.task.identifier, false);
+  await tick(task.identifier, false);
+  await tick(unticked.project.name);
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await save(page).press("Enter");
+  await expect(count(page, "Remaining 1")).toBeVisible();
+  await expect(projectsOf(page).getByRole("link")).toHaveText([
+    "Empty home",
+    project.name,
+  ]);
+});
+
+test("withdraws and reinstates an initiative", async ({ page }) => {
+  const { api, path } = await savedInitiative();
+  await openSignedIn(page, api, path);
+  const title = page.getByRole("heading", { name: "Open the pilot" });
+  const listed = section(page).getByRole("link", { name: "Open the pilot" });
+  const toProject = () =>
+    page.getByRole("link", { name: "Customer portal" }).click();
+  await page.getByRole("button", { name: "Withdraw" }).press("Enter");
+  await expect(page.getByRole("alert")).toContainText("is withdrawn.");
+  await expect(title).toBeFocused();
+  await toProject();
+  await expect(section(page)).toContainText("No initiatives yet.");
+  await expect(listed).toBeHidden();
+  await section(page).getByText("Withdrawn initiatives (1)").press("Enter");
+  await listed.click();
+  await page.getByRole("button", { name: "Reinstate" }).press("Enter");
+  await expect(page.getByRole("button", { name: "Withdraw" })).toBeVisible();
+  await expect(title).toBeFocused();
+  await toProject();
+  await expect(listed).toBeVisible();
+  await expect(section(page).getByText("Withdrawn")).toHaveCount(0);
+});
+
+test("names the picks it leaves out before it saves", async ({ page }) => {
+  const fixture = await projectWithTasks();
+  const { api, me, path } = fixture;
+  const team = await api.request(createProjectRoute, {
+    body: { key: `O${uniqueSuffix().toUpperCase()}`, name: "Other" },
+  });
+  const { project } = await secondProject(fixture, team.id);
+  await openSignedIn(page, api, path);
+  await fillFields(page);
+  const dialog = dialogOf(page);
+  for (const name of [project.name, "Write copy", "Sign up"])
+    await dialog.getByRole("checkbox", { name }).press("Space");
+  await api.request(removeProjectMemberRoute, {
+    params: { key: team.key, actorId: me.id },
+  });
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("visibilitychange")),
+  );
+  const alert = dialog.getByRole("alert");
+  await expect(alert).toContainText(project.name);
+  await expect(alert).toContainText("Write copy");
+  await save(page).press("Enter");
+  await expect(alert).toContainText("Nothing is saved yet.");
+  const params = { id: fixture.project.id };
+  const listed = () => api.request(listInitiativesRoute, { params });
+  expect((await listed()).data).toEqual([]);
+  await save(page).press("Enter");
+  await expect(count(page, "Remaining 1")).toBeVisible();
+  expect((await listed()).data).toHaveLength(1);
 });

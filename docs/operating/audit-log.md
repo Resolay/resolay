@@ -100,7 +100,7 @@ When someone approves an MCP client in the browser, every event written through 
 
 `clientName` is the name that Resolay had on file when the change was made. Unless an admin registered the app, the app chose that name itself, so check `clientId` to tell apart two apps with the same name.
 
-The list leaves out changes made in the web app, with a personal API key or an agent's client credentials, by the server CLI, or by the server itself, and changes made before the server recorded connections. Adding a task to a Project or removing it from one is listed, but editing the Project itself, and creating or changing an initiative or milestone, write no event, so they aren't.
+The list leaves out changes made in the web app, with a personal API key or an agent's client credentials, by the server CLI, or by the server itself, and changes made before the server recorded connections. Adding a task to a Project or removing it from one is listed, but editing the Project itself, and creating or changing an initiative or milestone, and creating or settling a commitment, write no event, so they aren't.
 
 Events that members, webhooks, chat channels, notifications, and MCP clients receive don't include the connection.
 

@@ -40,6 +40,10 @@ Each valid tool call makes one API call, except [`update_tasks`](#many-tasks-in-
 | `list_milestone_tasks`     | `GET /api/v1/milestones/{id}/tasks`, with the milestone ID in `milestoneId` and optional `bucket`, `teamId`, `cursor` and `limit`.                                                                                                                                                                                                              |
 | `get_milestone_task`       | `GET /api/v1/milestones/{id}/tasks/{taskId}`, with the IDs in `milestoneId` and `taskId`.                                                                                                                                                                                                                                                       |
 | `save_milestone_task`      | `PUT /api/v1/milestones/{id}/tasks/{taskId}`, with `included`, the required `idempotencyKey` and `ifMatch`, and `from` to move a task.                                                                                                                                                                                                          |
+| `list_commitments`         | `GET /api/v1/outcomes/{id}/commitments`, with the Project ID in `outcomeId` and optional `state`, `cursor` and `limit`. See [Commitments](#commitments).                                                                                                                                                                                        |
+| `get_commitment`           | `GET /api/v1/outcomes/{id}/commitments/{commitmentId}`, with the IDs in `outcomeId` and `commitmentId`.                                                                                                                                                                                                                                         |
+| `create_commitment`        | `POST /api/v1/outcomes/{id}/commitments`, with `text` and the required `idempotencyKey` and `ifMatch`.                                                                                                                                                                                                                                          |
+| `settle_commitment`        | `POST /api/v1/outcomes/{id}/commitments/{commitmentId}/settle`, with `settlement` and the required `idempotencyKey` and `ifMatch`.                                                                                                                                                                                                              |
 | `list_templates`           | Pass the Team key as `team` to find [task templates](api.md#task-templates). Copy the text you want into `save_task`.                                                                                                                                                                                                                           |
 | `list_views`               | `GET /api/v1/views` with optional `team`, or `GET /api/v1/workspace-views` with `scope: "workspace"` and no `team`. Both take `cursor` and `limit`.                                                                                                                                                                                             |
 | `save_view`                | `POST /api/v1/views` without `id`. `PATCH /api/v1/views/{id}` with `id` and the `version` read from the view.                                                                                                                                                                                                                                   |
@@ -154,9 +158,13 @@ A [milestone](api.md#milestones) belongs to one Project. To create one, call `li
 
 To add, exclude or restore one task, call `get_milestone_task` and pass its `etag` as `ifMatch` to `save_milestone_task`, with a new `idempotencyKey` and `included`. To move a task, call `get_milestone_task` for both milestones. Then call `save_milestone_task` for the new one with `included: true`, and pass `milestoneId` and `etag` of the old one in `from`. See [what can be changed](api.md#change-what-a-milestone-requires).
 
+### Commitments
+
+A [commitment](api.md#commitments) is what one Project itself promises. To write one down, call `list_commitments` and pass its `etag` as `ifMatch` to `create_commitment`, with a new `idempotencyKey`. To settle one for good, pass its own `etag` to `settle_commitment`. An answer with a `notice` was saved by an earlier call and may have changed since. After a `412` to a creation, call `list_commitments` without `state`, and create again only if your commitment is not there. After a `412` to a settlement, call `get_commitment` and settle only if it is still open.
+
 ## Resources
 
-Saved views, Projects, Teams, initiatives, and milestones are also MCP resources:
+Saved views, Projects, Teams, initiatives, milestones, and the commitments of a Project are also MCP resources:
 
 | URI                                   | API call                                           |
 | ------------------------------------- | -------------------------------------------------- |
@@ -170,6 +178,7 @@ Saved views, Projects, Teams, initiatives, and milestones are also MCP resources
 | `resolay://outcomes/{id}/milestones`  | `GET /api/v1/outcomes/{id}/milestones?limit=200`.  |
 | `resolay://milestones/{id}`           | `GET /api/v1/milestones/{id}`.                     |
 | `resolay://milestones/{id}/tasks`     | `GET /api/v1/milestones/{id}/tasks?limit=200`.     |
+| `resolay://outcomes/{id}/commitments` | `GET /api/v1/outcomes/{id}/commitments?limit=200`. |
 | `resolay://teams/{key}`               | `GET /api/v1/teams/{key}`.                         |
 
 Projects use `outcomes`, their name in API version 1. The older tools `list_projects` and `get_project` return Teams. A key the Team used before still reads the Team, and the answer carries the current `key`. The Team's `id` never changes.
@@ -244,10 +253,10 @@ A workspace admin first chooses under **Connect as**: **Yourself**, or one of th
 
 The person chooses the access:
 
-| Choice          | Scopes                                  | The client can                                                                                                                                                                                      |
-| --------------- | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Full access** | `read`, `tasks:write`, `comments:write` | Read what the account it acts as can see; create and update tasks, projects, initiatives, milestones, and task labels; and create, edit, and delete comments. As a person, also mark notifications. |
-| **Read only**   | `read`                                  | Read what the account it acts as can see. A tool that writes answers `403 insufficient_scope`. See [Answers](#answers).                                                                             |
+| Choice          | Scopes                                  | The client can                                                                                                                                                                                                                     |
+| --------------- | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Full access** | `read`, `tasks:write`, `comments:write` | Read what the account it acts as can see; create and update tasks, projects, initiatives, milestones, and task labels; create and settle commitments; and create, edit, and delete comments. As a person, also mark notifications. |
+| **Read only**   | `read`                                  | Read what the account it acts as can see. A tool that writes answers `403 insufficient_scope`. See [Answers](#answers).                                                                                                            |
 
 **Read only** is selected at the start. The client asks with `scope`: `read`, or `read write`, the default. When it asks for `read write` on `/mcp` and the client’s maximum allows write access, the page offers both choices. The page offers **Read only** alone when the client asks only for `read`, connects to `/mcp/readonly`, or an admin limits the client to Read only. When the admin sets that limit, the page also shows “A workspace admin allows this app to read only.” An OAuth token never holds `webhooks:manage` or `admin`.
 
@@ -352,7 +361,7 @@ Each tool call that reaches the API is made with the token. On `/mcp`, a tool th
 
 `POST /mcp/readonly` serves the [resources](#resources) and only the tools that read:
 
-`get_task`, `get_task_report`, `list_tasks`, `list_comments`, `list_events`, `list_teams`, `get_team`, `list_projects`, `get_project`, `list_outcomes`, `get_outcome`, `list_outcome_updates`, `list_initiatives`, `get_initiative`, `list_initiative_tasks`, `get_initiative_task`, `list_initiative_outcomes`, `get_initiative_outcome`, `list_milestones`, `get_milestone`, `list_milestone_tasks`, `get_milestone_task`, `list_templates`, `list_views`, `list_task_statuses`, `get_task_status`, `list_task_labels`, `list_users`, `get_user`, `whoami`, `get_workspace`, and, for people, `get_notifications`.
+`get_task`, `get_task_report`, `list_tasks`, `list_comments`, `list_events`, `list_teams`, `get_team`, `list_projects`, `get_project`, `list_outcomes`, `get_outcome`, `list_outcome_updates`, `list_initiatives`, `get_initiative`, `list_initiative_tasks`, `get_initiative_task`, `list_initiative_outcomes`, `get_initiative_outcome`, `list_milestones`, `get_milestone`, `list_milestone_tasks`, `get_milestone_task`, `list_commitments`, `get_commitment`, `list_templates`, `list_views`, `list_task_statuses`, `get_task_status`, `list_task_labels`, `list_users`, `get_user`, `whoami`, `get_workspace`, and, for people, `get_notifications`.
 
 A client connected there cannot change workspace content, whatever its token's scopes. Authentication still updates the token's `lastUsedAt` at most once a minute.
 
@@ -380,7 +389,7 @@ WWW-Authenticate: Bearer realm="resolay", resource_metadata="<public url>/.well-
 
 On `/mcp/readonly` it names `<public url>/.well-known/oauth-protected-resource/mcp/readonly` and `scope="read"`. When the request sent a credential, the header adds `error="invalid_token"`. With a [public URL](#public-url) that does not offer OAuth sign-in, the header is `Bearer realm="resolay"`, with the same `error`.
 
-The tools that write are `save_task`, `reorder_task`, `save_outcome`, `save_outcome_update`, `save_initiative`, `save_initiative_task`, `save_initiative_outcome`, `save_milestone`, `save_milestone_task`, `save_view`, `save_workspace_view`, `save_task_label`, and `mark_notification`, which need `tasks:write`, and `save_comment` and `delete_comment`, which need `comments:write`: the scope that each tool's API call checks. `update_tasks` needs `tasks:write` for a status and `comments:write` for a comment. With only one of two needed scopes it runs, and the other steps are `refused`. On `/mcp`, a `tools/call` of one of them by a token without the scope it needs, or of `update_tasks` with none of them, gets `403` before the tool runs, with this header:
+The tools that write are `save_task`, `reorder_task`, `save_outcome`, `save_outcome_update`, `save_initiative`, `save_initiative_task`, `save_initiative_outcome`, `save_milestone`, `save_milestone_task`, `create_commitment`, `settle_commitment`, `save_view`, `save_workspace_view`, `save_task_label`, and `mark_notification`, which need `tasks:write`, and `save_comment` and `delete_comment`, which need `comments:write`: the scope that each tool's API call checks. `update_tasks` needs `tasks:write` for a status and `comments:write` for a comment. With only one of two needed scopes it runs, and the other steps are `refused`. On `/mcp`, a `tools/call` of one of them by a token without the scope it needs, or of `update_tasks` with none of them, gets `403` before the tool runs, with this header:
 
 ```
 WWW-Authenticate: Bearer error="insufficient_scope", scope="read write", resource_metadata="<public url>/.well-known/oauth-protected-resource/mcp"

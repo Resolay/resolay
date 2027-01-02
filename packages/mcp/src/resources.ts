@@ -21,6 +21,7 @@ import {
 } from "@resolay/schema";
 import { type Client, isProblem, ProblemError } from "@resolay/sdk";
 import type { z } from "zod";
+import { commitmentTemplate } from "./commitments.ts";
 import { initiativeOutcomesTemplate } from "./initiative-outcomes.ts";
 import { initiativeTemplates } from "./initiatives.ts";
 import { milestoneTemplates } from "./milestones.ts";
@@ -116,6 +117,7 @@ export function registerResources(
     requiredWorkTemplate(client),
     initiativeOutcomesTemplate(client),
     ...milestoneTemplates(client),
+    commitmentTemplate(client),
   ];
   server.registerCapabilities({ resources: {} });
 

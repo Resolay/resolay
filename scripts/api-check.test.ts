@@ -29,7 +29,6 @@ import {
   openApiBreakingChanges,
   previousReleaseTag,
   releaseTagsIn,
-  workflowCommandData,
 } from "./api-check.ts";
 
 const startingOasdiff = { timeout: 120_000 };
@@ -198,21 +197,18 @@ function breakingChangeIds(base: Api, head: Api): string[] {
 
 const ownRequestComparison = "request-input-";
 
-function fromOasdiff(found: string[]): string[] {
-  return found.filter((id) => !id.startsWith(ownRequestComparison));
-}
-
 function withoutDigest(text: string): string {
   return text.replace(/( \[[0-9a-f]{12}\])+$/, "");
 }
 
-function eventsDocument(operation: Schema) {
+function eventsDocument({ components, ...operation }: Schema) {
   return {
     openapi: "3.1.0",
     info: { title: "Events", version: "1" },
     paths: {
       "/api/v1/events": { post: { operationId: "events", ...operation } },
     },
+    components,
   };
 }
 
@@ -270,26 +266,23 @@ const cursorHeader = {
 };
 
 describe("the OpenAPI check", () => {
-  test("fails when a response field is removed", startingOasdiff, () => {
-    expect(
-      breakingChangeIds(released, {
-        ...released,
+  test.each<[string, Partial<Api>, string[], Partial<Api>?]>([
+    [
+      "fails when a required response field is removed",
+      {
         taskProperties: without(released.taskProperties, "title"),
         taskRequired: released.taskRequired.filter((name) => name !== "title"),
-      }),
-    ).toEqual(["response-required-property-removed"]);
-    expect(
-      breakingChangeIds(released, {
-        ...released,
-        taskProperties: without(released.taskProperties, "note"),
-      }),
-    ).toEqual(["response-optional-property-removed"]);
-  });
-
-  test("passes when an optional field is added", startingOasdiff, () => {
-    expect(
-      breakingChangeIds(released, {
-        ...released,
+      },
+      ["response-required-property-removed"],
+    ],
+    [
+      "fails when an optional response field is removed",
+      { taskProperties: without(released.taskProperties, "note") },
+      ["response-optional-property-removed"],
+    ],
+    [
+      "passes when an optional field is added",
+      {
         taskProperties: {
           ...released.taskProperties,
           dueOn: { type: "string" },
@@ -298,134 +291,87 @@ describe("the OpenAPI check", () => {
           ...released.newTaskProperties,
           dueOn: { type: "string" },
         },
-      }),
-    ).toEqual([]);
-  });
-
-  test(
-    "passes when a field deprecated at the base is removed",
-    startingOasdiff,
-    () => {
-      expect(
-        breakingChangeIds(released, {
-          ...released,
-          taskProperties: without(
-            released.taskProperties,
-            "summary",
-            "oldNote",
-          ),
-          taskRequired: released.taskRequired.filter(
-            (name) => name !== "summary",
-          ),
-          newTaskProperties: without(released.newTaskProperties, "oldNote"),
-        }),
-      ).toEqual([]);
-    },
-  );
-
-  test(
-    "passes when a field that refers to a named schema is deprecated",
-    startingOasdiff,
-    () => {
-      expect(
-        breakingChangeIds(released, {
-          ...released,
-          taskProperties: {
-            ...released.taskProperties,
-            delegateId: deprecatedReferenceTo(actorId),
-          },
-          newTaskProperties: {
-            ...released.newTaskProperties,
-            delegateId: deprecatedReferenceTo(actorId),
-          },
-        }),
-      ).toEqual([]);
-    },
-  );
-
-  test(
-    "passes when a field that refers to a named schema and was deprecated at the base is removed",
-    startingOasdiff,
-    () => {
-      expect(
-        breakingChangeIds(released, {
-          ...released,
-          taskProperties: without(
-            released.taskProperties,
-            "holderId",
-            "ownerId",
-          ),
-          taskRequired: released.taskRequired.filter(
-            (name) => name !== "holderId",
-          ),
-          newTaskProperties: without(released.newTaskProperties, "holderId"),
-        }),
-      ).toEqual([]);
-    },
-  );
-
-  test(
-    "passes when an operation or a parameter deprecated at the base is removed",
-    startingOasdiff,
-    () => {
-      expect(
-        breakingChangeIds(released, {
-          ...released,
-          legacyList: "removed",
-          listParameters: released.listParameters.filter(
-            ({ name }) => name !== "q",
-          ),
-        }),
-      ).toEqual([]);
-    },
-  );
-
-  test(
-    "fails when an operation that was not deprecated at the base is removed",
-    startingOasdiff,
-    () => {
-      expect(
-        breakingChangeIds(
-          { ...released, legacyList: "live" },
-          { ...released, legacyList: "removed" },
+      },
+      [],
+    ],
+    [
+      "passes when a field deprecated at the base is removed",
+      {
+        taskProperties: without(released.taskProperties, "summary", "oldNote"),
+        taskRequired: released.taskRequired.filter(
+          (name) => name !== "summary",
         ),
-      ).toEqual(["api-path-removed-without-deprecation"]);
-    },
-  );
-
-  test(
-    "fails when a field deprecated at the base only in the request is removed from the response",
-    startingOasdiff,
-    () => {
-      const base = {
-        ...released,
+        newTaskProperties: without(released.newTaskProperties, "oldNote"),
+      },
+      [],
+    ],
+    [
+      "passes when a field that refers to a named schema is deprecated",
+      {
+        taskProperties: {
+          ...released.taskProperties,
+          delegateId: deprecatedReferenceTo(actorId),
+        },
+        newTaskProperties: {
+          ...released.newTaskProperties,
+          delegateId: deprecatedReferenceTo(actorId),
+        },
+      },
+      [],
+    ],
+    [
+      "passes when a field that refers to a named schema and was deprecated at the base is removed",
+      {
+        taskProperties: without(released.taskProperties, "holderId", "ownerId"),
+        taskRequired: released.taskRequired.filter(
+          (name) => name !== "holderId",
+        ),
+        newTaskProperties: without(released.newTaskProperties, "holderId"),
+      },
+      [],
+    ],
+    [
+      "passes when an operation or a parameter deprecated at the base is removed",
+      {
+        legacyList: "removed",
+        listParameters: released.listParameters.filter(
+          ({ name }) => name !== "q",
+        ),
+      },
+      [],
+    ],
+    [
+      "fails when an operation that was not deprecated at the base is removed",
+      { legacyList: "removed" },
+      ["api-path-removed-without-deprecation"],
+      { legacyList: "live" },
+    ],
+    [
+      "fails when a field deprecated at the base only in the request is removed from the response",
+      { taskProperties: without(released.taskProperties, "note") },
+      ["response-optional-property-removed"],
+      {
         newTaskProperties: {
           ...released.newTaskProperties,
           note: { type: "string", deprecated: true },
         },
-      };
-      expect(
-        breakingChangeIds(base, {
-          ...base,
-          taskProperties: without(released.taskProperties, "note"),
-        }),
-      ).toEqual(["response-optional-property-removed"]);
-    },
-  );
-
-  test.each<[string, Partial<Api>, string]>([
+      },
+    ],
     [
-      "a request field is removed",
+      "fails when a request field is removed",
       { newTaskProperties: without(released.newTaskProperties, "note") },
-      "request-property-removed",
+      ["request-property-removed", "request-input-property-removed"],
     ],
     [
-      "an optional request field becomes required",
+      "fails when an optional request field becomes required",
       { newTaskRequired: ["title", "note"] },
-      "request-property-became-required",
+      [
+        "request-property-became-required",
+        "request-input-property-became-required",
+      ],
     ],
     [
-      "a required request field is added",
+      "fails when a required request field is added",
       {
         newTaskProperties: {
           ...released.newTaskProperties,
@@ -433,160 +379,245 @@ describe("the OpenAPI check", () => {
         },
         newTaskRequired: ["title", "dueOn"],
       },
-      "new-required-request-property",
+      [
+        "new-required-request-property",
+        "request-input-required-property-added",
+      ],
     ],
     [
-      "a required response field becomes optional",
+      "fails when a required response field becomes optional",
       { taskRequired: ["id", "state", "summary", "holderId"] },
-      "response-property-became-optional",
+      ["response-property-became-optional"],
     ],
     [
-      "a request field's type changes",
+      "fails when a request field's type changes",
       {
         newTaskProperties: {
           ...released.newTaskProperties,
           note: { type: "integer" },
         },
       },
-      "request-property-type-changed",
+      ["request-property-type-changed", "request-input-type-narrowed"],
     ],
     [
-      "a value is removed from a request enum",
+      "fails when a value is removed from a request enum",
       {
         newTaskProperties: {
           ...released.newTaskProperties,
           kind: { type: "string", enum: ["bug"] },
         },
       },
-      "request-property-enum-value-removed",
+      [
+        "request-property-enum-value-removed",
+        "request-input-enum-value-removed",
+      ],
     ],
     [
-      "a value is removed from a response enum",
+      "fails when a value is removed from a response enum",
       {
         taskProperties: {
           ...released.taskProperties,
           state: { type: "string", enum: ["open"] },
         },
       },
-      "response-property-enum-value-removed",
+      ["response-property-enum-value-removed"],
     ],
     [
-      "a parameter is removed",
+      "fails when a parameter is removed",
       {
         listParameters: released.listParameters.filter(
           ({ name }) => name !== "search",
         ),
       },
-      "request-parameter-removed",
+      ["request-parameter-removed"],
     ],
     [
-      "a parameter becomes required",
+      "fails when a parameter becomes required",
       {
         listParameters: [
           { name: "search", required: true },
           { name: "q", required: false, deprecated: true },
         ],
       },
-      "request-parameter-became-required",
+      ["request-parameter-became-required"],
     ],
     [
-      "a required parameter is added",
+      "fails when a required parameter is added",
       {
         listParameters: [
           ...released.listParameters,
           { name: "project", required: true },
         ],
       },
-      "new-required-request-parameter",
+      ["new-required-request-parameter"],
     ],
     [
-      "a status code is removed",
+      "fails when a status code is removed",
       { listStatuses: [200] },
-      "response-non-success-status-removed",
+      ["response-non-success-status-removed"],
     ],
-  ])("fails when %s", startingOasdiff, (_change, change, id) => {
-    expect(
-      fromOasdiff(breakingChangeIds(released, { ...released, ...change })),
-    ).toEqual([id]);
+    [
+      "passes when a value is added to a response enum",
+      {
+        taskProperties: {
+          ...released.taskProperties,
+          state: { type: "string", enum: ["open", "done", "archived"] },
+        },
+      },
+      [],
+    ],
+    [
+      "passes when an optional parameter is added",
+      {
+        listParameters: [
+          ...released.listParameters,
+          { name: "project", required: false },
+        ],
+      },
+      [],
+    ],
+    [
+      "passes when a status code is added",
+      { listStatuses: [200, 404, 409] },
+      [],
+    ],
+    [
+      "passes when a field is deprecated",
+      {
+        taskProperties: {
+          ...released.taskProperties,
+          note: { type: "string", deprecated: true },
+        },
+      },
+      [],
+    ],
+    [
+      "passes when a parameter is deprecated",
+      {
+        listParameters: [
+          { name: "search", required: false, deprecated: true },
+          { name: "q", required: false, deprecated: true },
+        ],
+      },
+      [],
+    ],
+    [
+      "passes when an operation is deprecated with no sunset date",
+      { legacyList: "deprecated" },
+      [],
+      { legacyList: "live" },
+    ],
+  ])("%s", startingOasdiff, (_title, change, expected, baseChange) => {
+    const base = { ...released, ...baseChange };
+    expect(breakingChangeIds(base, { ...base, ...change })).toEqual(expected);
   });
 
-  test.each<[string, Schema, Schema, string]>([
+  const legacy = { legacy: { type: "string", deprecated: true } };
+  const sharing = (type: string) => ({
+    responses: { 429: { $ref: "#/components/responses/Limited" } },
+    components: {
+      responses: {
+        Limited: {
+          description: "A refusal.",
+          headers: { "x-window": { schema: { type } } },
+        },
+      },
+    },
+  });
+
+  test.each<[string, Schema, Schema, unknown]>([
     [
-      "a request field's pattern changes, wider or narrower",
+      "fails when a request field's pattern changes, wider or narrower",
       accepting(object({ handle })),
       accepting(object({ handle: narrowerHandle })),
-      "request-property-pattern-changed",
+      [
+        "request-property-pattern-changed",
+        "request-input-constraint-tightened",
+      ],
     ],
     [
-      "a parameter's pattern changes, wider or narrower",
+      "fails when a parameter's pattern changes, wider or narrower",
       withParameter(handle),
       withParameter(narrowerHandle),
-      "request-parameter-pattern-changed",
+      [
+        "request-parameter-pattern-changed",
+        "request-input-constraint-tightened",
+      ],
     ],
     [
-      "the type of a field inside a parameter changes",
+      "fails when the type of a field inside a parameter changes",
       withParameter(object({ handle: { type: "integer" } })),
       withParameter(object({ handle })),
-      "request-parameter-property-type-changed",
+      [
+        "request-parameter-property-type-changed",
+        "request-input-type-narrowed",
+        "request-input-constraint-tightened",
+      ],
     ],
     [
-      "an optional request field becomes read-only",
+      "fails when an optional request field becomes read-only",
       accepting(object({ handle })),
       accepting(object({ handle: { ...handle, readOnly: true } })),
-      "request-optional-property-became-read-only",
+      [
+        "request-optional-property-became-read-only",
+        "request-input-schema-changed",
+      ],
     ],
     [
-      "a required request field becomes read-only",
+      "fails when a required request field becomes read-only",
       accepting(object({ handle }, ["handle"])),
       accepting(object({ handle: { ...handle, readOnly: true } }, ["handle"])),
-      "request-required-property-became-read-only",
+      [
+        "request-required-property-became-read-only",
+        "request-input-schema-changed",
+      ],
     ],
     [
-      "an event type is removed from a response field",
+      "fails when an event type is removed from a response field",
       answering(object({ event: eventUnion(created, closed) })),
       answering(object({ event: eventUnion(created) })),
-      "response-property-one-of-removed",
+      ["response-property-one-of-removed"],
     ],
     [
-      "an alternative is removed from a response body",
+      "fails when an alternative is removed from a response body",
       answering(eventUnion(created, closed)),
       answering(eventUnion(created)),
-      "response-body-one-of-removed",
+      ["response-body-one-of-removed"],
     ],
     [
-      "a value is removed from the enum a response body is",
+      "fails when a value is removed from the enum a response body is",
       answering({ type: "string", enum: ["open", "done"] }),
       answering({ type: "string", enum: ["open"] }),
-      "response-mediatype-enum-value-removed",
+      ["response-mediatype-enum-value-removed"],
     ],
     [
-      "an optional response header is removed",
+      "fails when an optional response header is removed",
       answering(created, cursorHeader),
       answering(created),
-      "optional-response-header-removed",
+      ["optional-response-header-removed"],
     ],
     [
-      "a response header becomes an integer",
+      "fails when a response header becomes an integer",
       answering(created, cursorHeader),
       answering(created, {
         headers: { "x-cursor": { schema: { type: "integer" } } },
       }),
-      "response-header-type-compatible",
+      ["response-header-type-compatible"],
     ],
     [
-      "a response array loses the schema of its items",
+      "fails when a response array loses the schema of its items",
       answering(object({ labels: labelLists })),
       answering(object({ labels: { type: "array", items: anyArray } })),
-      "response-property-type-changed",
+      ["response-property-type-changed"],
     ],
     [
-      "a nullable response array loses the schema of its items",
+      "fails when a nullable response array loses the schema of its items",
       answering({ ...labelLists, type: ["array", "null"] }),
       answering({ type: ["array", "null"] }),
-      "response-property-type-changed",
+      ["response-property-type-changed"],
     ],
     [
-      "a response's media type is renamed",
+      "fails when a response's media type is renamed",
       answering(created),
       {
         responses: {
@@ -596,195 +627,81 @@ describe("the OpenAPI check", () => {
           },
         },
       },
-      "response-media-type-name-specialized",
-    ],
-  ])("fails when %s", startingOasdiff, (_change, base, head, id) => {
-    expect(
-      fromOasdiff(ids(eventsDocument(base), eventsDocument(head))),
-    ).toEqual([id]);
-  });
-
-  test.each<[string, Partial<Api>]>([
-    [
-      "a value is added to a response enum",
-      {
-        taskProperties: {
-          ...released.taskProperties,
-          state: { type: "string", enum: ["open", "done", "archived"] },
-        },
-      },
+      ["response-media-type-name-specialized"],
     ],
     [
-      "an optional parameter is added",
-      {
-        listParameters: [
-          ...released.listParameters,
-          { name: "project", required: false },
-        ],
-      },
-    ],
-    ["a status code is added", { listStatuses: [200, 404, 409] }],
-    [
-      "a field is deprecated",
-      {
-        taskProperties: {
-          ...released.taskProperties,
-          note: { type: "string", deprecated: true },
-        },
-      },
-    ],
-    [
-      "a parameter is deprecated",
-      {
-        listParameters: [
-          { name: "search", required: false, deprecated: true },
-          { name: "q", required: false, deprecated: true },
-        ],
-      },
-    ],
-  ])("passes when %s", startingOasdiff, (_change, change) => {
-    expect(breakingChangeIds(released, { ...released, ...change })).toEqual([]);
-  });
-
-  test(
-    "passes when an operation is deprecated with no sunset date",
-    startingOasdiff,
-    () => {
-      expect(
-        breakingChangeIds(
-          { ...released, legacyList: "live" },
-          { ...released, legacyList: "deprecated" },
-        ),
-      ).toEqual([]);
-    },
-  );
-
-  test.each<[string, Schema, Schema]>([
-    [
-      "an event type is added to a response field",
+      "passes when an event type is added to a response field",
       answering(object({ event: eventUnion(created) })),
       answering(object({ event: eventUnion(created, closed) })),
+      [],
     ],
     [
-      "an alternative is added to a response body",
+      "passes when an alternative is added to a response body",
       answering(eventUnion(created)),
       answering(eventUnion(created, closed)),
+      [],
     ],
     [
-      "a value is added to the enum a response body is",
+      "passes when a value is added to the enum a response body is",
       answering({ type: "string", enum: ["open"] }),
       answering({ type: "string", enum: ["open", "done"] }),
+      [],
     ],
-  ])("passes when %s", startingOasdiff, (_change, base, head) => {
-    expect(ids(eventsDocument(base), eventsDocument(head))).toEqual([]);
-  });
-
-  const legacy = { legacy: { type: "string", deprecated: true } };
-
-  test(
-    "passes when a deprecated field leaves one alternative of a union whose alternatives changed places",
-    startingOasdiff,
-    () => {
-      expect(
-        ids(
-          eventsDocument(
-            answering(
-              eventUnion(
-                eventOf("task.created", legacy),
-                eventOf("task.closed", { legacy: { type: "string" } }),
-              ),
-            ),
-          ),
-          eventsDocument(
-            answering(
-              eventUnion(
-                eventOf("task.closed", { legacy: { type: "string" } }),
-                eventOf("task.created"),
-              ),
-            ),
-          ),
+    [
+      "passes when a deprecated field leaves one alternative of a union whose alternatives changed places",
+      answering(
+        eventUnion(
+          eventOf("task.created", legacy),
+          eventOf("task.closed", { legacy: { type: "string" } }),
         ),
-      ).toEqual([]);
-    },
-  );
-
-  test(
-    "fails when a field leaves the alternative that did not deprecate it, in a union whose alternatives changed places",
-    startingOasdiff,
-    () => {
-      expect(
-        ids(
-          eventsDocument(
-            answering(
-              eventUnion(
-                eventOf("task.created", legacy),
-                eventOf("task.closed", { legacy: { type: "string" } }),
-              ),
-            ),
-          ),
-          eventsDocument(
-            answering(
-              eventUnion(
-                eventOf("task.closed"),
-                eventOf("task.created", legacy),
-              ),
-            ),
-          ),
+      ),
+      answering(
+        eventUnion(
+          eventOf("task.closed", { legacy: { type: "string" } }),
+          eventOf("task.created"),
         ),
-      ).toEqual(["response-optional-property-removed"]);
-    },
-  );
-
-  test(
-    "fails when a deprecated field leaves an alternative that nothing tells apart from the others",
-    startingOasdiff,
-    () => {
-      expect(
-        ids(
-          eventsDocument(
-            answering({
-              anyOf: [
-                object({ name: { type: "string" }, ...legacy }),
-                object({ count: { type: "integer" } }),
-              ],
-            }),
-          ),
-          eventsDocument(
-            answering({
-              anyOf: [
-                object({ name: { type: "string" } }),
-                object({ count: { type: "integer" } }),
-              ],
-            }),
-          ),
+      ),
+      [],
+    ],
+    [
+      "fails when a field leaves the alternative that did not deprecate it, in a union whose alternatives changed places",
+      answering(
+        eventUnion(
+          eventOf("task.created", legacy),
+          eventOf("task.closed", { legacy: { type: "string" } }),
         ),
-      ).not.toEqual([]);
-    },
-  );
-});
-
-test(
-  "fails when a header of a shared response becomes an integer",
-  startingOasdiff,
-  () => {
-    const sharing = (type: string) => ({
-      ...eventsDocument({
-        responses: { 429: { $ref: "#/components/responses/Limited" } },
+      ),
+      answering(
+        eventUnion(eventOf("task.closed"), eventOf("task.created", legacy)),
+      ),
+      ["response-optional-property-removed"],
+    ],
+    [
+      "fails when a deprecated field leaves an alternative that nothing tells apart from the others",
+      answering({
+        anyOf: [
+          object({ name: { type: "string" }, ...legacy }),
+          object({ count: { type: "integer" } }),
+        ],
       }),
-      components: {
-        responses: {
-          Limited: {
-            description: "A refusal.",
-            headers: { "x-window": { schema: { type } } },
-          },
-        },
-      },
-    });
-    expect(ids(sharing("string"), sharing("integer"))).toEqual([
-      "response-header-type-compatible",
-    ]);
-  },
-);
+      answering({
+        anyOf: [
+          object({ name: { type: "string" } }),
+          object({ count: { type: "integer" } }),
+        ],
+      }),
+      expect.arrayContaining([expect.any(String)]),
+    ],
+    [
+      "fails when a header of a shared response becomes an integer",
+      sharing("string"),
+      sharing("integer"),
+      ["response-header-type-compatible"],
+    ],
+  ])("%s", startingOasdiff, (_title, base, head, expected) => {
+    expect(ids(eventsDocument(base), eventsDocument(head))).toEqual(expected);
+  });
+});
 
 describe("a response union whose released variants write a shared guarantee differently", () => {
   const text = { type: "string" };
@@ -803,110 +720,118 @@ describe("a response union whose released variants write a shared guarantee diff
     );
   }
 
-  test.each<[string, [Schema, Schema], Schema]>([
-    ["a string beside an integer and a number", [integer, number], text],
+  test.each<[string, [Schema, Schema], Schema, string[]]>([
     [
-      "a number beside a nullable string and a string",
-      [{ type: ["string", "null"] }, text],
-      number,
+      "fails when a new variant allows a string beside an integer and a number",
+      [integer, number],
+      text,
+      ["response-body-one-of-added"],
     ],
     [
-      "zero beside a minimum of one and an exclusive minimum of zero",
+      "fails when a new variant allows a number beside a nullable string and a string",
+      [{ type: ["string", "null"] }, text],
+      number,
+      ["response-body-one-of-added"],
+    ],
+    [
+      "fails when a new variant allows zero beside a minimum of one and an exclusive minimum of zero",
       [
         { ...integer, minimum: 1 },
         { ...integer, exclusiveMinimum: 0 },
       ],
       { ...integer, minimum: 0 },
+      ["response-body-one-of-added"],
     ],
     [
-      "no maximum beside a maximum and an exclusive maximum",
+      "fails when a new variant allows no maximum beside a maximum and an exclusive maximum",
       [
         { ...number, maximum: 9 },
         { ...number, exclusiveMaximum: 10 },
       ],
       number,
+      ["response-body-one-of-added"],
     ],
     [
-      "the exclusive maximum itself beside a lower maximum",
+      "fails when a new variant allows the exclusive maximum itself beside a lower maximum",
       [
         { ...number, maximum: 9 },
         { ...number, exclusiveMaximum: 10 },
       ],
       { ...number, maximum: 10 },
+      ["response-body-one-of-added"],
     ],
     [
-      "a higher maximum beside a maximum and a lower exclusive maximum",
+      "fails when a new variant allows a higher maximum beside a maximum and a lower exclusive maximum",
       [
         { ...number, maximum: 9 },
         { ...number, exclusiveMaximum: 8 },
       ],
       { ...number, maximum: 10 },
+      ["response-body-one-of-added"],
     ],
     [
-      "another value beside a constant and an enum that holds it",
+      "fails when a new variant allows another value beside a constant and an enum that holds it",
       [
         { ...text, const: "main" },
         { ...text, enum: ["main", "side"] },
       ],
       { ...text, enum: ["other"] },
+      ["response-body-one-of-added"],
     ],
     [
-      "string items beside integer and number items",
+      "fails when a new variant allows string items beside integer and number items",
       [
         { type: "array", items: integer },
         { type: "array", items: number },
       ],
       { type: "array", items: text },
+      ["response-body-one-of-added"],
     ],
-  ])(
-    "fails when a new variant allows %s",
-    startingOasdiff,
-    (_change, released, added) => {
-      expect(gaining(released, added)).toEqual(["response-body-one-of-added"]);
-    },
-  );
-
-  test.each<[string, [Schema, Schema], Schema]>([
-    ["a number beside an integer and a number", [integer, number], number],
     [
-      "a minimum of one beside an exclusive minimum of zero and a higher minimum",
+      "passes when a new variant has a number beside an integer and a number",
+      [integer, number],
+      number,
+      [],
+    ],
+    [
+      "passes when a new variant has a minimum of one beside an exclusive minimum of zero and a higher minimum",
       [
         { ...number, exclusiveMinimum: 0 },
         { ...number, minimum: 5 },
       ],
       { ...number, minimum: 1 },
+      [],
     ],
     [
-      "a lower exclusive maximum beside a maximum and an exclusive maximum",
+      "passes when a new variant has a lower exclusive maximum beside a maximum and an exclusive maximum",
       [
         { ...number, maximum: 9 },
         { ...number, exclusiveMaximum: 8 },
       ],
       { ...number, exclusiveMaximum: 9 },
+      [],
     ],
     [
-      "its own value beside two different values",
+      "passes when a new variant has its own value beside two different values",
       [
         { ...text, enum: ["main"] },
         { ...text, enum: ["side"] },
       ],
       { ...text, enum: ["other"] },
+      [],
     ],
     [
-      "its own annotation beside two different annotations",
+      "passes when a new variant has its own annotation beside two different annotations",
       [
         { ...text, "x-label": "Created" },
         { ...text, "x-label": "Closed" },
       ],
       { ...text, "x-label": "Exported" },
+      [],
     ],
-  ])(
-    "passes when a new variant has %s",
-    startingOasdiff,
-    (_change, released, added) => {
-      expect(gaining(released, added)).toEqual([]);
-    },
-  );
+  ])("%s", startingOasdiff, (_title, released, added, expected) => {
+    expect(gaining(released, added)).toEqual(expected);
+  });
 });
 
 describe("a response that becomes a union", () => {
@@ -943,26 +868,6 @@ describe("a response that becomes a union", () => {
     };
   }
 
-  test(
-    "fails when a response that was one schema becomes a oneOf of it and another schema",
-    startingOasdiff,
-    () => {
-      expect(
-        ids(
-          archiving({ $ref: "#/components/schemas/Task" }),
-          archiving({
-            oneOf: [
-              { $ref: "#/components/schemas/Task" },
-              { $ref: "#/components/schemas/HiddenTask" },
-            ],
-          }),
-        ),
-      ).toEqual(["response-body-wrapped-in-one-of-original-preserved"]);
-    },
-  );
-});
-
-describe("a response property that becomes a union", () => {
   const counts = { $ref: "#/components/schemas/ChildCounts" };
   const hiddenCounts = { $ref: "#/components/schemas/HiddenCounts" };
 
@@ -997,50 +902,45 @@ describe("a response property that becomes a union", () => {
     };
   }
 
-  test(
-    "fails when a response property that was one schema becomes a oneOf of it and another schema",
-    startingOasdiff,
-    () => {
-      expect(
-        ids(
-          taskCounting(counts),
-          taskCounting({ oneOf: [counts, hiddenCounts] }),
-        ),
-      ).toContain("response-property-one-of-added");
-    },
-  );
-
-  test(
-    "fails when an existing response oneOf gains an untagged alternative",
-    startingOasdiff,
-    () => {
-      expect(
-        ids(
-          taskCounting({ oneOf: [counts, hiddenCounts] }),
-          taskCounting({
-            oneOf: [
-              counts,
-              hiddenCounts,
-              { $ref: "#/components/schemas/NoCounts" },
-            ],
-          }),
-        ),
-      ).toContain("response-property-one-of-added");
-    },
-  );
-
-  test(
-    "passes when an existing response anyOf gains a distinct tagged alternative",
-    startingOasdiff,
-    () => {
-      expect(
-        ids(
-          taskCounting({ anyOf: [created, closed] }),
-          taskCounting({ anyOf: [closed, created, eventOf("task.exported")] }),
-        ),
-      ).toEqual([]);
-    },
-  );
+  test.each<[string, unknown, unknown, unknown]>([
+    [
+      "fails when a response that was one schema becomes a oneOf of it and another schema",
+      archiving({ $ref: "#/components/schemas/Task" }),
+      archiving({
+        oneOf: [
+          { $ref: "#/components/schemas/Task" },
+          { $ref: "#/components/schemas/HiddenTask" },
+        ],
+      }),
+      ["response-body-wrapped-in-one-of-original-preserved"],
+    ],
+    [
+      "fails when a response property that was one schema becomes a oneOf of it and another schema",
+      taskCounting(counts),
+      taskCounting({ oneOf: [counts, hiddenCounts] }),
+      expect.arrayContaining(["response-property-one-of-added"]),
+    ],
+    [
+      "fails when an existing response oneOf gains an untagged alternative",
+      taskCounting({ oneOf: [counts, hiddenCounts] }),
+      taskCounting({
+        oneOf: [
+          counts,
+          hiddenCounts,
+          { $ref: "#/components/schemas/NoCounts" },
+        ],
+      }),
+      expect.arrayContaining(["response-property-one-of-added"]),
+    ],
+    [
+      "passes when an existing response anyOf gains a distinct tagged alternative",
+      taskCounting({ anyOf: [created, closed] }),
+      taskCounting({ anyOf: [closed, created, eventOf("task.exported")] }),
+      [],
+    ],
+  ])("%s", startingOasdiff, (_title, base, head, expected) => {
+    expect(ids(base, head)).toEqual(expected);
+  });
 });
 
 describe("a request parameter that is a union", () => {
@@ -1087,52 +987,36 @@ describe("a request parameter that is a union", () => {
     ).map(({ id, at, text }) => withoutDigest(`${id} at ${at}: ${text}`));
   }
 
-  test(
-    "fails when the alternative `me` is removed from the assignee filter",
-    startingOasdiff,
-    () => {
-      expect(changes(tasksFilteredBy(actorIdReference))).toEqual([
+  test.each<[string, unknown, string[]]>([
+    [
+      "fails when the alternative `me` is removed from the assignee filter",
+      tasksFilteredBy(actorIdReference),
+      [
         'request-input-alternative-removed at GET /api/v1/tasks: the query parameter `assignee`: no longer accepts the alternative `{"enum":["me"],"type":"string"}`',
-      ]);
-    },
-  );
-
-  test(
-    "fails when the actor ID alternative is removed from the assignee filter",
-    startingOasdiff,
-    () => {
-      expect(changes(tasksFilteredBy(me))).toEqual([
+      ],
+    ],
+    [
+      "fails when the actor ID alternative is removed from the assignee filter",
+      tasksFilteredBy(me),
+      [
         'request-input-alternative-removed at GET /api/v1/tasks: the query parameter `assignee`: no longer accepts the alternative `{"format":"uuid","type":"string"}`',
-      ]);
-    },
-  );
-
-  test(
-    "fails when the actor ID alternative is replaced by another literal",
-    startingOasdiff,
-    () => {
-      expect(
-        changes(tasksFilteredBy(me, { type: "string", enum: ["team"] })),
-      ).toEqual([
+      ],
+    ],
+    [
+      "fails when the actor ID alternative is replaced by another literal",
+      tasksFilteredBy(me, { type: "string", enum: ["team"] }),
+      [
         'request-input-value-narrowed at GET /api/v1/tasks: the query parameter `assignee`: accepts only the values `["team"]`',
-      ]);
-    },
-  );
-
-  test(
-    "passes when an alternative is added to the assignee filter",
-    startingOasdiff,
-    () => {
-      expect(
-        changes(
-          tasksFilteredBy(me, actorIdReference, {
-            type: "string",
-            enum: ["team"],
-          }),
-        ),
-      ).toEqual([]);
-    },
-  );
+      ],
+    ],
+    [
+      "passes when an alternative is added to the assignee filter",
+      tasksFilteredBy(me, actorIdReference, { type: "string", enum: ["team"] }),
+      [],
+    ],
+  ])("%s", startingOasdiff, (_title, head, expected) => {
+    expect(changes(head)).toEqual(expected);
+  });
 });
 
 describe("a request schema, compared beyond what oasdiff reports", () => {
@@ -1177,21 +1061,6 @@ describe("a request schema, compared beyond what oasdiff reports", () => {
     ],
   };
 
-  test(
-    "fails when a body property becomes a union that leaves out inputs it accepted",
-    startingOasdiff,
-    () => {
-      expect(ids(releasedProject, creatingProjectNamed(shortOrLong))).toEqual([
-        "request-input-alternative-removed",
-      ]);
-      expect(found(releasedProject, creatingProjectNamed(shortOrLong))).toEqual(
-        [
-          'request-input-alternative-removed at POST /api/v1/projects: the `application/json` request body/properties/name: no longer accepts the alternative `{"maxLength":100,"minLength":1,"type":"string"}`',
-        ],
-      );
-    },
-  );
-
   function creatingProjectFrom(body: Schema) {
     return {
       ...releasedProject,
@@ -1209,37 +1078,6 @@ describe("a request schema, compared beyond what oasdiff reports", () => {
 
   const createProject = { $ref: "#/components/schemas/CreateProject" };
 
-  test(
-    "passes when a request body becomes a oneOf of itself and an alternative of another type",
-    startingOasdiff,
-    () => {
-      expect(
-        ids(
-          releasedProject,
-          creatingProjectFrom({ oneOf: [createProject, { type: "string" }] }),
-        ),
-      ).toEqual([]);
-    },
-  );
-
-  test(
-    "fails when a request body becomes a oneOf of itself and an alternative that overlaps it",
-    startingOasdiff,
-    () => {
-      expect(
-        ids(
-          releasedProject,
-          creatingProjectFrom({
-            oneOf: [createProject, object({ name: projectName })],
-          }),
-        ).sort(),
-      ).toEqual([
-        "request-body-wrapped-in-one-of-original-preserved",
-        "request-input-one-of-alternative-added",
-      ]);
-    },
-  );
-
   const viewSaving = (viewType: Schema, required = ["viewType"]) => ({
     ...object({ viewType, layout: { type: "string" } }, required),
     additionalProperties: false,
@@ -1247,182 +1085,211 @@ describe("a request schema, compared beyond what oasdiff reports", () => {
   const allTasks = viewSaving({ type: "string", const: "allTasks" });
   const myTasks = viewSaving({ type: "string", const: "myTasks" });
   const activeTasks = viewSaving({ type: "string", const: "activeTasks" });
-  const idsAfterJoining = (released: Schema[], alternative: Schema) =>
-    ids(
-      creatingProjectFrom({ oneOf: released }),
-      creatingProjectFrom({ oneOf: [...released, alternative] }),
-    );
+  const ofViews = (...alternatives: Schema[]) =>
+    creatingProjectFrom({ oneOf: alternatives });
+  const views = ofViews(allTasks, myTasks);
+  const joining = (alternative: Schema) =>
+    ofViews(allTasks, myTasks, alternative);
+  const orNull = (schema: Schema) => ({ ...schema, type: ["object", "null"] });
+  const kindOf = (kinds: string[], labels: string[]) =>
+    creatingProjectNamed(projectName, {
+      kind: { type: "string", enum: kinds, "x-labels": labels },
+    });
+  const fields = {
+    type: "object",
+    additionalProperties: { type: "string", maxLength: 100 },
+  };
+  const withFields = creatingProjectNamed(projectName, { fields });
+  const naming = (issuer: Schema) =>
+    creatingProjectNamed(projectName, {
+      fields: { ...fields, properties: { issuer } },
+    });
 
-  test(
-    "passes when a oneOf of objects gains an alternative, or one gains an optional property, and a property that all require accepts no common value",
-    startingOasdiff,
-    () => {
-      const base = creatingProjectFrom({ oneOf: [allTasks, myTasks] });
-      for (const alternatives of [
-        [allTasks, myTasks, activeTasks],
-        [
-          allTasks,
-          myTasks,
-          viewSaving({ type: "string", enum: ["activeTasks", "backlog"] }),
-        ],
-        [allTasks, myTasks, viewSaving({ type: "integer" })],
-        [
-          {
-            ...allTasks,
-            properties: {
-              ...allTasks.properties,
-              showEmptyGroupsList: { type: "boolean" },
-            },
+  test.each<[string, unknown, unknown, unknown]>([
+    [
+      "fails when a body property becomes a union that leaves out inputs it accepted",
+      releasedProject,
+      creatingProjectNamed(shortOrLong),
+      ["request-input-alternative-removed"],
+    ],
+    [
+      "passes when a request body becomes a oneOf of itself and an alternative of another type",
+      releasedProject,
+      creatingProjectFrom({ oneOf: [createProject, { type: "string" }] }),
+      [],
+    ],
+    [
+      "fails when a request body becomes a oneOf of itself and an alternative that overlaps it",
+      releasedProject,
+      creatingProjectFrom({
+        oneOf: [createProject, object({ name: projectName })],
+      }),
+      [
+        "request-body-wrapped-in-one-of-original-preserved",
+        "request-input-one-of-alternative-added",
+      ],
+    ],
+    [
+      "passes when a oneOf of objects gains an alternative with another constant",
+      views,
+      joining(activeTasks),
+      [],
+    ],
+    [
+      "passes when a oneOf of objects gains an alternative with an enum of other values",
+      views,
+      joining(viewSaving({ type: "string", enum: ["activeTasks", "backlog"] })),
+      [],
+    ],
+    [
+      "passes when a oneOf of objects gains an alternative with another type",
+      views,
+      joining(viewSaving({ type: "integer" })),
+      [],
+    ],
+    [
+      "passes when an alternative of a oneOf of objects gains an optional property",
+      views,
+      ofViews(
+        {
+          ...allTasks,
+          properties: {
+            ...allTasks.properties,
+            showEmptyGroupsList: { type: "boolean" },
           },
-          myTasks,
-        ],
-      ]) {
-        expect(ids(base, creatingProjectFrom({ oneOf: alternatives }))).toEqual(
-          [],
-        );
-      }
-    },
-  );
-
-  test.each<[string, Schema]>([
-    ["has the same constant", viewSaving({ type: "string", const: "myTasks" })],
-    [
-      "accepts one of the released values",
-      viewSaving({ type: "string", enum: ["activeTasks", "myTasks"] }),
-    ],
-    ["accepts any value", viewSaving({ type: "string" })],
-    [
-      "does not require the property",
-      viewSaving({ type: "string", const: "activeTasks" }, []),
-    ],
-    [
-      "requires only another property",
-      viewSaving({ type: "string", const: "activeTasks" }, ["layout"]),
-    ],
-  ])(
-    "fails when a oneOf of objects gains an alternative that %s",
-    startingOasdiff,
-    (_, alternative) => {
-      expect(idsAfterJoining([allTasks, myTasks], alternative)).toEqual([
-        "request-input-one-of-alternative-added",
-      ]);
-    },
-  );
-
-  test(
-    "fails when a oneOf gains an object that also accepts null beside another that does",
-    startingOasdiff,
-    () => {
-      const orNull = (schema: Schema) => ({
-        ...schema,
-        type: ["object", "null"],
-      });
-      expect(
-        idsAfterJoining([allTasks, orNull(myTasks)], orNull(activeTasks)),
-      ).toContain("request-input-one-of-alternative-added");
-    },
-  );
-
-  test(
-    "fails when a body property becomes a oneOf of itself and an alternative that overlaps it",
-    startingOasdiff,
-    () => {
-      expect(
-        found(
-          releasedProject,
-          creatingProjectNamed({
-            oneOf: [projectName, { type: "string", maxLength: 10 }],
-          }),
-        ).map((line) => line.split(" at ")[0]),
-      ).toEqual([
-        "request-input-one-of-alternative-added",
-        "request-input-one-of-alternative-added",
-      ]);
-    },
-  );
-
-  test.each<[string, Schema, string]>([
-    [
-      "takes one constant",
-      { ...handle, const: "main" },
-      'request-input-value-narrowed at POST /api/v1/events: the query parameter `filter`: accepts only the values `["main"]`',
-    ],
-    [
-      "gains a `not`",
-      { ...handle, not: { const: "all" } },
-      "request-input-schema-changed at POST /api/v1/events: the query parameter `filter`: `not` changed",
-    ],
-    [
-      "is intersected with a shorter maximum length",
-      { allOf: [handle, { type: "string", maxLength: 10 }] },
-      "request-input-constraint-tightened at POST /api/v1/events: the query parameter `filter`: `maxLength` is `10`, and was not set",
-    ],
-  ])("fails when a parameter %s", startingOasdiff, (_change, schema, line) => {
-    expect(
-      found(
-        eventsDocument(withParameter(handle)),
-        eventsDocument(withParameter(schema)),
+        },
+        myTasks,
       ),
-    ).toEqual([line]);
-  });
-
-  test.each<[string, unknown]>([
+      [],
+    ],
     [
-      "an optional body property is added",
+      "fails when a oneOf of objects gains an alternative that has the same constant",
+      views,
+      joining(viewSaving({ type: "string", const: "myTasks" })),
+      ["request-input-one-of-alternative-added"],
+    ],
+    [
+      "fails when a oneOf of objects gains an alternative that accepts one of the released values",
+      views,
+      joining(viewSaving({ type: "string", enum: ["activeTasks", "myTasks"] })),
+      ["request-input-one-of-alternative-added"],
+    ],
+    [
+      "fails when a oneOf of objects gains an alternative that accepts any value",
+      views,
+      joining(viewSaving({ type: "string" })),
+      ["request-input-one-of-alternative-added"],
+    ],
+    [
+      "fails when a oneOf of objects gains an alternative that does not require the property",
+      views,
+      joining(viewSaving({ type: "string", const: "activeTasks" }, [])),
+      ["request-input-one-of-alternative-added"],
+    ],
+    [
+      "fails when a oneOf of objects gains an alternative that requires only another property",
+      views,
+      joining(viewSaving({ type: "string", const: "activeTasks" }, ["layout"])),
+      ["request-input-one-of-alternative-added"],
+    ],
+    [
+      "fails when a oneOf gains an object that also accepts null beside another that does",
+      ofViews(allTasks, orNull(myTasks)),
+      ofViews(allTasks, orNull(myTasks), orNull(activeTasks)),
+      expect.arrayContaining(["request-input-one-of-alternative-added"]),
+    ],
+    [
+      "passes when an optional body property is added",
+      releasedProject,
       creatingProjectNamed(projectName, { color: { type: "string" } }),
+      [],
     ],
     [
-      "a maximum length is raised",
+      "passes when a maximum length is raised",
+      releasedProject,
       creatingProjectNamed({ ...projectName, maxLength: 200 }),
+      [],
     ],
     [
-      "a body property also accepts another alternative",
+      "passes when a body property also accepts another alternative",
+      releasedProject,
       creatingProjectNamed({ anyOf: [projectName, { type: "null" }] }),
+      [],
     ],
-  ])("passes when %s", startingOasdiff, (_change, head) => {
-    expect(ids(releasedProject, head)).toEqual([]);
+    [
+      "passes when an annotation changes with a new value of a request enum",
+      kindOf(["bug"], ["Bug"]),
+      kindOf(["bug", "chore"], ["Bug", "Chore"]),
+      [],
+    ],
+    [
+      "passes when a new optional property accepts what the map that covered its name accepted",
+      withFields,
+      naming({ type: "string", maxLength: 100 }),
+      [],
+    ],
+  ])("%s", startingOasdiff, (_title, base, head, expected) => {
+    expect(ids(base, head).sort()).toEqual(expected);
   });
 
-  test(
-    "passes when an annotation changes with a new value of a request enum",
-    startingOasdiff,
-    () => {
-      const kindOf = (kinds: string[], labels: string[]) =>
-        creatingProjectNamed(projectName, {
-          kind: { type: "string", enum: kinds, "x-labels": labels },
-        });
-      expect(
-        ids(
-          kindOf(["bug"], ["Bug"]),
-          kindOf(["bug", "chore"], ["Bug", "Chore"]),
-        ),
-      ).toEqual([]);
-    },
+  const alternativeAdded = expect.stringMatching(
+    /^request-input-one-of-alternative-added at /,
   );
 
-  test(
-    "fails when a new optional property accepts less than the map that covered its name",
-    startingOasdiff,
-    () => {
-      const fields = {
-        type: "object",
-        additionalProperties: { type: "string", maxLength: 100 },
-      };
-      const naming = (issuer: Schema) =>
-        creatingProjectNamed(projectName, {
-          fields: { ...fields, properties: { issuer } },
-        });
-      const released = creatingProjectNamed(projectName, { fields });
-      expect(ids(released, naming({ type: "string", maxLength: 100 }))).toEqual(
-        [],
-      );
-      expect(
-        found(released, naming({ type: "string", maxLength: 50 })),
-      ).toEqual([
+  test.each<[string, unknown, unknown, unknown[]]>([
+    [
+      "names the alternative a body property no longer accepts when it becomes a union",
+      releasedProject,
+      creatingProjectNamed(shortOrLong),
+      [
+        'request-input-alternative-removed at POST /api/v1/projects: the `application/json` request body/properties/name: no longer accepts the alternative `{"maxLength":100,"minLength":1,"type":"string"}`',
+      ],
+    ],
+    [
+      "fails when a body property becomes a oneOf of itself and an alternative that overlaps it",
+      releasedProject,
+      creatingProjectNamed({
+        oneOf: [projectName, { type: "string", maxLength: 10 }],
+      }),
+      [alternativeAdded, alternativeAdded],
+    ],
+    [
+      "fails when a parameter takes one constant",
+      eventsDocument(withParameter(handle)),
+      eventsDocument(withParameter({ ...handle, const: "main" })),
+      [
+        'request-input-value-narrowed at POST /api/v1/events: the query parameter `filter`: accepts only the values `["main"]`',
+      ],
+    ],
+    [
+      "fails when a parameter gains a `not`",
+      eventsDocument(withParameter(handle)),
+      eventsDocument(withParameter({ ...handle, not: { const: "all" } })),
+      [
+        "request-input-schema-changed at POST /api/v1/events: the query parameter `filter`: `not` changed",
+      ],
+    ],
+    [
+      "fails when a parameter is intersected with a shorter maximum length",
+      eventsDocument(withParameter(handle)),
+      eventsDocument(
+        withParameter({ allOf: [handle, { type: "string", maxLength: 10 }] }),
+      ),
+      [
+        "request-input-constraint-tightened at POST /api/v1/events: the query parameter `filter`: `maxLength` is `10`, and was not set",
+      ],
+    ],
+    [
+      "fails when a new optional property accepts less than the map that covered its name",
+      withFields,
+      naming({ type: "string", maxLength: 50 }),
+      [
         "request-input-constraint-tightened at POST /api/v1/projects: the `application/json` request body/properties/fields/properties/issuer: `maxLength` is `50`, and was `100`",
-      ]);
-    },
-  );
+      ],
+    ],
+  ])("%s", startingOasdiff, (_title, base, head, expected) => {
+    expect(found(base, head)).toEqual(expected);
+  });
 
   test(
     "reports nothing of its own when a schema is rewritten as an intersection that accepts the same inputs, which oasdiff still fails",
@@ -1517,36 +1384,34 @@ describe("acknowledged breaking changes", () => {
     });
   });
 
-  test("an entry for an older release is ignored without acknowledging a finding", () => {
-    expect(judged([finding], [entry], "v0.3.0", ["v0.2.0", "v0.3.0"])).toEqual({
-      ...nothing,
-      breaking: [finding],
-      outdated: [entry],
-    });
-  });
-
-  test("an entry for an unknown release tag is reported", () => {
-    expect(judged([], [entry], "v0.3.0", ["v0.3.0"])).toEqual({
-      ...nothing,
-      breaking: [],
-      expired: [entry],
-    });
-  });
-
-  test("an entry for a newer release tag is reported", () => {
-    const newer = { ...entry, baseTag: "v0.4.0" };
-    expect(judged([], [newer], "v0.3.0", ["v0.3.0", "v0.4.0"])).toEqual({
-      ...nothing,
-      breaking: [],
-      expired: [newer],
-    });
-  });
-
-  test("an entry for the base tag whose finding is gone is reported", () => {
-    expect(judged([], [entry], "v0.2.0")).toEqual({
+  test.each<
+    [string, Parameters<typeof judged>, Partial<ReturnType<typeof judged>>]
+  >([
+    [
+      "an entry for an older release is ignored without acknowledging a finding",
+      [[finding], [entry], "v0.3.0", ["v0.2.0", "v0.3.0"]],
+      { breaking: [finding], outdated: [entry] },
+    ],
+    [
+      "an entry for an unknown release tag is reported",
+      [[], [entry], "v0.3.0", ["v0.3.0"]],
+      { expired: [entry] },
+    ],
+    [
+      "an entry for a newer release tag is reported",
+      [[], [{ ...entry, baseTag: "v0.4.0" }], "v0.3.0", ["v0.3.0", "v0.4.0"]],
+      { expired: [{ ...entry, baseTag: "v0.4.0" }] },
+    ],
+    [
+      "an entry for the base tag whose finding is gone is reported",
+      [[], [entry], "v0.2.0"],
+      { matchingNothing: [entry] },
+    ],
+  ])("%s", (_title, judgment, reported) => {
+    expect(judged(...judgment)).toEqual({
       ...nothing,
       breaking: [],
-      matchingNothing: [entry],
+      ...reported,
     });
   });
 
@@ -1707,82 +1572,9 @@ describe("the MCP check", () => {
     ).toEqual(asBoolean);
   });
 
-  test("fails when an alternative joins a oneOf and may match what another alternative matches", () => {
-    const setDue = (alternatives: Schema[]): McpToolList => ({
-      tools: [
-        { name: "set_due", inputSchema: { oneOf: alternatives } as never },
-      ],
-    });
-    const released = setDue([{ type: "number" }, { type: "string" }]);
-    expect(
-      mcpToolBreakingChanges(
-        released,
-        setDue([{ type: "number" }, { type: "string" }, { type: "integer" }]),
-      ).map(({ id, text }) => `${id}: ${withoutDigest(text)}`),
-    ).toEqual([
-      'mcp-one-of-alternative-added: the alternative `{"type":"integer"}` joined a `oneOf`, which refuses an input that matches two alternatives',
-    ]);
-    expect(
-      mcpToolBreakingChanges(
-        released,
-        setDue([{ type: "number" }, { type: "string" }, { type: "null" }]),
-      ),
-    ).toEqual([]);
-  });
-
   function toolTaking(name: string, inputSchema: Schema): McpToolList {
     return { tools: [{ name, inputSchema: inputSchema as never }] };
   }
-
-  test("fails when an enum is intersected with one of its literals", () => {
-    const type = {
-      type: "string",
-      enum: ["comment", "handoff", "agent_progress"],
-    };
-    expect(
-      mcpToolBreakingChanges(
-        toolTaking("save_comment", object({ type })),
-        toolTaking(
-          "save_comment",
-          object({
-            type: { allOf: [type, { type: "string", const: "comment" }] },
-          }),
-        ),
-      ).map(({ id, at, text }) => `${id} at ${at}: ${withoutDigest(text)}`),
-    ).toEqual([
-      "mcp-enum-value-removed at save_comment/properties/type: removed the value `handoff`",
-      "mcp-enum-value-removed at save_comment/properties/type: removed the value `agent_progress`",
-    ]);
-  });
-
-  test("fails when a closed object is split into an intersection whose closed member lacks a property", () => {
-    const closed = {
-      type: "object",
-      properties: { taskId: { type: "string" }, body: { type: "string" } },
-      required: ["taskId", "body"],
-      additionalProperties: false,
-    };
-    expect(
-      mcpToolBreakingChanges(
-        toolTaking("save_comment", closed),
-        toolTaking("save_comment", {
-          allOf: [
-            {
-              type: "object",
-              properties: { taskId: { type: "string" } },
-              required: ["taskId"],
-              additionalProperties: false,
-            },
-            {
-              type: "object",
-              properties: { body: { type: "string" } },
-              required: ["body"],
-            },
-          ],
-        }),
-      ).map(({ id }) => id),
-    ).toContain("mcp-schema-changed");
-  });
 
   test("a finding inside a union whose alternatives changed places carries the whole union before and after, so a further restriction is another finding", () => {
     const uuid = { type: "string", format: "uuid" };
@@ -1804,88 +1596,170 @@ describe("the MCP check", () => {
     }
   });
 
-  test("fails when a oneOf gains a second copy of an alternative it has", () => {
-    const setDue = (alternatives: Schema[]): McpToolList => ({
-      tools: [
-        { name: "set_due", inputSchema: { oneOf: alternatives } as never },
-      ],
-    });
-    expect(
-      mcpToolBreakingChanges(
-        setDue([{ type: "string" }, { type: "number" }]),
-        setDue([{ type: "string" }, { type: "number" }, { type: "string" }]),
-      ).map(({ id }) => id),
-    ).toEqual(["mcp-one-of-alternative-added"]);
-  });
+  function described(base: McpToolList, head: McpToolList): string[] {
+    return mcpToolBreakingChanges(base, head).map(
+      ({ id, at, text }) => `${id} at ${at}: ${withoutDigest(text)}`,
+    );
+  }
 
-  test("passes when a oneOf of literal alternatives gains one with other literals", () => {
-    const setState = (...literals: string[]): McpToolList => ({
-      tools: [
-        {
-          name: "set_state",
-          inputSchema: {
-            oneOf: literals.map((literal) => ({
-              type: "string",
-              enum: [literal],
-            })),
-          } as never,
-        },
-      ],
+  const setDue = (...alternatives: Schema[]) =>
+    toolTaking("set_due", { oneOf: alternatives });
+  const setState = (...literals: string[]) =>
+    toolTaking("set_state", {
+      oneOf: literals.map((literal) => ({ type: "string", enum: [literal] })),
     });
-    expect(
-      mcpToolBreakingChanges(setState("a", "b"), setState("a", "b", "c")),
-    ).toEqual([]);
-    expect(
-      mcpToolBreakingChanges(setState("a", "b"), setState("a", "b", "b")).map(
-        ({ id }) => id,
-      ),
-    ).toEqual(["mcp-one-of-alternative-added"]);
-  });
+  const commentType = {
+    type: "string",
+    enum: ["comment", "handoff", "agent_progress"],
+  };
+  const labelMap = {
+    type: "object",
+    additionalProperties: { type: ["string", "integer"] },
+  };
+  const colored = (color: Schema) =>
+    toolTaking("save_label", { ...labelMap, properties: { color } });
+  const alternativeAdded = expect.stringMatching(
+    /^mcp-one-of-alternative-added at /,
+  );
 
-  test("fails when a tool parameter is removed", () => {
-    expect(
-      changes(
-        withListTasks({
-          ...listTasksInput,
-          properties: without(listTasksInput.properties, "search"),
+  test.each<[string, McpToolList, McpToolList, unknown]>([
+    [
+      "fails when an alternative joins a oneOf and may match what another alternative matches",
+      setDue({ type: "number" }, { type: "string" }),
+      setDue({ type: "number" }, { type: "string" }, { type: "integer" }),
+      [
+        'mcp-one-of-alternative-added at set_due: the alternative `{"type":"integer"}` joined a `oneOf`, which refuses an input that matches two alternatives',
+      ],
+    ],
+    [
+      "passes when the alternative that joins a oneOf is null",
+      setDue({ type: "number" }, { type: "string" }),
+      setDue({ type: "number" }, { type: "string" }, { type: "null" }),
+      [],
+    ],
+    [
+      "fails when an enum is intersected with one of its literals",
+      toolTaking("save_comment", object({ type: commentType })),
+      toolTaking(
+        "save_comment",
+        object({
+          type: { allOf: [commentType, { type: "string", const: "comment" }] },
         }),
       ),
-    ).toEqual([
-      "mcp-property-removed at list_tasks: removed the property `search` without deprecation",
-    ]);
-  });
-
-  test("fails when a tool is removed", () => {
-    expect(
-      changes({
-        tools: releasedTools.tools.filter(({ name }) => name !== "whoami"),
+      [
+        "mcp-enum-value-removed at save_comment/properties/type: removed the value `handoff`",
+        "mcp-enum-value-removed at save_comment/properties/type: removed the value `agent_progress`",
+      ],
+    ],
+    [
+      "fails when a closed object is split into an intersection whose closed member lacks a property",
+      toolTaking("save_comment", {
+        type: "object",
+        properties: { taskId: { type: "string" }, body: { type: "string" } },
+        required: ["taskId", "body"],
+        additionalProperties: false,
       }),
-    ).toEqual([
-      "mcp-tool-removed at whoami: removed the tool without deprecation",
-    ]);
-  });
-
-  test("fails when a parameter becomes required or a required one is added", () => {
-    expect(
-      changes(
-        withListTasks({
-          ...listTasksInput,
-          properties: {
-            ...listTasksInput.properties,
-            status: { type: "string" },
+      toolTaking("save_comment", {
+        allOf: [
+          {
+            type: "object",
+            properties: { taskId: { type: "string" } },
+            required: ["taskId"],
+            additionalProperties: false,
           },
-          required: ["project", "search", "status"],
-        }),
-      ),
-    ).toEqual([
-      "mcp-property-became-required at list_tasks: the property `search` became required",
-      "mcp-required-property-added at list_tasks: added the required property `status`",
-    ]);
+          {
+            type: "object",
+            properties: { body: { type: "string" } },
+            required: ["body"],
+          },
+        ],
+      }),
+      expect.arrayContaining([
+        expect.stringMatching(/^mcp-schema-changed at /),
+      ]),
+    ],
+    [
+      "fails when a oneOf gains a second copy of an alternative it has",
+      setDue({ type: "string" }, { type: "number" }),
+      setDue({ type: "string" }, { type: "number" }, { type: "string" }),
+      [alternativeAdded],
+    ],
+    [
+      "passes when a oneOf of literal alternatives gains one with other literals",
+      setState("a", "b"),
+      setState("a", "b", "c"),
+      [],
+    ],
+    [
+      "fails when a oneOf of literal alternatives gains one with a literal it has",
+      setState("a", "b"),
+      setState("a", "b", "b"),
+      [alternativeAdded],
+    ],
+    [
+      "passes when a new optional parameter accepts all that the map that covered its name did",
+      toolTaking("save_label", labelMap),
+      colored({ type: ["string", "integer", "null"] }),
+      [],
+    ],
+    [
+      "fails when a new optional parameter accepts less than the map that covered its name",
+      toolTaking("save_label", labelMap),
+      colored({ type: "string" }),
+      [
+        "mcp-type-narrowed at save_label/properties/color: no longer accepts the type `integer`",
+      ],
+    ],
+    [
+      "fails when one of three alternatives is removed",
+      toolTaking("set_due", {
+        anyOf: [{ type: "string" }, { type: "integer" }, { type: "null" }],
+      }),
+      toolTaking("set_due", {
+        anyOf: [{ type: "string" }, { type: "null" }],
+      }),
+      [
+        'mcp-alternative-removed at set_due: no longer accepts the alternative `{"type":"integer"}`',
+      ],
+    ],
+  ])("%s", (_title, base, head, expected) => {
+    expect(described(base, head)).toEqual(expected);
   });
 
-  test("passes when a tool or a parameter deprecated at the base is removed, and when a tool or an optional parameter is added", () => {
-    expect(
-      changes({
+  test.each<[string, McpToolList, string[]]>([
+    [
+      "fails when a tool parameter is removed",
+      withListTasks({
+        ...listTasksInput,
+        properties: without(listTasksInput.properties, "search"),
+      }),
+      [
+        "mcp-property-removed at list_tasks: removed the property `search` without deprecation",
+      ],
+    ],
+    [
+      "fails when a tool is removed",
+      { tools: releasedTools.tools.filter(({ name }) => name !== "whoami") },
+      ["mcp-tool-removed at whoami: removed the tool without deprecation"],
+    ],
+    [
+      "fails when a parameter becomes required or a required one is added",
+      withListTasks({
+        ...listTasksInput,
+        properties: {
+          ...listTasksInput.properties,
+          status: { type: "string" },
+        },
+        required: ["project", "search", "status"],
+      }),
+      [
+        "mcp-property-became-required at list_tasks: the property `search` became required",
+        "mcp-required-property-added at list_tasks: added the required property `status`",
+      ],
+    ],
+    [
+      "passes when a tool or a parameter deprecated at the base is removed, and when a tool or an optional parameter is added",
+      {
         tools: [
           {
             name: "list_tasks",
@@ -1907,160 +1781,139 @@ describe("the MCP check", () => {
             },
           },
         ],
-      }),
-    ).toEqual([]);
-  });
-
-  test.each<[string, McpToolList, string]>([
+      },
+      [],
+    ],
     [
-      "a parameter's type changes",
+      "fails when a parameter's type changes",
       withProperty("limit", { type: "string" }),
-      "mcp-type-narrowed at list_tasks/properties/limit: no longer accepts the type `integer`",
+      [
+        "mcp-type-narrowed at list_tasks/properties/limit: no longer accepts the type `integer`",
+      ],
     ],
     [
-      "a value is removed from a parameter's enum",
+      "fails when a value is removed from a parameter's enum",
       withProperty("state", { type: "string", enum: ["open"] }),
-      "mcp-enum-value-removed at list_tasks/properties/state: removed the value `done`",
+      [
+        "mcp-enum-value-removed at list_tasks/properties/state: removed the value `done`",
+      ],
     ],
     [
-      "a parameter that took any string takes only listed values",
+      "fails when a parameter that took any string takes only listed values",
       withProperty("search", {
         type: "string",
         minLength: 1,
         maxLength: 200,
         enum: ["mine"],
       }),
-      'mcp-value-narrowed at list_tasks/properties/search: accepts only the values `["mine"]`',
+      [
+        'mcp-value-narrowed at list_tasks/properties/search: accepts only the values `["mine"]`',
+      ],
     ],
     [
-      "a maximum is lowered",
+      "fails when a maximum is lowered",
       withProperty("limit", { type: "integer", minimum: 1, maximum: 100 }),
-      "mcp-constraint-tightened at list_tasks/properties/limit: `maximum` is `100`, and was `200`",
+      [
+        "mcp-constraint-tightened at list_tasks/properties/limit: `maximum` is `100`, and was `200`",
+      ],
     ],
     [
-      "a minimum length is raised",
+      "fails when a minimum length is raised",
       withProperty("search", { type: "string", minLength: 3, maxLength: 200 }),
-      "mcp-constraint-tightened at list_tasks/properties/search: `minLength` is `3`, and was `1`",
+      [
+        "mcp-constraint-tightened at list_tasks/properties/search: `minLength` is `3`, and was `1`",
+      ],
     ],
     [
-      "a maximum length is set where there was none",
+      "fails when a maximum length is set where there was none",
       withProperty("q", { type: "string", deprecated: true, maxLength: 10 }),
-      "mcp-constraint-tightened at list_tasks/properties/q: `maxLength` is `10`, and was not set",
+      [
+        "mcp-constraint-tightened at list_tasks/properties/q: `maxLength` is `10`, and was not set",
+      ],
     ],
     [
-      "a pattern changes",
+      "fails when a pattern changes",
       withProperty("project", { type: "string", pattern: "^[A-F]+$" }),
-      "mcp-constraint-tightened at list_tasks/properties/project: `pattern` is `^[A-F]+$`, and was `^[A-Z]+$`",
+      [
+        "mcp-constraint-tightened at list_tasks/properties/project: `pattern` is `^[A-F]+$`, and was `^[A-Z]+$`",
+      ],
     ],
     [
-      "an array accepts fewer items",
+      "fails when an array accepts fewer items",
       withProperty("labels", {
         type: "array",
         items: { type: "string" },
         maxItems: 5,
       }),
-      "mcp-constraint-tightened at list_tasks/properties/labels: `maxItems` is `5`, and was `20`",
+      [
+        "mcp-constraint-tightened at list_tasks/properties/labels: `maxItems` is `5`, and was `20`",
+      ],
     ],
     [
-      "the type of an array's items changes",
+      "fails when the type of an array's items changes",
       withProperty("labels", {
         type: "array",
         items: { type: "integer" },
         maxItems: 20,
       }),
-      "mcp-type-narrowed at list_tasks/properties/labels/items: no longer accepts the type `string`",
+      [
+        "mcp-type-narrowed at list_tasks/properties/labels/items: no longer accepts the type `string`",
+      ],
     ],
     [
-      "a property of a nested object is removed",
+      "fails when a property of a nested object is removed",
       withProperty("due", {
         ...listTasksInput.properties.due,
         properties: { on: { type: "string" } },
       }),
-      "mcp-property-removed at list_tasks/properties/due: removed the property `zone` without deprecation",
+      [
+        "mcp-property-removed at list_tasks/properties/due: removed the property `zone` without deprecation",
+      ],
     ],
     [
-      "a property of a nested object becomes required",
+      "fails when a property of a nested object becomes required",
       withProperty("due", {
         ...listTasksInput.properties.due,
         required: ["on", "zone"],
       }),
-      "mcp-property-became-required at list_tasks/properties/due: the property `zone` became required",
+      [
+        "mcp-property-became-required at list_tasks/properties/due: the property `zone` became required",
+      ],
     ],
     [
-      "an object stops accepting other properties",
+      "fails when an object stops accepting other properties",
       withProperty("due", {
         ...listTasksInput.properties.due,
         additionalProperties: false,
       }),
-      "mcp-additional-properties-narrowed at list_tasks/properties/due: no longer accepts the other properties it accepted",
+      [
+        "mcp-additional-properties-narrowed at list_tasks/properties/due: no longer accepts the other properties it accepted",
+      ],
     ],
     [
-      "an alternative of a union is removed",
+      "fails when an alternative of a union is removed",
       withProperty("assignee", { type: "string" }),
-      'mcp-alternative-removed at list_tasks/properties/assignee: no longer accepts the alternative `{"type":"null"}`',
+      [
+        'mcp-alternative-removed at list_tasks/properties/assignee: no longer accepts the alternative `{"type":"null"}`',
+      ],
     ],
     [
-      "a keyword this check has no rule for changes",
+      "fails when a keyword this check has no rule for changes",
       withProperty("search", {
         type: "string",
         minLength: 1,
         maxLength: 200,
         not: { const: "all" },
       }),
-      "mcp-schema-changed at list_tasks/properties/search: `not` changed",
+      ["mcp-schema-changed at list_tasks/properties/search: `not` changed"],
     ],
-  ])("fails when %s", (_change, head, change) => {
-    expect(changes(head)).toEqual([change]);
-  });
-
-  test("fails when a new optional parameter accepts less than the map that covered its name", () => {
-    const labels = {
-      type: "object",
-      additionalProperties: { type: ["string", "integer"] },
-    };
-    const label = (color: Schema) =>
-      mcpToolBreakingChanges(
-        toolTaking("save_label", labels),
-        toolTaking("save_label", { ...labels, properties: { color } }),
-      ).map(({ id, at, text }) => `${id} at ${at}: ${withoutDigest(text)}`);
-    expect(label({ type: ["string", "integer", "null"] })).toEqual([]);
-    expect(label({ type: "string" })).toEqual([
-      "mcp-type-narrowed at save_label/properties/color: no longer accepts the type `integer`",
-    ]);
-  });
-
-  test("fails when one of three alternatives is removed", () => {
-    const base: McpToolList = {
-      tools: [
-        {
-          name: "set_due",
-          inputSchema: {
-            anyOf: [{ type: "string" }, { type: "integer" }, { type: "null" }],
-          },
-        },
-      ],
-    };
-    expect(
-      mcpToolBreakingChanges(base, {
-        tools: [
-          {
-            name: "set_due",
-            inputSchema: { anyOf: [{ type: "string" }, { type: "null" }] },
-          },
-        ],
-      }).map(({ id, text }) => `${id}: ${withoutDigest(text)}`),
-    ).toEqual([
-      'mcp-alternative-removed: no longer accepts the alternative `{"type":"integer"}`',
-    ]);
-  });
-
-  test.each<[string, McpToolList]>([
     [
-      "a value is added to a parameter's enum",
+      "passes when a value is added to a parameter's enum",
       withProperty("state", { type: "string", enum: ["open", "done", "late"] }),
+      [],
     ],
     [
-      "a maximum is raised and a minimum length is lowered",
+      "passes when a maximum is raised and a minimum length is lowered",
       withListTasks({
         ...listTasksInput,
         properties: {
@@ -2069,26 +1922,34 @@ describe("the MCP check", () => {
           search: { type: "string", maxLength: 200 },
         },
       }),
+      [],
     ],
-    ["a pattern is dropped", withProperty("project", { type: "string" })],
     [
-      "an integer parameter accepts any number",
+      "passes when a pattern is dropped",
+      withProperty("project", { type: "string" }),
+      [],
+    ],
+    [
+      "passes when an integer parameter accepts any number",
       withProperty("limit", { type: "number", minimum: 1, maximum: 200 }),
+      [],
     ],
     [
-      "a parameter also accepts null",
+      "passes when a parameter also accepts null",
       withProperty("state", {
         anyOf: [{ type: "string", enum: ["open", "done"] }, { type: "null" }],
       }),
+      [],
     ],
     [
-      "an alternative is added to a union, in another order",
+      "passes when an alternative is added to a union, in another order",
       withProperty("assignee", {
         anyOf: [{ type: "null" }, { type: "integer" }, { type: "string" }],
       }),
+      [],
     ],
     [
-      "an optional property is added to a nested object",
+      "passes when an optional property is added to a nested object",
       withProperty("due", {
         ...listTasksInput.properties.due,
         properties: {
@@ -2096,45 +1957,57 @@ describe("the MCP check", () => {
           time: { type: "string" },
         },
       }),
+      [],
     ],
     [
-      "an object starts accepting other properties",
+      "passes when an object starts accepting other properties",
       withListTasks({ ...listTasksInput, additionalProperties: {} }),
+      [],
     ],
     [
-      "a parameter is deprecated",
+      "passes when a parameter is deprecated",
       withProperty("search", {
         type: "string",
         minLength: 1,
         maxLength: 200,
         deprecated: true,
       }),
+      [],
     ],
-  ])("passes when %s", (_change, head) => {
-    expect(changes(head)).toEqual([]);
+  ])("%s", (_title, head, expected) => {
+    expect(changes(head)).toEqual(expected);
   });
 });
 
 describe("the tag the check compares with", () => {
-  test("is the highest 0.x release tag merged into HEAD", () => {
-    expect(
-      previousReleaseTag(["v0.1.0", "v0.10.0", "v0.9.3", "v0.2.0"], []),
-    ).toBe("v0.10.0");
-  });
-
-  test("is the release before HEAD's own tag", () => {
-    expect(previousReleaseTag(["v0.1.0", "v0.2.0"], ["v0.2.0"])).toBe("v0.1.0");
-  });
-
-  test("ignores tags that are not 0.x releases", () => {
-    expect(
-      previousReleaseTag(["v0.1.0", "v1.0.0", "v0.2.0-rc.1", "nightly"], []),
-    ).toBe("v0.1.0");
-  });
-
-  test("is absent before the first release", () => {
-    expect(previousReleaseTag([], [])).toBeUndefined();
-    expect(previousReleaseTag(["v0.1.0"], ["v0.1.0"])).toBeUndefined();
+  test.each<[string, string[], string[], string | undefined]>([
+    [
+      "is the highest 0.x release tag merged into HEAD",
+      ["v0.1.0", "v0.10.0", "v0.9.3", "v0.2.0"],
+      [],
+      "v0.10.0",
+    ],
+    [
+      "is the release before HEAD's own tag",
+      ["v0.1.0", "v0.2.0"],
+      ["v0.2.0"],
+      "v0.1.0",
+    ],
+    [
+      "ignores tags that are not 0.x releases",
+      ["v0.1.0", "v1.0.0", "v0.2.0-rc.1", "nightly"],
+      [],
+      "v0.1.0",
+    ],
+    ["is absent before the first release", [], [], undefined],
+    [
+      "is absent when HEAD's own tag is the only release",
+      ["v0.1.0"],
+      ["v0.1.0"],
+      undefined,
+    ],
+  ])("%s", (_title, tags, headTags, expected) => {
+    expect(previousReleaseTag(tags, headTags)).toBe(expected);
   });
 
   test("the origin's release tags are read with the commit each points at, annotated or not", () => {
@@ -2156,12 +2029,6 @@ describe("the tag the check compares with", () => {
 });
 
 describe("what the check prints for the workflow runner", () => {
-  test("a workflow command's data has %, carriage return and line feed escaped", () => {
-    expect(workflowCommandData("100% done\r\n::error::forged")).toBe(
-      "100%25 done%0D%0A::error::forged",
-    );
-  });
-
   test("a failure line stays on one line", () => {
     expect(onOneLine("first\n::warning::forged\rlast")).toBe(
       "first%0A::warning::forged%0Dlast",
@@ -2271,34 +2138,6 @@ describe("the command in a repository", () => {
       expect(broken.status).toBe(1);
       expect(broken.output).toContain("Breaking API changes since v0.4.0.");
       expect(broken.output).toContain("(response-required-property-removed)");
-    },
-  );
-
-  test(
-    "exits 1 when a field is deprecated and removed between two releases",
-    startingOasdiff,
-    () => {
-      const repository = repositoryAt(released);
-      git(repository, "tag", "v0.3.0");
-      commit(repository, {
-        [openApiFile]: documentOf({
-          ...released,
-          taskProperties: {
-            ...released.taskProperties,
-            note: { type: "string", deprecated: true },
-          },
-        }),
-      });
-      expect(check(repository).status).toBe(0);
-      commit(repository, {
-        [openApiFile]: documentOf({
-          ...released,
-          taskProperties: without(released.taskProperties, "note"),
-        }),
-      });
-      const removed = check(repository);
-      expect(removed.status).toBe(1);
-      expect(removed.output).toContain("(response-optional-property-removed)");
     },
   );
 

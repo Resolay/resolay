@@ -173,6 +173,47 @@ pull_release() {
   scripts/ci-download.sh docker pull --quiet "$release_repository:$1"
 }
 
+smoke() {
+  echo "Run the smoke program's stage $2 in $1."
+  "${compose[@]}" exec -T --env RESOLAY_REHEARSAL_RUN="$project" resolay node dist/rehearsal/smoke.js "$2"
+}
+
+require_newest_release_to_work_on_the_updated_database() {
+  local drizzle=apps/server/drizzle image=$release_repository:$newest_release
+  local released added tag oldest declared=
+  released=$(git show "v$newest_release:$drizzle/meta/_journal.json")
+  added=$(jq --raw-output --argjson released "$released" \
+    '[.entries[].tag] - [$released.entries[].tag] | .[]' "$drizzle/meta/_journal.json")
+  for tag in $added; do
+    oldest=$(jq --null-input --raw-output --arg release "$newest_release" '
+      def version: split(".") | map(tonumber);
+      input.rollback.oldest | if version > ($release | version) then . else "" end
+    ' "$drizzle/$tag.impact.json")
+    if [ -n "$oldest" ]; then declared+=" $tag.impact.json declares rollback.oldest $oldest."; fi
+  done
+  added=${added//$'\n'/, }
+  if [ -n "$declared" ]; then
+    echo "::notice::Basic work with $newest_release on the updated database is not checked:$declared"
+    return 0
+  fi
+
+  in_db psql --set ON_ERROR_STOP=1 --quiet -U resolay -d resolay \
+    --command "CREATE SCHEMA rehearsal; CREATE TABLE rehearsal.marker (run_id text NOT NULL); INSERT INTO rehearsal.marker VALUES ('$project')"
+  smoke "$UPGRADE_IMAGE_UNDER_TEST" write
+  echo "Start $image again, on the database that $UPGRADE_IMAGE_UNDER_TEST updated."
+  if ! {
+    UPGRADE_IMAGE=$image "${compose[@]}" up --detach --no-build --pull never --wait --wait-timeout 120 \
+      && require_server_version "$newest_release" \
+      && { { "${compose[@]}" exec -T resolay test -e dist/rehearsal/smoke.js && echo "Use the smoke program of $image."; } || { echo "$image has no smoke program. Use a copy from $UPGRADE_IMAGE_UNDER_TEST." && docker run --rm --entrypoint cat "$UPGRADE_IMAGE_UNDER_TEST" dist/rehearsal/smoke.js | "${compose[@]}" exec -T --user root resolay sh -c 'mkdir dist/rehearsal && cat > dist/rehearsal/smoke.js'; }; } \
+      && smoke "$image" carried \
+      && smoke "$image" write
+  }; then
+    echo "::error::$newest_release does not do basic work on the updated database. Migrations it does not have: ${added:-none}. Change the migration that breaks it, or correct rollback.oldest in that migration's impact file." >&2
+    return 1
+  fi
+  echo "$newest_release reads, edits and creates a project and a task on the updated database."
+}
+
 upgrade_from() {
   local start_point=$1 started=$SECONDS
   RESOLAY_SECRET_KEY=$(head -c 32 /dev/urandom | base64)
@@ -239,15 +280,21 @@ upgrade_from() {
   echo "All seeded tasks have no project after the upgrade."
   run_script "$start_point" upgrade-check.ts
   in_db dropdb -U resolay resolay_before_restore
+  if [ "$start_point" = "$newest_release" ]; then
+    require_newest_release_to_work_on_the_updated_database
+  fi
 
   "${compose[@]}" down --volumes
   echo "Upgrade from $start_point: passed in $((SECONDS - started)) seconds."
 }
 
+newest_release=
 if [ "$#" -gt 0 ]; then
   start_points=("$@")
+  echo "Start points named as arguments: basic work with the newest release on the updated database is not checked. A run without arguments checks it."
 else
   listed=$(node scripts/upgrade-start-points.ts)
+  newest_release=${listed##*$'\n'}
   mapfile -t start_points < <(printf '%s' "$listed")
   if [ "${UPGRADE_NEWEST_ONLY:-}" = true ]; then start_points=("${start_points[@]: -1}"); fi
 fi

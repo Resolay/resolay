@@ -15,14 +15,14 @@ ${commandUsage}
 
 Every command except mcp prints one page or item as JSON.
 "unreadableCount" in a page counts items that this version cannot read.
-The view, initiative and milestone create and update commands read the fields to
-save as JSON from standard input.
+The view, initiative, milestone and commitment commands that create, update or
+settle read the fields to save as JSON from standard input.
 FILE is a path, or - for standard input. An omitted option changes nothing.
 An error with "result":"unknown" means the change may have been saved. Repeat a
-create or post, a task, initiative or milestone update, include, exclude, link
-or unlink with the same key and input within 24 hours. label create takes no
-key: list the labels before you create again. Read the item again before you
-repeat a write without a key.
+create, post or settle, a task, initiative or milestone update, include,
+exclude, link or unlink with the same key and input within 24 hours. label
+create takes no key: list the labels before you create again. Read the item
+again before you repeat a write without a key.
 
 Commands that contact the server read RESOLAY_URL, and RESOLAY_TOKEN or the
 agent's client pair:
@@ -56,6 +56,7 @@ const resources = [
   "team",
   "initiative",
   "milestone",
+  "commitment",
   "task",
   "comment",
   "status",

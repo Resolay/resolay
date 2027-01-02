@@ -37,6 +37,7 @@ import {
   UsageError,
 } from "./command-input.ts";
 import { commentCommands, commentUsage } from "./comment-commands.ts";
+import { commitmentCommands, commitmentUsage } from "./commitment-commands.ts";
 import { directoryCommands, directoryUsage } from "./directory-commands.ts";
 import { initiativeCommands, initiativeUsage } from "./initiative-commands.ts";
 import {
@@ -73,6 +74,7 @@ ${requiredWorkUsage}
 ${initiativeTaskUsage}
 ${initiativeOutcomeUsage}
 ${milestoneUsage}
+${commitmentUsage}
 ${projectUsage}
 ${commentUsage}
 ${directoryUsage}
@@ -205,6 +207,7 @@ const commands = new Map<string, (args: string[]) => Call | Promise<Call>>([
   ...initiativeTaskCommands,
   ...initiativeOutcomeCommands,
   ...milestoneCommands,
+  ...commitmentCommands,
   ...projectCommands,
   ...commentCommands,
   ...directoryCommands,
