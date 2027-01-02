@@ -41,6 +41,7 @@ import {
 let workspace: Workspace;
 let alice: { credentials: Credentials; id: string };
 let bob: { credentials: Credentials; id: string };
+let untouched: Task;
 let projects = 0;
 let numbers = 0;
 
@@ -48,6 +49,7 @@ beforeAll(async () => {
   workspace = await setUpWorkspace();
   alice = await person(workspace, "alice");
   bob = await person(workspace, "bob");
+  untouched = await taskOf();
 });
 
 function address(repository = "acme/web"): string {
@@ -190,7 +192,7 @@ describe("pull request addresses", () => {
     " https://github.com/acme/web/pull/128",
     "https://github.com/acme/web/pull/128\nhttps://github.com/acme/web/pull/129",
   ])("%j is refused whole, to link and to unlink", async (given) => {
-    const target = await taskOf();
+    const target = untouched;
     const kept = address();
     const from = await lastSeq(workspace);
     refused(
