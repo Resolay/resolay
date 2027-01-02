@@ -177,16 +177,23 @@ test("an order that meets a newer version says so and saves on the next press", 
   }
 });
 
-test("a Save that fails half way shares nothing and the next press saves", async ({
+test("a Save that fails changes nothing and the next press saves", async ({
   page,
 }) => {
   const { reader, view } = await seed(three);
   const grouped = { layout: "list", taskGrouping: "team" };
   const { id, version, filter } = await view(grouped);
   const headers = { "if-match": `"${version}"` };
-  const body = { personalDisplay: { viewOrdering: "dateCreated" as const } };
+  const other = { fieldPriority: false };
+  const body = {
+    personalDisplay: { viewOrdering: "dateCreated" as const, ...other },
+  };
   const params = { id };
-  await reader.api.request(updateWorkspaceViewRoute, { params, headers, body });
+  const before = await reader.api.request(updateWorkspaceViewRoute, {
+    params,
+    headers,
+    body,
+  });
   const stored = () => reader.api.request(getWorkspaceViewRoute, { params });
   const urgent = { field: "priority", operator: "is", values: ["1"] };
   const draft = { filter: [urgent], removeFields: [], version };
@@ -195,19 +202,45 @@ test("a Save that fails half way shares nothing and the next press saves", async
   await choose(page, "Priority");
   let writes = 0;
   await page.route(`**/api/v1/workspace-views/${id}`, (route) =>
-    route.request().method() === "PATCH" && ++writes === 2
+    route.request().method() === "PATCH" && ++writes === 1
       ? route.fulfill({ status: 503 })
       : route.fallback(),
   );
   await button(page, "Save").click();
   await expect(page.getByRole("alert")).toBeVisible();
-  expect((await stored()).filter).toEqual(filter);
+  expect(await stored()).toEqual(before);
   await button(page, "Save").click();
   await expect(button(page, "Save")).toHaveCount(0);
-  expect(await stored()).toMatchObject({
-    filter: [...filter, urgent],
-    personalDisplay: {},
+  const saved = await stored();
+  expect(saved.filter).toEqual([...filter, urgent]);
+  expect(saved.personalDisplay).toEqual(other);
+  expect(writes).toBe(2);
+});
+
+test("a Save of an order keeps the other choices that the person saved elsewhere", async ({
+  page,
+}) => {
+  const { reader, view } = await seed(three);
+  const { id, version } = await view({ layout: "list", taskGrouping: "team" });
+  const params = { id };
+  await openSignedIn(page, reader.api, `/views/${id}`);
+  await shows(page, "alpha", "cobalt", "bravo");
+  await choose(page, "Newest created");
+  await shows(page, "cobalt", "bravo", "alpha");
+  const headers = { "if-match": `"${version}"` };
+  const personalDisplay = { fieldPriority: false };
+  const body = { personalDisplay };
+  await reader.api.request(updateWorkspaceViewRoute, { params, headers, body });
+  let writes = 0;
+  page.on("request", (request) => {
+    if (request.method() === "PATCH") writes += 1;
   });
+  await button(page, "Save").click();
+  await expect(button(page, "Save")).toHaveCount(0);
+  const saved = await reader.api.request(getWorkspaceViewRoute, { params });
+  expect(saved.display.viewOrdering).toBe("dateCreated");
+  expect(saved.personalDisplay).toEqual(personalDisplay);
+  expect(writes).toBe(1);
 });
 
 test("51 tied tasks page without gaps in both directions", async ({ page }) => {

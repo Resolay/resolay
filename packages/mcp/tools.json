@@ -2807,6 +2807,9 @@
             },
             "additionalProperties": false
           },
+          "saveTogether": {
+            "type": "boolean"
+          },
           "teamId": {
             "type": "string",
             "format": "uuid",
@@ -3573,6 +3576,9 @@
               }
             },
             "additionalProperties": false
+          },
+          "saveTogether": {
+            "type": "boolean"
           },
           "viewType": {
             "type": "string",

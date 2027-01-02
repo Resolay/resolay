@@ -1039,6 +1039,41 @@ test("a personal display survives a filter save from an older page until the wri
   ).toEqual({});
 });
 
+test.each(["the view", "the personal display"])(
+  "a save of a view with own choices keeps a personal display saved at the same time when %s is first",
+  async (winner) => {
+    const { workspace, mia, vera, eng, open } = await world();
+    await open("public");
+    const { id } = result(
+      await mia.create({ teamId: eng.id, shared: true }),
+      201,
+    );
+    const choice = { taskGrouping: "priority" };
+    const both = { display: choice, personalDisplay: choice };
+    const body = { ...both, saveTogether: true };
+    const before = result(await mia.edit(id, { personalDisplay: choice }));
+    refused(await mia.edit(id, both), "forbidden");
+    expect(result(await mia.get(id))).toEqual(before);
+    refused(await vera.edit(id, body), "forbidden");
+    const mine = { fieldLabels: false };
+    const gate = await heldTransaction(workspace);
+    await gate.query("SELECT FROM saved_view WHERE id = $1 FOR UPDATE", [id]);
+    const save = () => mia.edit(id, body);
+    const choose = () => mia.edit(id, { personalDisplay: mine });
+    const sent = await runInLockOrder(
+      workspace,
+      gate,
+      ...(winner === "the view"
+        ? ([save, choose] as const)
+        : ([choose, save] as const)),
+    );
+    for (const each of sent) result(each);
+    const stored = result(await mia.get(id));
+    expect(stored).toMatchObject({ display: choice, version: 2 });
+    expect(stored.personalDisplay).toEqual(mine);
+  },
+);
+
 test("a personal display survives equivalent defaults and hidden layout and ordering changes", async () => {
   const { lead, mia, eng } = await world();
   for (const [stored, sent] of [

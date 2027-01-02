@@ -149,7 +149,7 @@ echo '{"name":"Now"}' | resolay view update "$VIEW_ID" --if-match 1
 
 The JSON has the fields of [team views](api.md#saved-views) or [workspace views](api.md#workspace-views). A workspace view has no `teamId`. Its `filter` changes only the conditions you name, while a team view's `filter` is replaced whole.
 
-Reading needs the `read` scope, comments need `comments:write` and other writes need `tasks:write`. As [over MCP](mcp.md#administrative-access), a key with `admin` acts as an ordinary member: it reaches only joined teams, and cannot share a workspace view or change a shared one. Only people can set `personalDisplay`.
+Reading needs the `read` scope, comments need `comments:write` and other writes need `tasks:write`. As [over MCP](mcp.md#administrative-access), a key with `admin` acts as an ordinary member: it reaches only joined teams, and cannot share a workspace view or change a shared one. Only people can set `personalDisplay`, alone or [with other fields and `saveTogether`](api.md#saved-views).
 
 | Exit | stdout           | stderr                                                                                   |
 | ---- | ---------------- | ---------------------------------------------------------------------------------------- |
