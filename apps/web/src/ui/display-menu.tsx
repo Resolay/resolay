@@ -104,6 +104,42 @@ const fields: readonly {
 ];
 
 const notOnTimeline = ["fieldLabels", "fieldTimeInStatus"];
+const notAcrossTeams = [
+  "fieldAssignee",
+  "fieldLabels",
+  "fieldTimeWithHolder",
+  "fieldParent",
+  "fieldSubTasks",
+];
+
+function FieldChoices({
+  display,
+  hidden,
+  onChange,
+  children,
+}: {
+  display: Display;
+  hidden: readonly string[];
+  onChange: (changes: Partial<Display>) => void;
+  children?: ReactNode;
+}) {
+  return (
+    <DropdownMenu.Group aria-label="Display properties" className="py-0.5">
+      <MenuLabel>Display properties</MenuLabel>
+      {fields.map(({ key, label }) =>
+        hidden.includes(key) ? null : (
+          <CheckChoice
+            key={key}
+            label={label}
+            checked={display[key]}
+            onChange={(shown) => onChange({ [key]: shown })}
+          />
+        ),
+      )}
+      {children}
+    </DropdownMenu.Group>
+  );
+}
 
 const timeInStatus = "timeInStatus";
 const recentlyFinished = "recentlyFinished";
@@ -288,6 +324,11 @@ export function OrderMenu({
           choices={displayViews.myTasks.choices.showCompletedTasks ?? []}
           onChoose={(showCompletedTasks) => onChange({ showCompletedTasks })}
         />
+        <FieldChoices
+          display={display}
+          hidden={notAcrossTeams}
+          onChange={onChange}
+        />
       </MenuContent>
     </Menu>
   );
@@ -385,21 +426,11 @@ export function DisplayMenu({ options }: { options: DisplayOptions }) {
               onChange={(shown) => change({ [emptyGroups]: shown })}
             />
           ) : null}
-          <DropdownMenu.Group
-            aria-label="Display properties"
-            className="py-0.5"
+          <FieldChoices
+            display={display}
+            hidden={display.showTimeline ? notOnTimeline : []}
+            onChange={change}
           >
-            <MenuLabel>Display properties</MenuLabel>
-            {fields.map(({ key, label }) =>
-              display.showTimeline && notOnTimeline.includes(key) ? null : (
-                <CheckChoice
-                  key={key}
-                  label={label}
-                  checked={display[key]}
-                  onChange={(shown) => change({ [key]: shown })}
-                />
-              ),
-            )}
             {"fieldLastHandoff" in shape && layout === "list" && (
               <CheckChoice
                 label="Last hand-off"
@@ -407,7 +438,7 @@ export function DisplayMenu({ options }: { options: DisplayOptions }) {
                 onChange={(fieldLastHandoff) => change({ fieldLastHandoff })}
               />
             )}
-          </DropdownMenu.Group>
+          </FieldChoices>
           {options.resetToDefault && (
             <>
               <MenuSeparator />

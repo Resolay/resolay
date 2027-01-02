@@ -597,6 +597,161 @@ for (const name of ["Save", "Save for me"])
     await shows(page, "alpha", "cobalt", "bravo");
   });
 
+const property = (page: Page, name: string) =>
+  page
+    .getByRole("group", { name: "Display properties" })
+    .getByRole("menuitemcheckbox", { name, exact: true });
+async function toggle(page: Page, ...names: string[]) {
+  await button(page, "Display options").click();
+  for (const name of names) await property(page, name).click();
+  await page.keyboard.press("Escape");
+}
+async function showsFields(page: Page, priority: boolean, time: boolean) {
+  const main = page.getByRole("main");
+  await expect(main.getByRole("link", { name: "Lantern" })).toBeVisible();
+  await expect(
+    main.getByRole("button", { name: "Priority: Urgent", exact: true }),
+  ).toBeVisible({ visible: priority });
+  await expect(main.getByText(/^In this status since /)).toBeVisible({
+    visible: time,
+  });
+}
+
+test("the priority and time in status are hidden, saved and copied", async ({
+  page,
+}) => {
+  const { reader, view } = await seed(["Lantern"]);
+  const { id, version } = await view({
+    layout: "list",
+    taskGrouping: "team",
+    fieldParent: false,
+  });
+  const params = { id };
+  const own = { viewOrdering: "dateCreated" } as const;
+  await reader.api.request(updateWorkspaceViewRoute, {
+    params,
+    headers: { "if-match": `"${version}"` },
+    body: { personalDisplay: own },
+  });
+  const stored = () => reader.api.request(getWorkspaceViewRoute, { params });
+  await openSignedIn(page, reader.api, `/views/${id}`);
+  await showsFields(page, true, true);
+  await toggle(page, "Priority");
+  await showsFields(page, false, true);
+  await toggle(page, "Time in status");
+  await showsFields(page, false, false);
+  await page.getByRole("link", { name: "Board", exact: true }).click();
+  await showsFields(page, false, false);
+  await page.goBack();
+  await page.goBack();
+  await showsFields(page, false, true);
+  await page.goForward();
+  await page.reload();
+  await showsFields(page, false, false);
+  await button(page, "Reset").click();
+  await showsFields(page, true, true);
+  await expect(page).toHaveURL(`/views/${id}`);
+  await toggle(page, "Priority", "Priority");
+  await expect(page).toHaveURL(`/views/${id}`);
+  await expect(button(page, "Save")).toHaveCount(0);
+
+  await toggle(page, "Priority");
+  const before = await stored();
+  let writes = 0;
+  await page.route(`**/api/v1/workspace-views/${id}`, (route) =>
+    route.request().method() === "PATCH" && ++writes === 1
+      ? route.fulfill({ status: 503 })
+      : route.fallback(),
+  );
+  await button(page, "Save").click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await showsFields(page, false, true);
+  expect(await stored()).toEqual(before);
+  await button(page, "Save").click();
+  await expect(button(page, "Save")).toHaveCount(0);
+  await expect(page).toHaveURL(`/views/${id}`);
+  await showsFields(page, false, true);
+  const saved = await stored();
+  expect(saved.display).toEqual({ ...before.display, fieldPriority: false });
+  expect(saved.personalDisplay).toEqual(before.personalDisplay);
+
+  await toggle(page, "Priority", "Time in status");
+  await button(page, "Save for me").click();
+  await expect(button(page, "Save for me")).toHaveCount(0);
+  await page.reload();
+  await showsFields(page, true, false);
+  const mine = await stored();
+  expect(mine.display).toEqual(saved.display);
+  expect(mine.personalDisplay).toMatchObject({
+    ...own,
+    fieldPriority: true,
+    fieldTimeInStatus: false,
+  });
+
+  await toggle(page, "Time in status");
+  await button(page, "Save as new view").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox", { name: "Name" }).fill("With times");
+  await dialog.getByRole("button", { name: "Save as new view" }).click();
+  await expect(page.getByRole("heading", { name: "With times" })).toBeVisible();
+  await expect(page).not.toHaveURL(new RegExp(`${id}|fields`));
+  await showsFields(page, true, true);
+});
+
+for (const name of ["Save", "Save for me"])
+  test(`${name} leaves a property that is changed meanwhile unsaved`, async ({
+    page,
+  }) => {
+    const { reader, view } = await seed(["Lantern"]);
+    const { id } = await view({ layout: "list", taskGrouping: "team" });
+    await openSignedIn(page, reader.api, `/views/${id}`);
+    await toggle(page, "Priority");
+    const asked = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route(`**/api/v1/workspace-views/${id}`, async (route) => {
+      if (route.request().method() !== "PATCH") return route.fallback();
+      const response = await fetchFromItsOwnAddress(route, page.context());
+      asked.resolve();
+      await release.promise;
+      await route.fulfill({ response });
+    });
+    try {
+      await button(page, name).click();
+      await asked.promise;
+      await toggle(page, "Priority", "Time in status");
+      await showsFields(page, true, false);
+    } finally {
+      release.resolve();
+    }
+    await expect(button(page, name)).toBeEnabled();
+    await page.reload();
+    await showsFields(page, true, false);
+    await button(page, name).click();
+    await expect(button(page, name)).toHaveCount(0);
+    await expect(page).toHaveURL(`/views/${id}`);
+    await showsFields(page, true, false);
+  });
+
+test("a link with unknown properties keeps the saved ones", async ({
+  page,
+}) => {
+  const { reader, view } = await seed(["Lantern"]);
+  const { id } = await view({
+    layout: "list",
+    taskGrouping: "team",
+    fieldPriority: false,
+  });
+  const link = encodeURIComponent(JSON.stringify({ fieldPriority: "yes" }));
+  await openSignedIn(page, reader.api, `/views/${id}?fields=${link}`);
+  await showsFields(page, false, true);
+  await expect(button(page, "Save")).toHaveCount(0);
+  await toggle(page, "Priority");
+  await button(page, "Save").click();
+  await expect(button(page, "Save")).toHaveCount(0);
+  await expect(page).toHaveURL(`/views/${id}`);
+  await showsFields(page, true, true);
+});
+
 test("late and failed reads of completed tasks do not reach a view without them", async ({
   page,
 }) => {

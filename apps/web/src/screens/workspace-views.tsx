@@ -15,6 +15,7 @@ import {
   type UpdateWorkspaceView,
   updateWorkspaceViewRoute,
   ViewId,
+  viewPreferencesOf,
   type WorkspaceView,
   WorkspaceViewFilter,
 } from "@resolay/schema";
@@ -110,6 +111,7 @@ export type WorkspaceSearch = {
   filter?: unknown;
   draft?: unknown;
   order?: unknown;
+  fields?: unknown;
   completed?: Display["showCompletedTasks"] | undefined;
 };
 
@@ -163,13 +165,22 @@ function viewLink(
   );
 }
 
-const shownFields = ({
-  fieldPriority,
-  fieldTimeInStatus,
-}: Pick<Display, "fieldPriority" | "fieldTimeInStatus">) => ({
-  fieldPriority,
-  fieldTimeInStatus,
-});
+const workspaceFieldChoices = viewPreferencesOf.allTasks
+  .pick({ fieldPriority: true, fieldTimeInStatus: true })
+  .strip();
+type FieldChoices = ReturnType<typeof workspaceFieldChoices.parse>;
+const readFields = (fields: unknown) =>
+  workspaceFieldChoices.safeParse(fields).data;
+
+function fieldsUnlike(
+  fields: FieldChoices | undefined,
+  base: FieldChoices = {},
+) {
+  const unlike = Object.entries(fields ?? {}).filter(
+    ([key, shown]) => base[key as keyof FieldChoices] !== shown,
+  );
+  return unlike.length ? readFields(Object.fromEntries(unlike)) : undefined;
+}
 
 const savedGroupingOf = (view: WorkspaceView | undefined) =>
   workspaceGroupingOf(
@@ -507,16 +518,30 @@ function WorkspaceFilters({
     ...sharedDisplay,
     ...view?.personalDisplay,
   } as Display;
+  const fields = readFields(search.fields);
+  const changedFields = fieldsUnlike(fields, savedDisplay);
   const display = {
     ...savedDisplay,
     ...readWorkspaceOrder(search.order),
     ...(search.completed && { showCompletedTasks: search.completed }),
-  };
+    ...fields,
+  } as Display;
   const completed = display.showCompletedTasks;
   const completedChanged = completed !== savedDisplay.showCompletedTasks;
   const ordered = displaySort(display) !== displaySort(savedDisplay);
-  const changed = ordered || regrouped || completedChanged;
+  const changed = ordered || regrouped || completedChanged || !!changedFields;
   const chooseDisplay = (changes: Partial<Display>) => {
+    const toggled = fieldsUnlike(readFields(changes));
+    if (toggled) {
+      void go({
+        ...search,
+        fields: fieldsUnlike(
+          { ...fields, ...toggled },
+          write.isPending ? undefined : savedDisplay,
+        ),
+      });
+      return;
+    }
     const next = { ...display, ...changes };
     if (write.isPending && displaySort(next) !== displaySort(display)) return;
     const shown = next.showCompletedTasks;
@@ -637,7 +662,7 @@ function WorkspaceFilters({
               layout,
               taskGrouping: group,
               showCompletedTasks: completed,
-              ...shownFields(display),
+              ...readFields(display),
               ...workspaceOrderOf(display),
             },
           },
@@ -674,12 +699,14 @@ function WorkspaceFilters({
           ...(ordered && workspaceOrderOf(display)),
           ...(regrouped && { taskGrouping: group }),
           ...(completedChanged && { showCompletedTasks: completed }),
+          ...changedFields,
         }
       : undefined;
     const sharedAlready =
       (!ordered || displaySort(display) === displaySort(sharedDisplay)) &&
       (!regrouped || group === sharedGroup) &&
-      (!completedChanged || completed === sharedDisplay.showCompletedTasks);
+      (!completedChanged || completed === sharedDisplay.showCompletedTasks) &&
+      !fieldsUnlike(changedFields, sharedDisplay);
     const body = {
       ...(draft &&
         filtered && {
@@ -725,7 +752,11 @@ function WorkspaceFilters({
             session === currentSession() &&
             latest.pathname === pathname &&
             savedFrom(latest.state, entry) &&
-            (dropDraft || ordered || dropGroup || dropCompleted)
+            (dropDraft ||
+              ordered ||
+              dropGroup ||
+              dropCompleted ||
+              changedFields)
           )
             void go(
               (at) => ({
@@ -734,6 +765,9 @@ function WorkspaceFilters({
                 ...(ordered && { order: undefined }),
                 ...(dropGroup && { group: undefined }),
                 ...(dropCompleted && { completed: undefined }),
+                ...(changedFields && {
+                  fields: fieldsUnlike(readFields(at.fields), fields),
+                }),
               }),
               true,
             );
@@ -821,6 +855,7 @@ function WorkspaceFilters({
                   order: undefined,
                   group: undefined,
                   completed: undefined,
+                  fields: undefined,
                 })
               }
             >
@@ -1265,7 +1300,8 @@ function WorkspaceTasks({
             ...displayViews.allTasks.builtIn,
             fieldLabels: false,
             fieldAssignee: false,
-            ...shownFields(display),
+            fieldPriority: display.fieldPriority,
+            fieldTimeInStatus: display.fieldTimeInStatus,
             orderByRecentlyFinished: display.orderByRecentlyFinished,
           },
           statusInHeading: true,
