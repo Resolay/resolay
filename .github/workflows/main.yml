@@ -38,6 +38,7 @@ jobs:
     permissions:
       contents: read
       packages: read
+      pull-requests: read
 
   full:
     if: startsWith(github.event.head_commit.message, 'Release ')
@@ -45,6 +46,7 @@ jobs:
     permissions:
       contents: read
       packages: read
+      pull-requests: read
 
   publish:
     if: ${{ !cancelled() && (needs.full.result == 'success' || needs.ci.result == 'success' || (needs.merge-group-ci.result == 'success' && needs.merge-group-ci.outputs.verified == 'true' && needs.ci.result == 'skipped')) }}

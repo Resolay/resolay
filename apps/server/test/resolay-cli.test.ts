@@ -5,7 +5,6 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { text } from "node:stream/consumers";
-import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -26,7 +25,7 @@ import {
   UpdateTask,
   Workspace,
 } from "@resolay/schema";
-import { describe, expect, onTestFinished, test } from "vitest";
+import { describe, expect, inject, onTestFinished, test } from "vitest";
 import { commandNames } from "../../../packages/cli/src/commands.ts";
 import {
   taskListOptions,
@@ -63,13 +62,10 @@ import {
 } from "./task-fixtures.ts";
 
 const cliPackage = new URL("../../../packages/cli/", import.meta.url);
-const resolay = [
-  "--conditions=@resolay/source",
-  fileURLToPath(new URL("src/main.ts", cliPackage)),
-];
+const resolay = inject("resolayCli");
 
 function run(args: string[], env: Record<string, string> = {}, input = "") {
-  return spawnSync(process.execPath, [...resolay, ...args], {
+  return spawnSync(process.execPath, [resolay, ...args], {
     encoding: "utf8",
     env,
     input,
@@ -98,7 +94,7 @@ describe("the resolay CLI", { timeout: 20_000 }, () => {
 
     const transport = new StdioClientTransport({
       command: process.execPath,
-      args: [...resolay, "mcp"],
+      args: [resolay, "mcp"],
       env: {
         RESOLAY_URL: `${await listen(workspace.app)}/`,
         RESOLAY_CLIENT_ID: coder.clientId,
@@ -286,7 +282,7 @@ async function runAsync(
   env: Record<string, string>,
   input = "",
 ) {
-  const child = spawn(process.execPath, [...resolay, ...args], {
+  const child = spawn(process.execPath, [resolay, ...args], {
     env,
     timeout: 15_000,
   });
@@ -1223,6 +1219,16 @@ describe.each([
       updatedAt: expect.any(String),
     });
     expect(await stored(writer.as, made.id)).toEqual(next);
+    const both = {
+      display: { ...next.display, taskGrouping: "priority" },
+      personalDisplay: { layout: inTeam ? "board" : "list" },
+    };
+    expectRefusal(await save.update(writer.env, made.id, 2, both), "forbidden");
+    expect(await stored(writer.as, made.id)).toEqual(next);
+    const together = { ...both, saveTogether: true };
+    const own = saved(await save.update(writer.env, made.id, 2, together));
+    expect(own).toMatchObject({ ...both, version: 3 });
+    expect(await stored(writer.as, made.id)).toEqual(own);
   });
 
   test("a create repeated after a lost answer saves one view", async () => {
@@ -1567,7 +1573,7 @@ test.each(commandSteps)(
 
 test("every operation that MCP requests has a command", async () => {
   const { sent, env } = await refusingApi();
-  const args = [...resolay, "mcp"];
+  const args = [resolay, "mcp"];
   const client = new Client({ name: "recorder", version: "1" });
   onTestFinished(() => client.close());
   await client.connect(

@@ -23,6 +23,12 @@ const allowedLabels: Record<string, readonly string[]> = {
   "/oauth-consent.ts": [
     "create and update tasks, projects, initiatives, milestones, and task labels; create and settle commitments",
   ],
+  "/screens/commitments.tsx": [
+    "The commitments of this project changed, so yours was not saved. Your draft is kept. Look at the current ones, then save again.",
+    "The project is archived.",
+    "Everyone who can open this project, now or later, reads this text.",
+    "No open commitments. A commitment is what this project itself promises, in its own words.",
+  ],
   "/screens/delete-team.tsx": [
     "Projects to delete with this team",
     "Shared projects",

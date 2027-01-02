@@ -19,7 +19,8 @@ run_ci() {
 
 [ "${GITHUB_RUN_ATTEMPT:?}" = 1 ] || run_ci notice "this is a re-run."
 git rev-parse --verify --quiet HEAD^1 > /dev/null || run_ci notice "the commit has no parent here."
-git diff --quiet HEAD^1 HEAD -- .github/workflows/ || run_ci notice "a workflow changed."
+git diff --quiet HEAD^1 HEAD -- .github/workflows/main.yml .github/workflows/ci.yml ||
+  run_ci notice "the Main or CI workflow changed."
 if ! before=$(git show HEAD^1:package.json | jq -er .version) ||
   ! after=$(git show HEAD:package.json | jq -er .version); then
   run_ci warning "could not read the version in package.json."

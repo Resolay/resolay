@@ -1,5 +1,5 @@
 import type { Pool } from "pg";
-import { describe, expect, test } from "vitest";
+import { beforeAll, describe, expect, test } from "vitest";
 import {
   addAgent,
   addUser,
@@ -39,11 +39,15 @@ async function insertHuman(
   }
 }
 
+let untouched: Pool;
+beforeAll(async () => {
+  ({ pool: untouched } = await setUpWorkspace());
+});
+
 describe("database constraints", () => {
   test("at most one break-glass admin exists", async () => {
-    const { pool } = await setUpWorkspace();
     await expect(
-      insertHuman(pool, "second", {
+      insertHuman(untouched, "second", {
         role: "admin",
         breakGlass: true,
         passwordHash: "x",
@@ -72,22 +76,22 @@ describe("database constraints", () => {
   });
 
   test("the break-glass account is an admin with a password", async () => {
-    const { pool } = await setUpWorkspace();
     await expect(
-      pool.query("UPDATE app_user SET role = 'member' WHERE break_glass"),
+      untouched.query("UPDATE app_user SET role = 'member' WHERE break_glass"),
     ).rejects.toThrow(/app_user_break_glass_is_password_admin/);
     await expect(
-      pool.query("UPDATE app_user SET password_hash = NULL WHERE break_glass"),
+      untouched.query(
+        "UPDATE app_user SET password_hash = NULL WHERE break_glass",
+      ),
     ).rejects.toThrow(/app_user_break_glass_is_password_admin/);
   });
 
   test("a user row must belong to a human actor", async () => {
-    const { pool } = await setUpWorkspace();
-    const { rows } = await pool.query(
+    const { rows } = await untouched.query(
       "SELECT id FROM actor WHERE kind = 'system'",
     );
     await expect(
-      pool.query(
+      untouched.query(
         "INSERT INTO app_user (actor_id, email, role) VALUES ($1, 'sys@example.com', 'member')",
         [rows[0].id],
       ),
@@ -95,18 +99,16 @@ describe("database constraints", () => {
   });
 
   test("only one system actor exists", async () => {
-    const { pool } = await setUpWorkspace();
     await expect(
-      pool.query(
+      untouched.query(
         "INSERT INTO actor (kind, handle, display_name) VALUES ('system', 'system2', 'System')",
       ),
     ).rejects.toThrow(/actor_one_system/);
   });
 
   test("handles are lowercase", async () => {
-    const { pool } = await setUpWorkspace();
     await expect(
-      insertHuman(pool, "Upper", {
+      insertHuman(untouched, "Upper", {
         role: "member",
         breakGlass: false,
         passwordHash: null,
@@ -115,17 +117,15 @@ describe("database constraints", () => {
   });
 
   test("emails are stored lowercased", async () => {
-    const { pool } = await setUpWorkspace();
     await expect(
-      pool.query("UPDATE app_user SET email = 'Root@Example.com'"),
+      untouched.query("UPDATE app_user SET email = 'Root@Example.com'"),
     ).rejects.toThrow(/app_user_email_lowercase/);
   });
 
   test("tokens carry only known scopes", async () => {
-    const { pool } = await setUpWorkspace();
-    const { rows } = await pool.query("SELECT actor_id FROM app_user");
+    const { rows } = await untouched.query("SELECT actor_id FROM app_user");
     await expect(
-      pool.query(
+      untouched.query(
         "INSERT INTO api_token (actor_id, kind, name, prefix, hash, scopes) VALUES ($1, 'human', 'x', 'x', '\\x00', ARRAY['root'])",
         [rows[0].actor_id],
       ),
@@ -133,10 +133,9 @@ describe("database constraints", () => {
   });
 
   test("a token's kind is its actor's kind, so a person's token cannot be presented as an agent's", async () => {
-    const { pool } = await setUpWorkspace();
-    const { rows } = await pool.query("SELECT actor_id FROM app_user");
+    const { rows } = await untouched.query("SELECT actor_id FROM app_user");
     await expect(
-      pool.query(
+      untouched.query(
         "INSERT INTO api_token (actor_id, kind, prefix, hash, scopes, expires_at) VALUES ($1, 'agent', 'x', '\\x00', ARRAY['read'], now())",
         [rows[0].actor_id],
       ),
@@ -339,9 +338,8 @@ describe("database constraints", () => {
   });
 
   test("the workspace is a single row", async () => {
-    const { pool } = await setUpWorkspace();
     await expect(
-      pool.query("INSERT INTO workspace (id, name) VALUES (2, 'Other')"),
+      untouched.query("INSERT INTO workspace (id, name) VALUES (2, 'Other')"),
     ).rejects.toThrow(/workspace_singleton/);
   });
 });
@@ -364,10 +362,12 @@ describe("project constraints", () => {
   test.each(["eng", "E", "1ENG", "ENG-1", "ENGINEERING1"])(
     "the project key %s is refused",
     async (key) => {
-      const { pool } = await setUpWorkspace();
-      await expect(insertProject(pool, key)).rejects.toThrow(
-        /project_key_format/,
-      );
+      await expect(
+        untouched.query(
+          `INSERT INTO project_key (key, project_id) VALUES ('${key}', uuidv7());
+           INSERT INTO project (id, key, name) SELECT project_id, key, key FROM project_key WHERE key = '${key}'`,
+        ),
+      ).rejects.toThrow(/project_key_format/);
     },
   );
 
@@ -607,8 +607,13 @@ async function taskSetup() {
 }
 
 describe("task constraints", () => {
+  let untouched: Awaited<ReturnType<typeof taskSetup>>;
+  beforeAll(async () => {
+    untouched = await taskSetup();
+  });
+
   test("a task's delegate is never its assignee", async () => {
-    const { pool, task, mia } = await taskSetup();
+    const { pool, task, mia } = untouched;
     await expect(
       pool.query(
         "UPDATE task SET assignee_id = $1, delegate_id = $1 WHERE id = $2",
@@ -646,7 +651,7 @@ describe("task constraints", () => {
   });
 
   test("a task's status belongs to the task's project", async () => {
-    const { pool, task, other } = await taskSetup();
+    const { pool, task, other } = untouched;
     await expect(
       pool.query(
         "UPDATE task SET status_id = (SELECT id FROM status WHERE project_id = $1 LIMIT 1) WHERE id = $2",
@@ -656,7 +661,7 @@ describe("task constraints", () => {
   });
 
   test("task numbers are unique within a project", async () => {
-    const { pool, task, second } = await taskSetup();
+    const { pool, task, second } = untouched;
     await expect(
       pool.query("UPDATE task SET number = $1 WHERE id = $2", [
         task.number,

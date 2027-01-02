@@ -409,37 +409,18 @@ function useWorkspaceWrite(id: ViewId | undefined) {
   return useMutation({
     mutationFn: async ({
       body,
-      mine,
-      personal,
-      choice,
       version,
     }: {
       body?: UpdateWorkspaceView | undefined;
-      mine?: UpdateWorkspaceView["personalDisplay"];
-      personal?: WorkspaceView["personalDisplay"];
-      choice?: UpdateWorkspaceView["personalDisplay"];
       version: number;
       savedDraft?: string | undefined;
       entry?: string | undefined;
     }) => {
       const params = { id: ViewId.parse(id) };
-      const ifMatch = (at: number) => ({ "if-match": `"${at}"` });
-      const update = (body: UpdateWorkspaceView, at = version) =>
-        api.request(updateWorkspaceViewRoute, {
-          params,
-          headers: ifMatch(at),
-          body,
-        });
-      if (!body)
-        return api.request(deleteWorkspaceViewRoute, {
-          params,
-          headers: ifMatch(version),
-        });
-      if (mine) await update({ personalDisplay: mine });
-      const saved = await update(body);
-      if (!body.display || !Object.keys(personal ?? {}).length) return saved;
-      const personalDisplay = { ...personal, ...choice };
-      return update({ personalDisplay }, saved.version);
+      const headers = { "if-match": `"${version}"` };
+      return body
+        ? api.request(updateWorkspaceViewRoute, { params, headers, body })
+        : api.request(deleteWorkspaceViewRoute, { params, headers });
     },
     onSuccess: async (saved, { savedDraft }) => {
       if (saved) {
@@ -680,24 +661,27 @@ function WorkspaceFilters({
     const sharedAlready =
       (!ordered || displaySort(display) === displaySort(sharedDisplay)) &&
       (!regrouped || group === sharedGroup);
-    const mine = !forEveryone || sharedAlready ? choice : undefined;
-    const patch = {
+    const body = {
       ...(draft &&
         filtered && {
           filter: draft.filter,
           removeFields: draft.removeFields,
         }),
+      ...(choice && {
+        personalDisplay: choice,
+        ...(forEveryone && { saveTogether: true }),
+      }),
       ...(choice &&
-        !mine && {
+        forEveryone &&
+        !sharedAlready && {
           display: {
             ...view.display,
             ...choice,
           } as UpdateWorkspaceView["display"],
         }),
     };
-    const alone = !Object.keys(patch).length;
-    const body = alone ? mine && { personalDisplay: mine } : patch;
-    if (!body) return void go({ ...search, draft: undefined }, true);
+    if (!Object.keys(body).length)
+      return void go({ ...search, draft: undefined }, true);
     const session = currentSession();
     const { pathname, state } = router.latestLocation;
     const entry = state.__TSR_key;
@@ -705,9 +689,6 @@ function WorkspaceFilters({
     write.mutate(
       {
         body,
-        mine: alone ? undefined : mine,
-        personal: view.personalDisplay,
-        choice,
         version: view.version,
         savedDraft,
         entry,

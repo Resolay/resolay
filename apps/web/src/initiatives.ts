@@ -1,5 +1,6 @@
 import {
   type ActorId,
+  type CommitmentId,
   type CreateInitiative,
   type CreateMilestone,
   createInitiativeRoute,
@@ -87,24 +88,27 @@ export const emptyDraft: PlanDraft = {
   linkedOutcomeIds: [],
 };
 
-const slot = (kind: PlanKind, form: OutcomeId | PlanId) => `${kind}/${form}`;
+type DraftKind = PlanKind | "commitment";
+type FormId = OutcomeId | PlanId | `${OutcomeId}/${CommitmentId}`;
 
-export function keptPlanDraft(
+const slot = (kind: DraftKind, form: FormId) => `${kind}/${form}`;
+
+export function keptPlanDraft<Draft = Partial<PlanDraft>>(
   person: ActorId,
-  kind: PlanKind,
-  form: OutcomeId | PlanId,
-): Partial<PlanDraft> | undefined {
+  kind: DraftKind,
+  form: FormId,
+): Draft | undefined {
   const kept = projectDrafts(person).find(
     ({ projectSlot }) => projectSlot === slot(kind, form),
   );
   return kept && JSON.parse(kept.value);
 }
 
-export function keepPlanDraft(
+export function keepPlanDraft<Draft = Partial<PlanDraft>>(
   person: ActorId,
-  kind: PlanKind,
-  form: OutcomeId | PlanId,
-  draft?: Partial<PlanDraft>,
+  kind: DraftKind,
+  form: FormId,
+  draft?: Draft,
 ) {
   const projectSlot = slot(kind, form);
   keepProjectDraft(
@@ -114,32 +118,22 @@ export function keepPlanDraft(
   );
 }
 
+type PlanFilter = "withdrawn" | "linked";
 export type ShownPlans = { rows: Planned[]; etag: string };
 
-function nullWhenSuspended(error: unknown): null {
+export function nullWhenSuspended(error: unknown): null {
   if (isProblem(error, "planning-suspended")) return null;
   throw error;
 }
 
-async function readPlans(
-  kind: PlanKind,
-  home: OutcomeId,
-  withdrawn: boolean,
-  signal: AbortSignal,
-): Promise<ShownPlans> {
-  const read = (cursor?: string) =>
-    api.request(planKinds[kind].list, {
-      params: { id: home },
-      query: {
-        limit: 200,
-        cursor,
-        ...(withdrawn && { withdrawn: "true" as const }),
-      },
-      signal,
-    });
+export async function readAll<Row>(
+  read: (
+    cursor?: string,
+  ) => Promise<{ data: Row[]; etag: string; nextCursor: string | null }>,
+) {
   let page = await read();
   const { etag } = page;
-  const rows: Planned[] = [...page.data];
+  const rows = [...page.data];
   while (page.nextCursor) {
     page = await read(page.nextCursor);
     rows.push(...page.data);
@@ -147,18 +141,38 @@ async function readPlans(
   return { rows, etag };
 }
 
+async function readPlans(
+  kind: PlanKind,
+  home: OutcomeId,
+  filter: PlanFilter | undefined,
+  signal: AbortSignal,
+): Promise<ShownPlans> {
+  return readAll<Planned>((cursor) =>
+    api.request(planKinds[kind].list, {
+      params: { id: home },
+      query: {
+        limit: 200,
+        cursor,
+        ...(filter === "withdrawn" && { withdrawn: "true" as const }),
+        ...(filter === "linked" && { linked: "true" as const }),
+      },
+      signal,
+    }),
+  );
+}
+
 export const plansQuery = (
   person: ActorId,
   kind: PlanKind,
   home: OutcomeId,
-  withdrawn = false,
+  filter?: PlanFilter,
 ) =>
   queryOptions({
-    queryKey: [`${kind}s`, person, "list", home, withdrawn],
+    queryKey: [`${kind}s`, person, "list", home, filter ?? "own"],
     staleTime: 0,
     refetchOnWindowFocus: "always",
     queryFn: async ({ client, signal }) => {
-      const shown = await readPlans(kind, home, withdrawn, signal).catch(
+      const shown = await readPlans(kind, home, filter, signal).catch(
         nullWhenSuspended,
       );
       if (shown === null)

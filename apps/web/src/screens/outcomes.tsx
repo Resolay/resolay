@@ -1,7 +1,7 @@
 import {
   listOutcomeUpdatesRoute,
   type Outcome,
-  OutcomeState,
+  type OutcomeState,
   ProjectKey,
 } from "@resolay/schema";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
@@ -100,7 +100,12 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: teams } = useSuspenseQuery(projectsQuery);
   const query = useQuery({
-    ...outcomesQuery(me.id, search.team, search.state, search.archived),
+    ...outcomesQuery(
+      me.id,
+      search.team,
+      search.state === "all" ? undefined : search.state,
+      search.archived,
+    ),
     refetchOnWindowFocus: "always",
   });
   const navigate = useNavigate();
@@ -138,6 +143,7 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
     change({ q: undefined });
   };
   const shown = query.data ? visibleOutcomes(query.data, search) : undefined;
+  const searched = search.q?.trim();
   return (
     <div className="mx-auto max-w-6xl px-4 py-6">
       <header className="flex items-center gap-2">
@@ -203,10 +209,13 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
           label="State"
           value={search.state ?? ""}
           onChange={(event) =>
-            change({ state: OutcomeState.safeParse(event.target.value).data })
+            change({
+              state: outcomeSearch({ state: event.target.value }).state,
+            })
           }
         >
-          <option value="">All states</option>
+          <option value="">All unfinished</option>
+          <option value="all">All states</option>
           {Object.entries(stateLabels).map(([value, label]) => (
             <option key={value} value={value}>
               {label}
@@ -325,12 +334,18 @@ export function OutcomesScreen({ search }: { search: OutcomeSearch }) {
                 </table>
               </div>
             </>
-          ) : search.q?.normalize("NFKC").trim() && query.data?.length ? (
+          ) : query.data?.length ? (
             <EmptyState
-              title="No matching projects"
-              action={<Button onClick={clearSearch}>Clear search</Button>}
+              title={
+                searched ? "No matching projects" : "No unfinished projects"
+              }
+              action={
+                searched && <Button onClick={clearSearch}>Clear search</Button>
+              }
             >
-              No projects match "{search.q.trim()}".
+              {searched
+                ? `No ${search.state ? "" : "unfinished "}projects match "${searched}".`
+                : "Completed and canceled projects are not shown."}
             </EmptyState>
           ) : (
             <EmptyState

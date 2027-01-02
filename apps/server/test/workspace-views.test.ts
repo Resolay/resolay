@@ -184,6 +184,115 @@ test("a workspace view keeps the project grouping", async () => {
   expect(mine).toMatchObject({ display, personalDisplay });
 });
 
+const order = {
+  viewOrdering: "dateCreated",
+  orderByTimeInStatus: false,
+  orderByRecentlyFinished: false,
+  orderReversed: false,
+};
+
+test("one save changes a view and the saver's own choices together or not at all", async () => {
+  const w = await setUpWorkspace();
+  const owner = asReader(w, w.admin);
+  const reader = asReader(w, (await addUser(w, "reader")).credentials);
+  const { id, display } = view(await owner.create({ shared: true }), 201);
+  const read = async () => view(await owner.get(`${path}/${id}`));
+  const choose = async (personalDisplay: object, version = 1) =>
+    view(await owner.edit(id, { personalDisplay }, version));
+  await choose({ ...order, orderReversed: true, taskGrouping: "team" });
+  view(await reader.edit(id, { personalDisplay: order }));
+  const before = await choose({ taskGrouping: "priority" });
+  const body = {
+    filter: [is("priority", "1")],
+    display: { ...display, ...order },
+    personalDisplay: order,
+    saveTogether: true,
+  };
+
+  const unknown = [is("label", randomUUID())];
+  expect((await owner.edit(id, { ...body, filter: unknown })).status).toBe(400);
+  expect(await read()).toEqual(before);
+  await w.pool.query(`
+    CREATE FUNCTION refuse_write() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'refused'; END $$;
+    CREATE TRIGGER refuse_write BEFORE UPDATE ON saved_view
+      FOR EACH ROW EXECUTE FUNCTION refuse_write()`);
+  expect((await owner.edit(id, body)).status).toBe(500);
+  expect(await read()).toEqual(before);
+  await w.pool.query("DROP TRIGGER refuse_write ON saved_view");
+
+  const saved = view(await owner.edit(id, body));
+  expect(saved).toMatchObject({ filter: body.filter, version: 2 });
+  expect(saved.display).toMatchObject(order);
+  expect(saved.personalDisplay).toEqual({ taskGrouping: "priority" });
+  expect((await owner.edit(id, body)).status).toBe(412);
+  expect(await read()).toEqual(saved);
+  const others = view(await reader.get(`${path}/${id}`)).personalDisplay;
+  expect(others).toEqual(order);
+
+  const personalDisplay = { taskGrouping: "statusType" };
+  const removal = {
+    removeFields: ["priority"],
+    personalDisplay,
+    saveTogether: true,
+  };
+  expect(view(await owner.edit(id, removal, 2))).toMatchObject({
+    filter: [],
+    personalDisplay: {},
+    version: 3,
+  });
+});
+
+test("own choices beside other fields are refused unless the request asks to save them together", async () => {
+  const w = await setUpWorkspace();
+  const owner = asReader(w, w.admin);
+  const { id, display } = view(await owner.create(), 201);
+  const choice = { personalDisplay: { taskGrouping: "team" } };
+  const before = view(await owner.edit(id, choice));
+  for (const fields of [
+    { name: "Changed" },
+    { display: { ...display, ...order } },
+    { filter: [is("label", randomUUID())] },
+    { removeFields: [] },
+    { name: "Changed", saveTogether: false },
+  ])
+    for (const version of [1, 2])
+      for (const personalDisplay of [order, {}]) {
+        const body = { ...fields, personalDisplay };
+        expect((await owner.edit(id, body, version)).status).toBe(403);
+      }
+  expect(view(await owner.get(`${path}/${id}`))).toEqual(before);
+  const together = { saveTogether: true };
+  expect(view(await owner.edit(id, { ...choice, ...together }))).toEqual(
+    before,
+  );
+  const cleared = { display: { ...display, ...order }, ...together };
+  expect(view(await owner.edit(id, cleared)).personalDisplay).toEqual({});
+});
+
+test("a save of a view with own choices needs the right to both", async () => {
+  const w = await setUpWorkspace();
+  const owner = asReader(w, w.admin);
+  const scopes = ["read", "tasks:write"];
+  const key = asReader(w, await personalToken(w, w.admin, scopes));
+  const agent = asReader(w, await agentToken(w, await addAgent(w, "bot")));
+  const shared = view(await owner.create({ shared: true }), 201);
+  const agents = view(await agent.create(), 201);
+  const saved = { name: "Changed", personalDisplay: { taskGrouping: "team" } };
+  const body = { ...saved, saveTogether: true };
+  for (const [caller, { id }] of [
+    [key, shared],
+    [agent, shared],
+    [agent, agents],
+  ] as const) {
+    const before = (await caller.get(`${path}/${id}`)).body;
+    expect((await caller.edit(id, body)).status).toBe(403);
+    expect((await caller.get(`${path}/${id}`)).body).toEqual(before);
+  }
+  const own = view(await key.create(), 201);
+  expect(view(await key.edit(own.id, body))).toMatchObject(saved);
+});
+
 test("two readers see their own teams on read, edit, task pages and create replay", async () => {
   const w = await setUpWorkspace();
   const user = await addUser(w, "reader");

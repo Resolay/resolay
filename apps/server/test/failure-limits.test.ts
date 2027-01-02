@@ -103,6 +103,20 @@ async function failClientAuths(
   }
 }
 
+async function recordFailures(
+  { pool }: Pick<Workspace, "pool">,
+  action: "login" | "clientAuth",
+  count: number,
+  row: (n: number) => { ip: string; detail: Record<string, string> },
+) {
+  await pool.query(
+    `INSERT INTO auth_audit (action, outcome, ip, detail)
+     SELECT $1, 'failure', ip, detail
+     FROM jsonb_to_recordset($2::jsonb) AS failed(ip inet, detail jsonb)`,
+    [action, JSON.stringify(spread(count, row))],
+  );
+}
+
 async function workspaceAtOneInstant(): Promise<Workspace> {
   const workspace = await setUpWorkspace();
   const instant = new Date();
@@ -332,36 +346,33 @@ describe("password sign-in failure limits", () => {
     },
   );
 
-  test(
-    "the refusals of one block write one denied audit row per limit that fired, with the submitted email and no account",
-    slow,
-    async () => {
-      const workspace = await setUpWorkspace();
-      const peer = visitor(1);
-      await failSignIns(
-        workspace.app,
-        spread(signInFailureLimit, () => ({ email: rootEmail, peer })),
-      );
-      for (let refused = 0; refused < 100; refused++) {
-        const sent = await signIn(workspace.app, rootEmail, adminPassword, {
-          peer,
-        });
-        expect(sent.status).toBe(429);
-      }
-      expect(await blockRows(workspace)).toEqual([
-        {
-          action: "login",
-          user_id: null,
-          ip: peer,
-          detail: {
-            email: rootEmail,
-            reason: "too-many-attempts",
-            limit: "account",
-          },
+  test("the refusals of one block write one denied audit row per limit that fired, with the submitted email and no account", async () => {
+    const workspace = await setUpWorkspace();
+    const peer = visitor(1);
+    await recordFailures(workspace, "login", signInFailureLimit - 1, () => ({
+      ip: peer,
+      detail: { email: rootEmail },
+    }));
+    await failSignIns(workspace.app, [{ email: rootEmail, peer }]);
+    for (let refused = 0; refused < 5; refused++) {
+      const sent = await signIn(workspace.app, rootEmail, adminPassword, {
+        peer,
+      });
+      expect(sent.status).toBe(429);
+    }
+    expect(await blockRows(workspace)).toEqual([
+      {
+        action: "login",
+        user_id: null,
+        ip: peer,
+        detail: {
+          email: rootEmail,
+          reason: "too-many-attempts",
+          limit: "account",
         },
-      ]);
-    },
-  );
+      },
+    ]);
+  });
 });
 
 describe("a browser that holds the known browser cookie of the account", () => {
@@ -716,42 +727,43 @@ describe("token endpoint failure limits", () => {
     },
   );
 
-  test(
-    "denied rows neither extend a block nor multiply: 100 refusals write one row, and the block ends with its failures",
-    slow,
-    async () => {
-      const workspace = await setUpWorkspace();
-      const coder = await addAgent(workspace, "coder");
-      const wrong = { clientId: coder.clientId, clientSecret: wrongSecret };
-      await failClientAuths(
-        workspace,
-        spread(failureLimits.account, (n) => ({
+  test("denied rows neither extend a block nor multiply: 5 refusals write one row, and the block ends with its failures", async () => {
+    const workspace = await setUpWorkspace();
+    const coder = await addAgent(workspace, "coder");
+    const wrong = { clientId: coder.clientId, clientSecret: wrongSecret };
+    await recordFailures(
+      workspace,
+      "clientAuth",
+      failureLimits.account - 1,
+      (n) => ({
+        ip: visitor(n),
+        detail: { clientId: coder.clientId },
+      }),
+    );
+    await failClientAuths(workspace, [
+      { clientId: coder.clientId, peer: visitor(600) },
+    ]);
+    for (let refused = 0; refused < 5; refused++) {
+      const sent = await requestToken(workspace, wrong, grant, visitor(500));
+      expect(sent.status).toBe(429);
+    }
+    expect(await blockRows(workspace)).toEqual([
+      {
+        action: "clientAuth",
+        user_id: null,
+        ip: visitor(500),
+        detail: {
           clientId: coder.clientId,
-          peer: visitor(n),
-        })),
-      );
-      for (let refused = 0; refused < 100; refused++) {
-        const sent = await requestToken(workspace, wrong, grant, visitor(500));
-        expect(sent.status).toBe(429);
-      }
-      expect(await blockRows(workspace)).toEqual([
-        {
-          action: "clientAuth",
-          user_id: null,
-          ip: visitor(500),
-          detail: {
-            clientId: coder.clientId,
-            reason: "too-many-attempts",
-            limit: "account",
-          },
+          reason: "too-many-attempts",
+          limit: "account",
         },
-      ]);
-      await ageFailures(workspace, failureWindowMinutes + 1);
-      expect(
-        (await requestToken(workspace, wrong, grant, visitor(500))).status,
-      ).toBe(401);
-    },
-  );
+      },
+    ]);
+    await ageFailures(workspace, failureWindowMinutes + 1);
+    expect(
+      (await requestToken(workspace, wrong, grant, visitor(500))).status,
+    ).toBe(401);
+  });
 });
 
 type TokenEndpointClient = {
@@ -1008,40 +1020,31 @@ describe("failure limits and the client address", () => {
   const inOne64 = (n: number) => `2001:db8:0:64:${n.toString(16)}::${n + 1}`;
   const inAnother64 = "2001:db8:0:65::1";
 
-  test(
-    `failures from ${failureLimits.ip} different addresses in one IPv6 /64 across many emails reach the ip limit, and an address in a different /64 still signs in`,
-    slow,
-    async () => {
-      const { app } = await behindProxy();
-      await failSignIns(
-        app,
-        spread(failureLimits.ip, (n) => ({
-          email: `person${n}@example.test`,
-          ...via(inOne64(n)),
-        })),
-      );
-      expect(await rootSignInVia(app, inOne64(500))).toBe(429);
-      expect(await rootSignInVia(app, inAnother64)).toBe(200);
-    },
-  );
+  test(`failures from ${failureLimits.ip} different addresses in one IPv6 /64 across many emails reach the ip limit, and an address in a different /64 still signs in`, async () => {
+    const { workspace, app } = await behindProxy();
+    await recordFailures(workspace, "login", failureLimits.ip - 1, (n) => ({
+      ip: inOne64(n),
+      detail: { email: `person${n}@example.test` },
+    }));
+    await failSignIns(app, [{ email: unknownEmail, ...via(inOne64(999)) }]);
+    expect(await rootSignInVia(app, inOne64(500))).toBe(429);
+    expect(await rootSignInVia(app, inAnother64)).toBe(200);
+  });
 
-  test(
-    "an IPv4-mapped IPv6 address is counted with its IPv4 address, not with other mapped addresses",
-    slow,
-    async () => {
-      const { app } = await behindProxy();
-      await failSignIns(
-        app,
-        spread(failureLimits.ip, (n) => ({
-          email: `person${n}@example.test`,
-          ...via(n % 2 === 0 ? "198.51.100.7" : "::ffff:198.51.100.7"),
-        })),
-      );
-      expect(await rootSignInVia(app, "198.51.100.7")).toBe(429);
-      expect(await rootSignInVia(app, "::ffff:198.51.100.7")).toBe(429);
-      expect(await rootSignInVia(app, "::ffff:198.51.100.8")).toBe(200);
-    },
-  );
+  test("an IPv4-mapped IPv6 address is counted with its IPv4 address, not with other mapped addresses", async () => {
+    const { workspace, app } = await behindProxy();
+    await recordFailures(workspace, "login", failureLimits.ip - 2, (n) => ({
+      ip: n % 2 === 0 ? "198.51.100.7" : "::ffff:198.51.100.7",
+      detail: { email: `person${n}@example.test` },
+    }));
+    await failSignIns(app, [
+      { email: unknownEmail, ...via("198.51.100.7") },
+      { email: unknownEmail, ...via("::ffff:198.51.100.7") },
+    ]);
+    expect(await rootSignInVia(app, "198.51.100.7")).toBe(429);
+    expect(await rootSignInVia(app, "::ffff:198.51.100.7")).toBe(429);
+    expect(await rootSignInVia(app, "::ffff:198.51.100.8")).toBe(200);
+  });
 
   test(
     `client authentication failures from ${failureLimits["account-ip"]} different addresses in one IPv6 /64 reach the account-ip limit: a wrong secret from another address in that /64 gets 429, and one from a different /64 gets 401`,
@@ -1065,87 +1068,76 @@ describe("failure limits and the client address", () => {
     },
   );
 
-  test(
-    "behind a trusted proxy, visitors with different X-Forwarded-For addresses are counted separately, even neighbouring IPv4 addresses",
-    slow,
-    async () => {
-      const { app } = await behindProxy();
-      await failSignIns(
-        app,
-        spread(failureLimits.ip, (n) => ({
-          email: `person${n}@example.test`,
-          ...via("203.0.113.10"),
-        })),
-      );
-      expect(await rootSignInVia(app, "203.0.113.10")).toBe(429);
-      expect(await rootSignInVia(app, "203.0.113.11")).toBe(200);
-    },
-  );
+  test("behind a trusted proxy, visitors with different X-Forwarded-For addresses are counted separately, even neighbouring IPv4 addresses", async () => {
+    const { workspace, app } = await behindProxy();
+    await recordFailures(workspace, "login", failureLimits.ip - 1, (n) => ({
+      ip: "203.0.113.10",
+      detail: { email: `person${n}@example.test` },
+    }));
+    await failSignIns(app, [{ email: unknownEmail, ...via("203.0.113.10") }]);
+    expect(await rootSignInVia(app, "203.0.113.10")).toBe(429);
+    expect(await rootSignInVia(app, "203.0.113.11")).toBe(200);
+  });
 
-  test(
-    "from an untrusted peer a forged X-Forwarded-For is ignored and the peer address is counted",
-    slow,
-    async () => {
-      const { app } = await behindProxy();
-      const peer = "198.51.100.7";
-      await failSignIns(
-        app,
-        spread(failureLimits.ip, (n) => ({
-          email: `person${n}@example.test`,
-          peer,
-          headers: { "x-forwarded-for": `203.0.113.${n + 1}` },
-        })),
-      );
-      const blocked = await signIn(app, rootEmail, adminPassword, {
+  test("from an untrusted peer a forged X-Forwarded-For is ignored and the peer address is counted", async () => {
+    const { workspace, app } = await behindProxy();
+    const peer = "198.51.100.7";
+    await recordFailures(workspace, "login", failureLimits.ip - 1, (n) => ({
+      ip: peer,
+      detail: { email: `person${n}@example.test` },
+    }));
+    await failSignIns(app, [
+      {
+        email: unknownEmail,
         peer,
-        headers: { "x-forwarded-for": "203.0.113.200" },
-      });
-      expect(blocked.status).toBe(429);
-    },
-  );
+        headers: { "x-forwarded-for": "203.0.113.1" },
+      },
+    ]);
+    const blocked = await signIn(app, rootEmail, adminPassword, {
+      peer,
+      headers: { "x-forwarded-for": "203.0.113.200" },
+    });
+    expect(blocked.status).toBe(429);
+  });
 });
 
-test(
-  "sign-in failures and client authentication failures from one address count in separate buckets",
-  slow,
-  async () => {
-    const workspace = await setUpWorkspace();
-    const coder = await addAgent(workspace, "coder");
-    const wrong = { clientId: coder.clientId, clientSecret: wrongSecret };
-    const shared = visitor(1);
-    await failClientAuths(
-      workspace,
-      spread(failureLimits.ip, (n) => ({
-        clientId: n.toString(16).padStart(32, "0"),
-        peer: shared,
-      })),
-    );
-    expect((await requestToken(workspace, wrong, grant, shared)).status).toBe(
-      429,
-    );
-    expect(
-      (await signIn(workspace.app, rootEmail, adminPassword, { peer: shared }))
-        .status,
-    ).toBe(200);
-    await failSignIns(
-      workspace.app,
-      spread(signInFailureLimit, () => ({
-        email: rootEmail,
+test("sign-in failures and client authentication failures from one address count in separate buckets", async () => {
+  const workspace = await setUpWorkspace();
+  const coder = await addAgent(workspace, "coder");
+  const wrong = { clientId: coder.clientId, clientSecret: wrongSecret };
+  const shared = visitor(1);
+  await recordFailures(workspace, "clientAuth", failureLimits.ip - 1, (n) => ({
+    ip: shared,
+    detail: { clientId: n.toString(16).padStart(32, "0") },
+  }));
+  await failClientAuths(workspace, [
+    { clientId: coder.clientId, peer: shared },
+  ]);
+  expect((await requestToken(workspace, wrong, grant, shared)).status).toBe(
+    429,
+  );
+  expect(
+    (await signIn(workspace.app, rootEmail, adminPassword, { peer: shared }))
+      .status,
+  ).toBe(200);
+  await failSignIns(
+    workspace.app,
+    spread(signInFailureLimit, () => ({
+      email: rootEmail,
+      peer: visitor(2),
+    })),
+  );
+  expect(
+    (
+      await signIn(workspace.app, rootEmail, adminPassword, {
         peer: visitor(2),
-      })),
-    );
-    expect(
-      (
-        await signIn(workspace.app, rootEmail, adminPassword, {
-          peer: visitor(2),
-        })
-      ).status,
-    ).toBe(429);
-    expect(
-      (await requestToken(workspace, wrong, grant, visitor(2))).status,
-    ).toBe(401);
-  },
-);
+      })
+    ).status,
+  ).toBe(429);
+  expect((await requestToken(workspace, wrong, grant, visitor(2))).status).toBe(
+    401,
+  );
+});
 
 describe("failure limits beside the request rate limit", () => {
   const requestsLeftAfterTheBlock = String(

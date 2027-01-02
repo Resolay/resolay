@@ -19,8 +19,8 @@ import {
 export const initiativeUsage = `
   Everyone who can open the home project, now or later, sees an initiative's
   name, goal, owner and target date.
-  resolay initiative list --project ID [--withdrawn] [--limit N]
-                            [--cursor CURSOR]
+  resolay initiative list --project ID [--withdrawn] [--linked]
+                            [--limit N] [--cursor CURSOR]
   resolay initiative get ID
   resolay initiative create --project ID --idempotency-key KEY --if-match ETAG
                             < initiative.json
@@ -32,15 +32,19 @@ export const initiativeUsage = `
 function listInitiatives(args: string[]): Call {
   const { values } = argumentsOf({
     args,
-    options: { project: text, withdrawn: flag, ...paging },
+    options: { project: text, withdrawn: flag, linked: flag, ...paging },
   });
-  const { project: id, withdrawn = false, ...given } = values;
+  const { project: id, withdrawn, linked, ...given } = values;
   const params = checked(listInitiativesRoute.request.params, { id });
   const query = checked(listInitiativesRoute.request.query, given);
   return (client) =>
     client.request(listInitiativesRoute, {
       params,
-      query: { ...query, withdrawn: withdrawn ? "true" : "false" },
+      query: {
+        ...query,
+        withdrawn: withdrawn ? "true" : "false",
+        linked: linked ? "true" : "false",
+      },
     });
 }
 

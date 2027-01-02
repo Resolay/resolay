@@ -1,4 +1,5 @@
 import {
+  archiveOutcomeRoute,
   CreateInitiative,
   createInitiativeRoute,
   createMilestoneRoute,
@@ -13,6 +14,7 @@ import {
   listMilestoneTasksRoute,
   listStatusesRoute,
   meRoute,
+  type OutcomeId,
   type ProblemSlug,
   problemCatalog,
   problemType,
@@ -20,16 +22,17 @@ import {
   type RequiredWorkTask,
   removeProjectMemberRoute,
   saveInitiativeOutcomeRoute,
+  setProjectMemberRoute,
   type UpdateInitiative,
   updateInitiativeRoute,
   updateTaskRoute,
   visibleWorkNotice,
 } from "@resolay/schema";
 import { idempotencyKey } from "@resolay/sdk";
-import { answered } from "./api.ts";
+import { answered, returnToWindow, stopFollowingChanges } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
-import { workspace } from "./people.ts";
+import { newReader, workspace } from "./people.ts";
 import { openSignedIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, type Route, test } from "./test.ts";
 
@@ -49,7 +52,7 @@ async function projectWithTasks() {
     });
   const tasks = [await add("Sign up"), await add("Send mail")] as const;
   const me = await api.request(meRoute);
-  return { api, me, project, tasks, path: `/project/${project.id}` };
+  return { api, me, team, project, tasks, path: `/project/${project.id}` };
 }
 
 type Fixture = Awaited<ReturnType<typeof projectWithTasks>>;
@@ -129,7 +132,9 @@ async function openPlanning(page: Page, { project }: Fixture) {
     if (request.method() === "GET") {
       const { searchParams } = new URL(request.url());
       const withdrawn = searchParams.get("withdrawn") === "true";
-      const data = saved.filter((item) => item.withdrawn === withdrawn);
+      const data = searchParams.has("linked")
+        ? []
+        : saved.filter((item) => item.withdrawn === withdrawn);
       return route.fulfill({
         json: { data, nextCursor: null, etag: etag() },
       });
@@ -322,6 +327,11 @@ test("does not deny an earlier save after an edit", async ({ page }) => {
   await save(page).click();
   await expect(alert.getByRole("listitem")).toHaveText(["Open the pilot"]);
   await expect(alert).not.toContainText("was not saved");
+  await page.reload();
+  await section(page)
+    .getByRole("button", { name: "Create initiative" })
+    .click();
+  await expect(alert).toContainText("Your earlier save may be in this list");
   expect(planning.saved).toHaveLength(1);
 });
 
@@ -817,6 +827,235 @@ test("links a project, requires its task and unlinks it", async ({ page }) => {
   expect(asked).toEqual([expect.stringContaining("need review")]);
   await link(page, project.name);
   await expect(count(page, "Needs review 0")).toBeVisible();
+});
+
+async function linkInitiative({ api, id }: Linkable, outcomeId: OutcomeId) {
+  const params = { id, outcomeId };
+  const { etag } = await api.request(getInitiativeOutcomeRoute, { params });
+  await api.request(saveInitiativeOutcomeRoute, {
+    params,
+    headers: { "idempotency-key": idempotencyKey(), "if-match": etag },
+    body: { linked: true },
+  });
+}
+
+type Linkable = Pick<Awaited<ReturnType<typeof savedInitiative>>, "api" | "id">;
+
+async function linkedElsewhere() {
+  const fixture = await savedInitiative();
+  const { api } = fixture;
+  const team = await api.request(createProjectRoute, {
+    body: { key: `L${uniqueSuffix().toUpperCase()}`, name: "Outreach" },
+  });
+  const { project, task } = await secondProject(fixture, team.id);
+  const reader = await newReader(api, team);
+  await linkInitiative(fixture, project.id);
+  return { ...fixture, linked: project, linkedTask: task, reader };
+}
+
+test("opens an initiative from a linked project, unless its first project is hidden", async ({
+  page,
+}) => {
+  const { api, project, linked, reader } = await linkedElsewhere();
+  let fails = true;
+  await page.route(/\/initiatives\?.*linked=true/, (route) =>
+    fails ? refuse(route, "not-found") : route.fallback(),
+  );
+  await openSignedIn(page, api, `/project/${project.id}`);
+  const title = section(page).getByRole("link", { name: "Open the pilot" });
+  await expect(section(page).getByRole("alert")).toContainText(
+    "Initiatives that start in other projects could not load.",
+  );
+  await expect(title).toBeVisible();
+  fails = false;
+  await page.goto(`/project/${linked.id}`);
+  await expect(section(page)).toContainText("Starts in Customer portal");
+  await expect(
+    section(page).getByRole("link", { name: "Customer portal" }).locator("bdi"),
+  ).toBeVisible();
+  await title.press("Enter");
+  await expect(
+    page.getByRole("heading", { name: "Open the pilot" }),
+  ).toBeVisible();
+
+  await openSignedIn(page, reader.api, `/project/${linked.id}`);
+  await expect(section(page)).toContainText("No initiatives yet.");
+  await expect(title).toHaveCount(0);
+});
+
+const projectLists = /\/api\/v1\/outcomes\?/;
+const linkedLists = /\/initiatives\?.*linked=true/;
+
+for (const [state, reread] of [
+  ["active", "answers"],
+  ["archived", "answers"],
+  ["archived", "gets a 503"],
+  ["archived", "loses the network"],
+] as const)
+  test(`drops a linked initiative at once when its ${state} first project is refused and the next read ${reread}`, async ({
+    page,
+  }) => {
+    const { api, team, project, linked, reader } = await linkedElsewhere();
+    const other = await savedInitiative();
+    await linkInitiative(other, linked.id);
+    const actorId = reader.user.id;
+    for (const { key } of [team, other.team])
+      await api.request(setProjectMemberRoute, {
+        params: { key, actorId },
+        body: { role: "member" },
+      });
+    if (state === "archived")
+      await api.request(archiveOutcomeRoute, { params: { id: project.id } });
+    const released = Promise.withResolvers<void>();
+    let lost = false;
+    const answer = async (route: Route) => {
+      if (!lost || reread === "answers") return route.fallback();
+      if (reread === "gets a 503") return route.fulfill({ status: 503 });
+      return route.abort();
+    };
+    await page.route(projectLists, answer);
+    await page.route(linkedLists, async (route) => {
+      if (lost) await released.promise;
+      return answer(route);
+    });
+    const readAlone: string[] = [];
+    page.on("request", (request) => {
+      const { pathname } = new URL(request.url());
+      if (/\/outcomes\/[^/]+$/.test(pathname)) readAlone.push(pathname);
+    });
+    const readProjects = async () => {
+      const listed = answered(page, "GET", /\/api\/v1\/outcomes$/);
+      await section(page)
+        .getByRole("button", { name: "Create initiative" })
+        .press("Enter");
+      await expect(
+        dialogOf(page).getByRole("checkbox", { name: "Write copy" }),
+      ).toBeVisible();
+      await listed;
+      await page.keyboard.press("Escape");
+    };
+    await stopFollowingChanges(page);
+    await openSignedIn(page, reader.api, `/project/${linked.id}`);
+    const titles = section(page).getByRole("link", { name: "Open the pilot" });
+    const origins = section(page).getByRole("link", {
+      name: "Customer portal",
+    });
+    await expect(titles).toHaveCount(2);
+    await expect(origins).toHaveCount(2);
+    await readProjects();
+    const alone = (id: string) =>
+      readAlone.some((path) => path.endsWith(`/${id}`));
+    expect(alone(project.id)).toBe(state === "archived");
+    expect(alone(other.project.id)).toBe(false);
+
+    await api.request(removeProjectMemberRoute, {
+      params: { key: team.key, actorId },
+    });
+    lost = true;
+    await (state === "archived" ? returnToWindow(page) : readProjects());
+    await expect(titles).toHaveCount(1);
+    await expect(titles).toHaveAttribute("href", `/initiative/${other.id}`);
+    released.resolve();
+    const alert = section(page).getByRole("alert");
+    if (reread === "answers") {
+      await expect(origins).toHaveCount(1);
+      await expect(titles).toHaveCount(1);
+      await expect(alert).toHaveCount(0);
+      return;
+    }
+    await expect(alert).toContainText(
+      reread === "gets a 503"
+        ? "Initiatives that start in other projects could not load."
+        : "Project names could not load.",
+    );
+    await expect(titles).toHaveCount(reread === "gets a 503" ? 0 : 1);
+    lost = false;
+    await returnToWindow(page);
+    await expect(origins).toHaveCount(1);
+    await expect(titles).toHaveAttribute("href", `/initiative/${other.id}`);
+    await expect(alert).toHaveCount(0);
+  });
+
+test("says that an initiative starts elsewhere while the projects cannot load", async ({
+  page,
+}) => {
+  const { api, project, linked, linkedTask, read } = await linkedElsewhere();
+  const params = { id: linked.id };
+  const { etag } = await api.request(listMilestonesRoute, { params });
+  await api.request(createMilestoneRoute, {
+    params,
+    headers: { "idempotency-key": idempotencyKey(), "if-match": etag },
+    body: { name: "Pilot", targetOn: "2031-03-31", taskIds: [linkedTask.id] },
+  });
+  const own = { name: "Old plan", homeOutcomeId: linked.id, withdrawn: true };
+  const withdrawn = { ...(await read()), ...own };
+  await page.route(/\/initiatives\?.*withdrawn=true/, (route) =>
+    route.fulfill({
+      json: { data: [withdrawn], nextCursor: null, etag: '"set.1"' },
+    }),
+  );
+  let fails = true;
+  let readsAlone = 0;
+  await page.route(projectLists, (route) =>
+    fails ? refuse(route, "rate-limited") : route.fallback(),
+  );
+  page.on("request", (request) => {
+    if (request.url().includes(`/outcomes/${project.id}`)) readsAlone += 1;
+  });
+  await stopFollowingChanges(page);
+  await openSignedIn(page, api, `/project/${linked.id}`);
+  const alert = section(page).getByRole("alert");
+  await expect(alert).toContainText("Project names could not load.");
+  await expect(
+    section(page).getByRole("link", { name: "Open the pilot" }),
+  ).toBeVisible();
+  await expect(
+    section(page).getByRole("link", { name: "another project" }),
+  ).toHaveAttribute("href", `/project/${project.id}`);
+  await section(page).getByText("Withdrawn initiatives (1)").press("Enter");
+  for (const name of ["Old plan", "Pilot"])
+    await expect(page.getByRole("link", { name, exact: true })).toBeVisible();
+  await expect(page.getByText("Project names could not load.")).toHaveCount(1);
+  fails = false;
+  await alert.getByRole("button", { name: "Try again" }).press("Enter");
+  await expect(section(page)).toContainText("Starts in Customer portal");
+  await expect(alert).toHaveCount(0);
+  expect(readsAlone).toBe(0);
+});
+
+test("reads both lists again after neither could load", async ({ page }) => {
+  const { api, linked, read } = await linkedElsewhere();
+  const own = { homeOutcomeId: linked.id, withdrawn: true };
+  const withdrawn = { ...(await read()), ...own };
+  const linkedRefused = Promise.withResolvers<void>();
+  const ownRead = Promise.withResolvers<void>();
+  let fails = true;
+  await page.route(/\/initiatives\?/, async (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    if (query.has("withdrawn")) {
+      await linkedRefused.promise;
+      return route.fulfill({
+        json: { data: [withdrawn], nextCursor: null, etag: '"set.1"' },
+      });
+    }
+    if (!fails) return route.fallback();
+    if (!query.has("linked")) await ownRead.promise;
+    await refuse(route, "not-found");
+    if (query.has("linked")) linkedRefused.resolve();
+  });
+  await stopFollowingChanges(page);
+  await openSignedIn(page, api, `/project/${linked.id}`);
+  const alert = section(page).getByRole("alert");
+  await expect(
+    section(page).getByText("Withdrawn initiatives (1)"),
+  ).toBeVisible();
+  await expect(alert).toHaveCount(0);
+  ownRead.resolve();
+  await expect(alert).toContainText("Initiatives could not load.");
+  fails = false;
+  await alert.getByRole("button", { name: "Try again" }).press("Enter");
+  await expect(section(page)).toContainText("Starts in Customer portal");
+  await expect(alert).toHaveCount(0);
 });
 
 test("saves a link change once, and not at all after a change", async ({

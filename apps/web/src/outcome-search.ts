@@ -10,7 +10,7 @@ import {
 export type OutcomeSort = "target" | "name";
 export type OutcomeSearch = {
   team?: ProjectKey | undefined;
-  state?: OutcomeState | undefined;
+  state?: OutcomeState | "all" | undefined;
   archived?: boolean | undefined;
   q?: string | undefined;
   sort?: OutcomeSort | undefined;
@@ -18,7 +18,10 @@ export type OutcomeSearch = {
 
 export function outcomeSearch(search: Record<string, unknown>): OutcomeSearch {
   const team = ProjectKey.safeParse(search.team).data;
-  const state = OutcomeState.safeParse(search.state).data;
+  const state =
+    search.state === "all"
+      ? search.state
+      : OutcomeState.safeParse(search.state).data;
   const q = typeof search.q === "string" && search.q ? search.q : undefined;
   const sort =
     search.sort === "target" || search.sort === "name"
@@ -39,15 +42,15 @@ const fold = (text: string) => text.normalize("NFKC").toLowerCase();
 
 export function visibleOutcomes(
   outcomes: readonly Outcome[],
-  { q, sort }: Pick<OutcomeSearch, "q" | "sort">,
+  { state, q, sort }: Pick<OutcomeSearch, "state" | "q" | "sort">,
 ): Outcome[] {
   const words = q ? fold(q).split(/\s+/).filter(Boolean) : [];
-  const filtered = words.length
-    ? outcomes.filter((item) => {
-        const name = fold(item.name);
-        return words.every((word) => name.includes(word));
-      })
-    : [...outcomes];
+  const filtered = outcomes.filter((item) => {
+    if (!state && (item.state === "completed" || item.state === "canceled"))
+      return false;
+    const name = fold(item.name);
+    return words.every((word) => name.includes(word));
+  });
   if (!sort) return filtered;
   const byName = (a: Outcome, b: Outcome) =>
     a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) ||

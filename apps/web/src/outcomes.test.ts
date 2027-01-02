@@ -1,3 +1,4 @@
+import { OutcomeState } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
 import { sampleOutcome } from "./outcome-fixture.ts";
 import {
@@ -23,7 +24,10 @@ describe("outcomeSearch", () => {
       q: "failover",
       sort: "target",
     });
-    expect(outcomeSearch({ sort: "invalid", q: "" })).toEqual({});
+    expect(outcomeSearch({ state: "all" })).toEqual({ state: "all" });
+    expect(outcomeSearch({ state: "done", sort: "invalid", q: "" })).toEqual(
+      {},
+    );
   });
 });
 
@@ -46,6 +50,17 @@ describe("visibleOutcomes", () => {
         (item) => item.name,
       ),
     ).toEqual(["請求書カットオーバー API2"]);
+  });
+
+  test("hides completed and canceled projects only while no state is chosen", () => {
+    const states = OutcomeState.options.map((state) => ({
+      ...sampleOutcome(state),
+      state,
+    }));
+    const shown = (state?: "all") =>
+      visibleOutcomes(states, { state }).map((item) => item.name);
+    expect(shown()).toEqual(["backlog", "planned", "started", "paused"]);
+    expect(shown("all")).toEqual(OutcomeState.options);
   });
 
   test("orders by target date with missing target dates last", () => {

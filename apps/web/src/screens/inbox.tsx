@@ -1358,7 +1358,7 @@ export function useOpenedNotification(
   const { opened, __TSR_key: entry } = useLocation().state;
   const { id, tab = "priority", showSnoozed } = opened ?? {};
   const { data = [] } = useQuery({ ...inboxQuery, enabled: !!opened });
-  const item = data.find(({ task }) => task.id === taskId);
+  const item = id ? data.find(({ task }) => task.id === taskId) : undefined;
   const visible = data.filter(
     (each) =>
       (each.inboxTab ?? tab) === tab &&
@@ -1392,6 +1392,20 @@ export function useOpenedNotification(
   const inbox = useInboxChanges(({ done }, focusStayed) => {
     if (!id || !here() || done.startsWith("Unsnoozed ")) return;
     return go(neighbors[1], focusStayed);
+  });
+  const held = useRef(false);
+  const wasSaving = useRef(false);
+  useEffect(() => {
+    const lost = snoozing || held.current || wasSaving.current;
+    wasSaving.current = inbox.pending;
+    if (item || inbox.pending || !lost) return;
+    held.current = false;
+    setSnoozing(false);
+    from.current = null;
+    if (document.activeElement !== document.body) return;
+    const { scrollX, scrollY } = window;
+    focusPageHeading();
+    window.scrollTo(scrollX, scrollY);
   });
   useKeyDown((event) => {
     const command =
@@ -1449,6 +1463,9 @@ export function useOpenedNotification(
   const actions = item && id && (
     <>
       <fieldset
+        ref={(buttons) => () => {
+          held.current = !!buttons?.contains(document.activeElement);
+        }}
         aria-label={narrow ? "Inbox navigation" : "Notification actions"}
         className={`flex gap-1 any-pointer-coarse:[&_a]:h-11 any-pointer-coarse:[&_button]:h-11 ${narrow ? "items-center any-pointer-coarse:[&_button]:min-w-11" : "flex-wrap"}`}
         disabled={inbox.pending}

@@ -17,6 +17,7 @@ jobs:
     permissions:
       contents: read
       packages: read
+      pull-requests: read
 
   formal:
     uses: ./.github/workflows/formal.yml
