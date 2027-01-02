@@ -50,7 +50,7 @@ When the work in a Project relies on a promise of another Team, write down what 
 
 On the Project page, under **Commitments**, choose **Write commitment** and write the text in Markdown. The open commitments are listed there, newest first. To end one, choose **Settle** on it and write how it ended and why. It then moves to **Settled commitments**, with both texts. In an archived Project you can only read them.
 
-If the form says that it is unclear whether your text was saved, save again without changing it. It is not saved twice. If you change it first, look for your earlier save before you save again. If someone else added a commitment in the meantime, the form shows the current ones and keeps your draft. If someone else settled the commitment first, your text is not saved, and **Show your unsaved text** under **Settled commitments** opens it again. The draft stays in this browser tab until you save it, discard it or sign out.
+If the form says that it is unclear whether your text was saved, save again without changing it. It is not saved twice. If you change it first, look for your earlier save before you save again. If someone else added a commitment in the meantime, the form shows the current ones and keeps your draft. If someone else settled the commitment first, your text is not saved, and **Show your unsaved text** under **Settled commitments** opens it again. The draft stays in this browser tab until you save it, discard it or sign out, or until the Project can no longer be found.
 
 You can also work with commitments through the [CLI](../cli.md), the [API](../api.md#commitments) or an [agent](../mcp.md#commitments).
 
