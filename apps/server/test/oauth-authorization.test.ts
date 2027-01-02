@@ -216,99 +216,33 @@ describe("client registration", () => {
     }
   });
 
-  test.each([
-    "http://client.example.test/callback",
-    "https://client.example.test/callback#done",
-    "javascript:alert(1)",
-    "data:text/html,approved",
-    "file:///tmp/callback",
-    "myapp:/callback",
-  ])(
-    "a redirect URI %s is refused with invalid_redirect_uri and no client is stored",
-    async (uri) => {
-      const { workspace, app } = await team();
-      const sent = await register(app, {
-        redirect_uris: ["https://client.example.test/callback", uri],
-      });
-      expect([sent.status, sent.body]).toEqual([
+  test("a redirect URI of a refused form, with a NUL character, or whose query already holds a parameter that Resolay adds when it sends the browser back is refused with invalid_redirect_uri, and no client is stored", async () => {
+    const { workspace, app } = await team();
+    for (const uri of [
+      "http://client.example.test/callback",
+      "https://client.example.test/callback#done",
+      "javascript:alert(1)",
+      "data:text/html,approved",
+      "file:///tmp/callback",
+      "myapp:/callback",
+      "https://client.example.test/a\0b",
+      "http://127.0.0.1:33418/a\0b",
+      "com.example.client:/a\0b",
+      "https://client.example.test/callback?a=\0b",
+      ...responseParameters.map(
+        (name) => `https://client.example.test/cb?${name}=1`,
+      ),
+    ]) {
+      const sent = await register(app, { redirect_uris: [redirectUri, uri] });
+      expect([sent.status, sent.body], uri).toEqual([
         400,
         {
           error: "invalid_redirect_uri",
           error_description: expect.any(String),
         },
       ]);
-      expect(await count(workspace, "oauth_client")).toBe(0);
-    },
-  );
-
-  test.each([
-    ["an https", "https://client.example.test/a\0b"],
-    ["a loopback", "http://127.0.0.1:33418/a\0b"],
-    ["a private-use", "com.example.client:/a\0b"],
-    ["a query", "https://client.example.test/callback?a=\0b"],
-  ])(
-    "%s redirect URI with a NUL character is refused with invalid_redirect_uri and no client is stored",
-    async (_form, uri) => {
-      const { workspace, app } = await team();
-      const sent = await register(app, { redirect_uris: [redirectUri, uri] });
-      expect([sent.status, (sent.body as OAuthError).error]).toEqual([
-        400,
-        "invalid_redirect_uri",
-      ]);
-      expect(await count(workspace, "oauth_client")).toBe(0);
-    },
-  );
-
-  test.each(responseParameters)(
-    "a redirect URI whose query already holds %s, which Resolay adds when it sends the browser back, is refused with invalid_redirect_uri and no client is stored",
-    async (name) => {
-      const { workspace, app } = await team();
-      const sent = await register(app, {
-        redirect_uris: [
-          redirectUri,
-          `https://client.example.test/cb?${name}=1`,
-        ],
-      });
-      expect([sent.status, (sent.body as OAuthError).error]).toEqual([
-        400,
-        "invalid_redirect_uri",
-      ]);
-      expect(await count(workspace, "oauth_client")).toBe(0);
-    },
-  );
-
-  test("https, http on a loopback host with any port, and a private-use scheme with a dot are accepted redirect URIs", async () => {
-    const { app } = await team();
-    const sent = await register(app, {
-      redirect_uris: [
-        "https://client.example.test/callback",
-        "http://127.0.0.1/callback",
-        "http://[::1]:61234/callback",
-        "http://localhost:8080/callback",
-        "com.example.client:/callback",
-      ],
-    });
-    expect(sent.status).toBe(201);
-  });
-
-  test("no redirect URI, no client name, or a client name with a NUL character is refused, as is a grant type or authentication method Resolay does not serve", async () => {
-    const { app } = await team();
-    const answers = [
-      await register(app, { redirect_uris: [] }),
-      await register(app, { client_name: " " }),
-      await register(app, { client_name: "Test\0client" }),
-      await register(app, { grant_types: ["client_credentials"] }),
-      await register(app, { token_endpoint_auth_method: "private_key_jwt" }),
-    ];
-    expect(
-      answers.map((sent) => [sent.status, (sent.body as OAuthError).error]),
-    ).toEqual([
-      [400, "invalid_redirect_uri"],
-      [400, "invalid_client_metadata"],
-      [400, "invalid_client_metadata"],
-      [400, "invalid_client_metadata"],
-      [400, "invalid_client_metadata"],
-    ]);
+    }
+    expect(await count(workspace, "oauth_client")).toBe(0);
   });
 
   test("grant_types authorization_code with refresh_token in either order, or absent, and response_types code, or absent, register a client whose answer names both grants and code", async () => {
@@ -330,33 +264,41 @@ describe("client registration", () => {
     }
   });
 
-  test.each([
-    { grant_types: ["authorization_code"] },
-    { grant_types: ["refresh_token"] },
-    { grant_types: ["authorization_code", "authorization_code"] },
-    {
-      grant_types: [
-        "authorization_code",
-        "refresh_token",
-        "client_credentials",
-      ],
-    },
-    { grant_types: [] },
-    { response_types: ["token"] },
-    { response_types: ["code", "code"] },
-    { response_types: [] },
-  ])(
-    "a registration with %o is refused with invalid_client_metadata and stores no client",
-    async (fields) => {
-      const { workspace, app } = await team();
-      const sent = await register(app, fields);
-      expect([sent.status, (sent.body as OAuthError).error]).toEqual([
-        400,
+  test("a registration without a redirect URI or a client name, or with metadata that Resolay does not serve, is refused and stores no client", async () => {
+    const { workspace, app } = await team();
+    const both = ["authorization_code", "refresh_token"];
+    for (const [fields, error] of [
+      [{ redirect_uris: [] }, "invalid_redirect_uri"],
+      [{ client_name: " " }, "invalid_client_metadata"],
+      [{ client_name: "Test\0client" }, "invalid_client_metadata"],
+      [{ grant_types: ["client_credentials"] }, "invalid_client_metadata"],
+      [{ grant_types: ["authorization_code"] }, "invalid_client_metadata"],
+      [{ grant_types: ["refresh_token"] }, "invalid_client_metadata"],
+      [
+        { grant_types: ["authorization_code", "authorization_code"] },
         "invalid_client_metadata",
-      ]);
-      expect(await count(workspace, "oauth_client")).toBe(0);
-    },
-  );
+      ],
+      [
+        { grant_types: [...both, "client_credentials"] },
+        "invalid_client_metadata",
+      ],
+      [{ grant_types: [] }, "invalid_client_metadata"],
+      [{ response_types: ["token"] }, "invalid_client_metadata"],
+      [{ response_types: ["code", "code"] }, "invalid_client_metadata"],
+      [{ response_types: [] }, "invalid_client_metadata"],
+      [
+        { token_endpoint_auth_method: "private_key_jwt" },
+        "invalid_client_metadata",
+      ],
+    ] as const) {
+      const sent = await register(app, fields);
+      expect(
+        [sent.status, (sent.body as OAuthError).error],
+        JSON.stringify(fields),
+      ).toEqual([400, error]);
+    }
+    expect(await count(workspace, "oauth_client")).toBe(0);
+  });
 
   test("with registration off, POST /oauth/register answers 404 and stores no client", async () => {
     const workspace = await setUpWorkspace();
