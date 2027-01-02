@@ -115,7 +115,7 @@ To check your commits with `main` merged into them, run `git fetch origin main` 
 
 To review new duration estimates for [the browser reporter](apps/web/scripts/shard.ts) and [the Vitest sequencer](vitest.config.ts), run `gh run list --workflow ci.yml --event pull_request --status success --limit 10 --json databaseId --jq '.[].databaseId' | xargs -I '{}' gh run view '{}' --log | node scripts/shard-weights.ts`. The output gives seconds per browser case and per server file.
 
-[Steadiness](.github/workflows/steadiness.yml) repeats browser, unit, and server tests at normal speed and with fewer CPUs, with a fresh instance for each first-run round. It runs nightly at 18:00 UTC, and the Actions tab lets you choose the round count and optionally narrow the run by file path. The summary lists failures, and the report artifact includes counts for every test.
+[Steadiness](.github/workflows/steadiness.yml) repeats browser, unit, and server tests at normal speed and with fewer CPUs, with a fresh instance for each first-run round. It runs nightly at 00:17 UTC, and the Actions tab lets you choose the round count and optionally narrow the run by file path. The summary lists failures, and the report artifact includes counts for every test.
 
 `pnpm preflight` exits with 0 when every selected check ran and passed, 1 when a check failed, 2 on a usage error, and 3 when nothing failed but a selected check did not run. It also selects checks that run only in the full checks.
 
