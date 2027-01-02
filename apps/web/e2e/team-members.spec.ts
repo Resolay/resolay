@@ -15,7 +15,7 @@ import {
   updateTeamRoute,
   updateUserRoute,
 } from "@resolay/schema";
-import { returnToWindow } from "./api.ts";
+import { returnToWindow, watchReads } from "./api.ts";
 import { expectFocusOn } from "./focus.ts";
 import { admin, uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
@@ -430,24 +430,28 @@ test("the role control keeps the focus, or hands it on, when another manager cha
   if (!viewer || !second || !third) throw new Error("Expected four members");
   await setRole(viewer.user.id, "admin");
   await page.clock.install();
+  const reads = watchReads(page, (request) =>
+    request.url().includes("/api/v1/projects"),
+  );
   await openSignedIn(page, viewer.api, path);
   const { section, person } = memberFields(page);
   const roleOf = ({ displayName }: { displayName: string }) =>
     section.getByLabel(`Role of ${displayName}`);
-  const readAgain = async () => {
+  const readAfter = async (write: () => Promise<unknown>) => {
+    await reads.settled();
+    await write();
     await page.clock.fastForward(31_000);
     await returnToWindow(page);
   };
-  const remove = async ({ id }: { id: ActorId }) => {
-    await api.request(removeProjectMemberRoute, {
-      params: { key: team.key, actorId: id },
-    });
-    await readAgain();
-  };
+  const remove = ({ id }: { id: ActorId }) =>
+    readAfter(() =>
+      api.request(removeProjectMemberRoute, {
+        params: { key: team.key, actorId: id },
+      }),
+    );
 
   await roleOf(second).focus();
-  await setRole(second.id, "admin");
-  await readAgain();
+  await readAfter(() => setRole(second.id, "admin"));
   await expect(roleOf(second)).toHaveValue("admin");
   await expectFocusOn(roleOf(second));
   await remove(second);
@@ -455,8 +459,7 @@ test("the role control keeps the focus, or hands it on, when another manager cha
   await remove(third);
   await expectFocusOn(roleOf(viewer.user));
 
-  await setRole(second.id, "member");
-  await readAgain();
+  await readAfter(() => setRole(second.id, "member"));
   await roleOf(second).focus();
   await person.focus();
   await remove(second);
@@ -464,8 +467,7 @@ test("the role control keeps the focus, or hands it on, when another manager cha
   await expectFocusOn(person);
 
   await roleOf(viewer.user).focus();
-  await setRole(viewer.user.id, "member");
-  await readAgain();
+  await readAfter(() => setRole(viewer.user.id, "member"));
   await expectFocusOn(
     page.getByRole("main").getByRole("heading", { name: "Members", level: 1 }),
   );

@@ -289,22 +289,16 @@ const workspaceRoleLabels = {
   admin: "Workspace admin",
 };
 
-function keepRoleFocus(select: HTMLSelectElement | null) {
-  if (!select) return;
-  return () => {
-    if (select !== document.activeElement) return;
-    const roles = [...(select.closest("ul")?.querySelectorAll("select") ?? [])];
-    const index = roles.indexOf(select);
-    const nearby = roles
-      .slice(index + 1)
-      .concat(roles.slice(0, index).reverse());
-    whenNothingHasFocus(() => {
-      const next = nearby.find((each) => each.isConnected);
-      if (next) next.focus({ preventScroll: true });
-      else focusPageHeading();
-    });
-  };
-}
+const keepRoleFocus = (select: HTMLSelectElement | null) => () => {
+  if (!select || select !== document.activeElement) return;
+  const roles = [...(select.closest("ul")?.querySelectorAll("select") ?? [])];
+  roles.push(...roles.splice(0, roles.indexOf(select)).reverse());
+  whenNothingHasFocus(() => {
+    const next = roles.find((each) => each.isConnected);
+    if (next) next.focus({ preventScroll: true });
+    else focusPageHeading();
+  });
+};
 
 function Members({ project }: { project: Project }) {
   const { data: members } = useSuspenseQuery(membersQuery(project.key));
