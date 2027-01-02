@@ -51,28 +51,34 @@ export function hostOf(url: URL): string {
   return url.hostname.replace(/^\[|\]$/g, "");
 }
 
+export function listEntries(value: string | undefined): string[] {
+  return (value ?? "")
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry !== "");
+}
+
+export function addNetwork(networks: BlockList, entry: string): boolean {
+  const [address = "", prefix, ...extra] = entry.split("/");
+  const version = isIP(address);
+  const maxBits = version === 4 ? 32 : 128;
+  const bits = prefix ?? `${maxBits}`;
+  const valid =
+    version !== 0 &&
+    extra.length === 0 &&
+    /^\d+$/.test(bits) &&
+    Number(bits) <= maxBits;
+  if (valid) networks.addSubnet(address, Number(bits), family(address));
+  return valid;
+}
+
 export function parseEgressAllow(value: string | undefined): EgressAllowList {
   const addresses = new BlockList();
   const hostnames = new Set<string>();
   const suffixes: string[] = [];
-  const entries = (value ?? "")
-    .split(",")
-    .map((entry) => entry.trim())
-    .filter((entry) => entry !== "");
-  for (const entry of entries) {
-    const [network = "", prefix, ...extra] = entry.split("/");
-    const ipVersion = isIP(network);
-    const maxBits = ipVersion === 4 ? 32 : 128;
-    if (ipVersion !== 0 && prefix === undefined) {
-      addresses.addAddress(network, family(network));
-    } else if (
-      ipVersion !== 0 &&
-      extra.length === 0 &&
-      /^\d+$/.test(prefix ?? "") &&
-      Number(prefix) <= maxBits
-    ) {
-      addresses.addSubnet(network, Number(prefix), family(network));
-    } else if (
+  for (const entry of listEntries(value)) {
+    if (addNetwork(addresses, entry)) continue;
+    if (
       entry.startsWith("*.") &&
       hostnamePattern.test(entry.slice(2).toLowerCase())
     ) {

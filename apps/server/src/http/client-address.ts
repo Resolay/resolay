@@ -1,28 +1,12 @@
 import { BlockList, isIP } from "node:net";
+import { addNetwork, listEntries } from "../events/egress.ts";
 
 export type TrustedProxies = BlockList;
 
 export function parseTrustedProxies(value: string | undefined): TrustedProxies {
   const proxies = new BlockList();
-  const entries = (value ?? "")
-    .split(",")
-    .map((entry) => entry.trim())
-    .filter((entry) => entry !== "");
-  for (const entry of entries) {
-    const [address = "", prefix, ...extra] = entry.split("/");
-    const version = address.includes("%") ? 0 : isIP(address);
-    const family = version === 4 ? "ipv4" : "ipv6";
-    const maxBits = version === 4 ? 32 : 128;
-    if (version !== 0 && prefix === undefined) {
-      proxies.addAddress(address, family);
-    } else if (
-      version !== 0 &&
-      extra.length === 0 &&
-      /^\d+$/.test(prefix ?? "") &&
-      Number(prefix) <= maxBits
-    ) {
-      proxies.addSubnet(address, Number(prefix), family);
-    } else {
+  for (const entry of listEntries(value)) {
+    if (entry.includes("%") || !addNetwork(proxies, entry)) {
       throw new Error(`RESOLAY_TRUSTED_PROXIES: invalid entry "${entry}"`);
     }
   }
