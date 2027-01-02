@@ -5,13 +5,16 @@ import {
   getTaskRoute,
   getWorkspaceViewRoute,
   listStatusesRoute,
+  type Project,
+  type StatusType,
+  type Task,
   updateTaskRoute,
   updateWorkspaceViewRoute,
 } from "@resolay/schema";
 import { uniqueSuffix } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { openSignedIn } from "./sign-in.ts";
-import { expect, type Page, test } from "./test.ts";
+import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block" });
 
@@ -39,6 +42,18 @@ async function seed(titles: string[], priorities = [1, 4, 3]) {
   return { api, team, reader, view, tasks };
 }
 
+async function finish(
+  key: Project["key"],
+  task: Task | undefined,
+  type: StatusType = "completed",
+) {
+  const { api } = await workspace();
+  const { data } = await api.request(listStatusesRoute, { params: { key } });
+  const statusId = data.find((status) => status.type === type)?.id;
+  const params = { ref: `${task?.identifier}` };
+  await api.request(updateTaskRoute, { params, body: { statusId } });
+}
+
 const three = ["Order alpha", "Order bravo", "Order cobalt"];
 const button = (page: Page, name: string) =>
   page.getByRole("button", { name, exact: true });
@@ -59,15 +74,8 @@ test("a workspace view shows its saved order in List and Board", async ({
   page,
 }) => {
   const titles = [...three, "Done early", "Done late"];
-  const { api, team, reader, tasks, view } = await seed(titles);
-  const { data } = await api.request(listStatusesRoute, {
-    params: { key: team.key },
-  });
-  const statusId = data.find(({ type }) => type === "completed")?.id;
-  for (const task of [tasks[4], tasks[3]]) {
-    const params = { ref: `${task?.identifier}` };
-    await api.request(updateTaskRoute, { params, body: { statusId } });
-  }
+  const { team, reader, tasks, view } = await seed(titles);
+  for (const task of [tasks[4], tasks[3]]) await finish(team.key, task);
   const { id } = await view({ viewOrdering: "dateCreated" });
   await openSignedIn(page, reader.api, `/views/${id}`);
   for (const layout of ["List", "Board"]) {
@@ -346,6 +354,9 @@ test("a view groups by assignee and priority in List and Board", async ({
     ["Assignee", "Aaron"],
   ] as const) {
     await grouping(page, name).click();
+    await expect(
+      page.getByRole("main").getByRole("listitem").filter({ hasText: "Loose" }),
+    ).toHaveAttribute("draggable", "true");
     await card.dragTo(column(target));
     await expect(column(target)).toContainText("Loose");
   }
@@ -405,3 +416,293 @@ test("a grouping adds a second page to its groups and is saved", async ({
     personalDisplay: {},
   });
 });
+
+async function chooseCompleted(page: Page, name: "All" | "None") {
+  await button(page, "Display options").click();
+  await page
+    .getByRole("group", { name: "Completed tasks" })
+    .getByRole("menuitemradio", { name })
+    .click();
+  await page.keyboard.press("Escape");
+}
+
+test("a view without completed tasks pages and groups only open ones", async ({
+  page,
+}) => {
+  const open = Array.from({ length: 51 }, (_, at) => `Open ${at}`);
+  const titles = ["Closed done", "Closed canceled", ...open];
+  const { team, reader, tasks, view } = await seed(titles, [1, 1]);
+  await finish(team.key, tasks[0]);
+  await finish(team.key, tasks[1], "canceled");
+  const { id, version, filter } = await view({
+    layout: "list",
+    taskGrouping: "team",
+    showCompletedTasks: "none",
+  });
+  const draftOf = (field: string, operator: string, value: string) => {
+    const condition = { field, operator, values: [value] };
+    const draft = { filter: [condition], removeFields: [], version };
+    return `/views/${id}?draft=${encodeURIComponent(JSON.stringify(draft))}`;
+  };
+  const closed = rows(page).filter({ hasText: "Closed" });
+  await openSignedIn(page, reader.api);
+  for (const path of [`/views/${id}`, draftOf("priority", "isNot", "4")]) {
+    await page.goto(path);
+    await expect(rows(page)).toHaveCount(50);
+    await expect(closed).toHaveCount(0);
+    await button(page, "Load more").click();
+    await expect(rows(page)).toHaveCount(51);
+    await expect(closed).toHaveCount(0);
+    await expect(button(page, "Load more")).toHaveCount(0);
+    await grouping(page, "Status type").click();
+    for (const layout of ["List", "Board"]) {
+      await page.getByRole("link", { name: layout, exact: true }).click();
+      await expect(rows(page).first()).toBeVisible();
+      await expect(closed).toHaveCount(0);
+      await expect(
+        headings(page).filter({ hasText: /^(Done|Canceled)/ }),
+      ).toHaveCount(0);
+    }
+  }
+  await page.goto(draftOf("statusType", "is", "completed"));
+  for (const group of ["Team", "Status type"]) {
+    await grouping(page, group).click();
+    await expect(page.getByText("No tasks match")).toBeVisible();
+    await expect(rows(page)).toHaveCount(0);
+  }
+  const params = { id };
+  const stored = await reader.api.request(getWorkspaceViewRoute, { params });
+  expect(stored.filter).toEqual(filter);
+});
+
+test("completed tasks are hidden, saved and copied without the person's own order", async ({
+  page,
+}) => {
+  const { team, reader, tasks, view } = await seed(three);
+  await finish(team.key, tasks[0]);
+  const { id, version } = await view({ layout: "list", taskGrouping: "team" });
+  const params = { id };
+  const own = { viewOrdering: "dateCreated" } as const;
+  await reader.api.request(updateWorkspaceViewRoute, {
+    params,
+    headers: { "if-match": `"${version}"` },
+    body: { personalDisplay: own },
+  });
+  const stored = () => reader.api.request(getWorkspaceViewRoute, { params });
+  const all = ["cobalt", "bravo", "alpha"];
+  const open = ["cobalt", "bravo"];
+  await openSignedIn(page, reader.api, `/views/${id}`);
+  await shows(page, ...all);
+  await chooseCompleted(page, "None");
+  await shows(page, ...open);
+  await page.goBack();
+  await shows(page, ...all);
+  await page.goForward();
+  await page.reload();
+  await shows(page, ...open);
+  await button(page, "Reset").click();
+  await shows(page, ...all);
+  await expect(page).toHaveURL(`/views/${id}`);
+
+  await chooseCompleted(page, "None");
+  const before = await stored();
+  let writes = 0;
+  await page.route(`**/api/v1/workspace-views/${id}`, (route) =>
+    route.request().method() === "PATCH" && ++writes === 1
+      ? route.fulfill({ status: 503 })
+      : route.fallback(),
+  );
+  await button(page, "Save").click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await shows(page, ...open);
+  expect(await stored()).toEqual(before);
+  await button(page, "Save").click();
+  await expect(button(page, "Save")).toHaveCount(0);
+  await expect(page).toHaveURL(`/views/${id}`);
+  expect(writes).toBe(2);
+  const saved = await stored();
+  expect(saved.display).toEqual({
+    ...before.display,
+    showCompletedTasks: "none",
+  });
+  expect(saved.personalDisplay).toEqual(before.personalDisplay);
+
+  await chooseCompleted(page, "All");
+  await button(page, "Save for me").click();
+  await expect(button(page, "Save for me")).toHaveCount(0);
+  await page.reload();
+  await shows(page, ...all);
+  expect(await stored()).toMatchObject({
+    display: { showCompletedTasks: "none" },
+    personalDisplay: { ...own, showCompletedTasks: "all" },
+  });
+
+  await chooseCompleted(page, "None");
+  await button(page, "Save as new view").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox", { name: "Name" }).fill("Open work");
+  await dialog.getByRole("button", { name: "Save as new view" }).click();
+  await expect(page.getByRole("heading", { name: "Open work" })).toBeVisible();
+  await expect(page).not.toHaveURL(new RegExp(id));
+  await expect(page).not.toHaveURL(/completed/);
+  await shows(page, ...open);
+  await choose(page, "Recently finished");
+  await expect(rows(page)).toHaveCount(3);
+  await expect(rows(page).first()).toHaveText(/alpha/);
+});
+
+for (const name of ["Save", "Save for me"])
+  test(`${name} leaves completed tasks that are shown again meanwhile unsaved`, async ({
+    page,
+  }) => {
+    const { team, reader, tasks, view } = await seed(three);
+    await finish(team.key, tasks[0]);
+    const { id } = await view({ layout: "list", taskGrouping: "team" });
+    const path = `/views/${id}`;
+    await openSignedIn(page, reader.api, path);
+    await chooseCompleted(page, "None");
+    await shows(page, "cobalt", "bravo");
+    const asked = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route(`**/api/v1/workspace-views/${id}`, async (route) => {
+      if (route.request().method() !== "PATCH") return route.fallback();
+      const response = await fetchFromItsOwnAddress(route, page.context());
+      asked.resolve();
+      await release.promise;
+      await route.fulfill({ response });
+    });
+    try {
+      await button(page, name).click();
+      await asked.promise;
+      await chooseCompleted(page, "All");
+      await expect(page).toHaveURL(`${path}?completed=all`);
+    } finally {
+      release.resolve();
+    }
+    const expectUnsaved = async () => {
+      await expect(button(page, name)).toBeEnabled();
+      await expect(page).toHaveURL(`${path}?completed=all`);
+      await shows(page, "alpha", "cobalt", "bravo");
+    };
+    await expectUnsaved();
+    await page.goBack();
+    await shows(page, "cobalt", "bravo");
+    await expect(button(page, name)).toHaveCount(0);
+    await page.goForward();
+    await page.reload();
+    await expectUnsaved();
+    await button(page, name).click();
+    await expect(button(page, name)).toHaveCount(0);
+    await expect(page).toHaveURL(path);
+    await shows(page, "alpha", "cobalt", "bravo");
+  });
+
+test("late and failed reads of completed tasks do not reach a view without them", async ({
+  page,
+}) => {
+  const { team, reader, tasks, view } = await seed(three);
+  await finish(team.key, tasks[0]);
+  const { id } = await view({ layout: "list", taskGrouping: "team" });
+  const asked = Promise.withResolvers<unknown>();
+  const release = Promise.withResolvers<void>();
+  const typesRead = (url: URL) =>
+    url.pathname === "/api/v1/tasks" && url.searchParams.getAll("statusType");
+  await page.route(
+    (url) => typesRead(url) && !url.searchParams.has("statusType"),
+    async (route) => {
+      asked.resolve(route.request());
+      await release.promise;
+      await route.fallback();
+    },
+  );
+  await openSignedIn(page, reader.api, `/views/${id}`);
+  const first = await asked.promise;
+  const ended = Promise.race([
+    page.waitForEvent("requestfinished", (request) => request === first),
+    page.waitForEvent("requestfailed", (request) => request === first),
+  ]);
+  await chooseCompleted(page, "None");
+  await shows(page, "cobalt", "bravo");
+  release.resolve();
+  await ended;
+  await page.unrouteAll({ behavior: "wait" });
+  await shows(page, "cobalt", "bravo");
+
+  await page.route(
+    (url) => String(typesRead(url)) === "completed",
+    (route) => route.fulfill({ status: 503 }),
+  );
+  await grouping(page, "Status type").click();
+  await shows(page, "cobalt", "bravo");
+  await page.reload();
+  await shows(page, "cobalt", "bravo");
+});
+
+test("a task that is finished leaves a view without completed tasks until Undo", async ({
+  page,
+}) => {
+  const { reader, view } = await seed(three);
+  const { id } = await view({
+    layout: "list",
+    taskGrouping: "team",
+    showCompletedTasks: "none",
+  });
+  await openSignedIn(page, reader.api, `/views/${id}`);
+  for (const group of ["Team", "Status type"]) {
+    await grouping(page, group).click();
+    await shows(page, "alpha", "cobalt", "bravo");
+    await rows(page).first().focus();
+    await page.keyboard.press("s");
+    await page.getByRole("menuitem", { name: "Done", exact: true }).click();
+    await shows(page, "cobalt", "bravo");
+    await expect(rows(page).first()).toBeFocused();
+    await page.keyboard.press("Control+z");
+    await shows(page, "alpha", "cobalt", "bravo");
+  }
+});
+
+for (const [showCompletedTasks, invalid] of [
+  ["all", "later"],
+  ["none", "true"],
+] as const)
+  test(`a link with an unknown choice of completed tasks keeps the saved ${showCompletedTasks}`, async ({
+    page,
+  }) => {
+    const { team, reader, tasks, view } = await seed(three);
+    await finish(team.key, tasks[0]);
+    const saved = { layout: "list", taskGrouping: "team", showCompletedTasks };
+    const { id, display } = await view(saved);
+    const shown = ["alpha", "cobalt", "bravo"].slice(
+      showCompletedTasks === "all" ? 0 : 1,
+    );
+    const writes: unknown[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "PATCH") writes.push(request.postDataJSON());
+    });
+    const link = `/views/${id}?completed=${invalid}&source=mail`;
+    await openSignedIn(page, reader.api, link);
+    await shows(page, ...shown);
+    await expect(button(page, "Save")).toHaveCount(0);
+    await grouping(page, "Priority").click();
+    await expect(button(page, "Save for me")).toBeVisible();
+    await page.goBack();
+    await expect(button(page, "Save for me")).toHaveCount(0);
+    await shows(page, ...shown);
+    await page.goForward();
+    await button(page, "Save for me").click();
+    await expect(button(page, "Save for me")).toHaveCount(0);
+    await grouping(page, "Assignee").click();
+    await button(page, "Save").click();
+    await expect(button(page, "Save")).toHaveCount(0);
+    await shows(page, ...shown);
+    await expect(page).toHaveURL(`/views/${id}?source=mail`);
+    const taskGrouping = "assignee";
+    expect(writes).toEqual([
+      { personalDisplay: { taskGrouping: "priority" } },
+      {
+        personalDisplay: { taskGrouping },
+        saveTogether: true,
+        display: { ...display, taskGrouping },
+      },
+    ]);
+  });
