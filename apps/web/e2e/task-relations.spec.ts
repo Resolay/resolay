@@ -313,10 +313,10 @@ test("sub-tasks typed one after another keep every letter, are sent in turn and 
   });
   await shown.add.click();
   for (const title of titles) {
-    await page.keyboard.type(title, { delay: 70 });
+    await page.keyboard.type(title);
     await page.keyboard.press("Enter");
   }
-  await page.keyboard.type("Not yet", { delay: 70 });
+  await page.keyboard.type("Not yet");
   await arrived.promise;
   await expect(shown.field).toHaveValue("Not yet");
   expect(sent).toEqual(titles.slice(0, 1));
@@ -348,7 +348,7 @@ test("when the first of two sub-tasks is refused, the second is saved, and the f
   });
   await shown.add.click();
   for (const title of ["Lower the bucket", "Raise the bucket"]) {
-    await page.keyboard.type(title, { delay: 70 });
+    await page.keyboard.type(title);
     await page.keyboard.press("Enter");
   }
   await expect(shown.subtasks.getByRole("link")).toHaveText(/Raise the bucket/);

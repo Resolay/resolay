@@ -323,29 +323,29 @@ test("a link to a reply marks it in its thread, and a reply to a hand-off note s
   await expect(threads(page).last()).toContainText("Thanks for taking over.");
 });
 
-for (const place of ["comment", "reply", "description"] as const) {
-  test(`wide content in a ${place} stays inside the page at 390 px, and code and tables scroll by keyboard`, async ({
-    page,
-  }) => {
-    const discussion = await newDiscussion(
-      place === "description" ? undefined : "W".repeat(60),
-    );
-    const { api, writer, task, say, first } = discussion;
-    if (place === "description")
-      await api.request(updateTaskRoute, {
-        params: { ref: task.identifier },
-        body: { description: wide },
-      });
-    else await say(writer, wide, place === "reply" ? first.id : null);
-    await page.setViewportSize({ width: 390, height: 844 });
-    await open(page, discussion);
-    const table = page.getByRole("table");
-    await expect(table).toBeVisible();
-    await replyButton(page).click();
-    await expect(replyBox(page)).toBeFocused();
-    await expectNoHorizontalScroll(page);
-    if (place === "description") return;
-    for (const area of [page.locator("pre").first(), table]) {
+test("wide content in a description, comment and reply stays inside the page at 390 px, and code and tables scroll by keyboard", async ({
+  page,
+}) => {
+  const discussion = await newDiscussion("W".repeat(60));
+  const { api, writer, task, say, first } = discussion;
+  await api.request(updateTaskRoute, {
+    params: { ref: task.identifier },
+    body: { description: wide },
+  });
+  const comment = await say(writer, wide, null);
+  const reply = await say(writer, wide, first.id);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, discussion);
+  await expect(page.getByRole("table")).toHaveCount(3);
+  await replyButton(page).click();
+  await expect(replyBox(page)).toBeFocused();
+  await expectNoHorizontalScroll(page);
+  for (const id of [comment.id, reply.id]) {
+    const entry = page.locator(`#comment-${id}`);
+    for (const area of [
+      entry.locator("pre").first(),
+      entry.getByRole("table"),
+    ]) {
       await area.focus();
       await expect(area).toBeFocused();
       await page.keyboard.press("ArrowRight");
@@ -353,5 +353,5 @@ for (const place of ["comment", "reply", "description"] as const) {
         .poll(() => area.evaluate((element) => element.scrollLeft))
         .toBeGreaterThan(0);
     }
-  });
-}
+  }
+});

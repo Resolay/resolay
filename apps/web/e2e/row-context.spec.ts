@@ -128,16 +128,17 @@ const item = (page: Page, task: Task) =>
       has: page.getByRole("link", { name: task.identifier }),
     });
 
-for (const width of [390, 768, 1024, 1280, 1920])
-  test(`relationship details fit list rows and cards at ${width} px`, async ({
-    page,
-  }, testInfo) => {
-    const { team, reader, parent, root, short, shown } = await seed();
-    await page.setViewportSize({ width, height: 844 });
-    await page.clock.install({ time: Date.now() + 2 * day });
-    await installApiSession(page, reader.api);
-    for (const layout of ["list", "board"]) {
-      await page.goto(`/teams/${team.key}?view=${layout}`);
+test("relationship details fit list rows and cards across widths", async ({
+  page,
+}, testInfo) => {
+  const { team, reader, parent, root, short, shown } = await seed();
+  await page.clock.install({ time: Date.now() + 2 * day });
+  await installApiSession(page, reader.api);
+  for (const layout of ["list", "board"]) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/teams/${team.key}?view=${layout}`);
+    for (const width of [390, 768, 1024, 1280, 1920]) {
+      if (width !== 390) await page.setViewportSize({ width, height: 844 });
       await expect(link(page, shown)).toHaveAccessibleDescription(
         new RegExp(
           `Parent ${parent.identifier} 2 of 4 sub-tasks closed, 1 canceled`,
@@ -242,7 +243,8 @@ for (const width of [390, 768, 1024, 1280, 1920])
         await expect(page).toHaveURL(path);
       }
     }
-  });
+  }
+});
 
 test("the same readable relationships appear across task lists and follow another person's changes", async ({
   page,
