@@ -1,9 +1,7 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { createDatabase } from "./database.ts";
-import { migrationsUpTo } from "./migrations-folder.ts";
 
 const severities = ["none", "backfill", "rewrite", "delete"] as const;
 type Severity = (typeof severities)[number];
@@ -18,10 +16,12 @@ const watch = `
 DROP SCHEMA IF EXISTS watched CASCADE;
 CREATE SCHEMA watched;
 CREATE TABLE watched.existing AS
-  SELECT attrelid, attnum, attname, relname
+  SELECT attrelid, attnum, attname, relname, adbin::text AS expression
   FROM pg_attribute JOIN pg_class ON pg_class.oid = attrelid
+  LEFT JOIN pg_attrdef ON adrelid = attrelid AND adnum = attnum AND attgenerated <> ''
   WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace
     AND attnum > 0 AND NOT attisdropped;
+CREATE TABLE watched.labels AS SELECT oid, enumlabel FROM pg_enum;
 CREATE TABLE watched.seen (attrelid oid, severity text);
 CREATE TABLE watched.rewritten (attrelid oid, reason integer);
 CREATE FUNCTION watched.statement() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -58,7 +58,8 @@ BEGIN
 END $$;
 DELETE FROM pg_depend USING pg_trigger
 WHERE classid = 'pg_trigger'::regclass AND objid = pg_trigger.oid
-  AND refobjsubid > 0 AND tgname = 'watched_rewrite'`;
+  AND refobjsubid > 0 AND tgname = 'watched_rewrite';
+UPDATE pg_trigger SET tgisinternal = true WHERE tgname LIKE 'watched\\_%'`;
 
 const unwatched = `
 SELECT DISTINCT existing.relname AS table
@@ -72,51 +73,43 @@ SELECT 'full rewrites' WHERE NOT EXISTS (
 ORDER BY 1`;
 
 const dataEffects = `
-SELECT DISTINCT severity, relname AS table FROM (
-  SELECT * FROM watched.seen
-  UNION ALL
-  SELECT attrelid, 'rewrite' FROM watched.rewritten
-  WHERE reason & 4 > 0 OR reason & 2 > 0 AND NOT EXISTS (
-    SELECT FROM pg_attribute AS now
-    WHERE now.attrelid = rewritten.attrelid AND attnum > 0 AND NOT attisdropped
-      AND attnum NOT IN (SELECT attnum FROM watched.existing WHERE attrelid = now.attrelid))
-  UNION ALL
-  SELECT attrelid, 'delete' FROM watched.existing
-  LEFT JOIN pg_attribute USING (attrelid, attnum)
-  WHERE attisdropped IS NOT FALSE
-) AS effect JOIN watched.existing USING (attrelid)
-ORDER BY relname, severity`;
+SELECT severity, relname AS table
+FROM watched.seen JOIN watched.existing USING (attrelid)
+UNION
+SELECT 'rewrite', relname
+FROM watched.rewritten JOIN watched.existing USING (attrelid) WHERE reason & 4 > 0
+UNION
+SELECT 'rewrite', relname
+FROM watched.existing JOIN pg_attribute USING (attrelid, attnum)
+JOIN pg_attrdef ON adrelid = attrelid AND adnum = attnum
+WHERE attgenerated <> '' AND adbin::text <> expression
+UNION
+SELECT 'rewrite', enumtypid::regtype::text
+FROM watched.labels JOIN pg_enum USING (oid) WHERE pg_enum.enumlabel <> labels.enumlabel
+UNION
+SELECT 'delete', relname
+FROM watched.existing LEFT JOIN pg_attribute USING (attrelid, attnum)
+WHERE attisdropped IS NOT FALSE
+ORDER BY 2, 1`;
 
 const rewrites = `
 SELECT DISTINCT relname AS table
 FROM watched.rewritten JOIN watched.existing USING (attrelid) ORDER BY relname`;
 
-export function tagsAfter(folder: string, lastTag: string): string[] {
-  const { entries } = JSON.parse(
-    readFileSync(join(folder, "meta", "_journal.json"), "utf8"),
-  ) as { entries: { tag: string }[] };
-  const tags = entries.map(({ tag }) => tag);
-  if (!tags.includes(lastTag)) throw new Error(`${folder} has no ${lastTag}`);
-  return tags.slice(tags.indexOf(lastTag) + 1);
-}
-
 export async function effectsAfter(
-  folder: string,
-  lastTag: string,
-): Promise<Map<string, Effects>> {
+  migrationsFolder: string,
+  migrations: string[],
+): Promise<Effects[]> {
   const { pool } = await createDatabase("empty");
-  const apply = (tag: string) =>
-    migrate(drizzle({ client: pool }), {
-      migrationsFolder: migrationsUpTo(tag, folder),
-    });
+  const db = drizzle({ client: pool });
   const tables = async (query: string) =>
     (await pool.query<{ table: string }>(query)).rows.map(({ table }) => table);
-  await apply(lastTag);
-  const effects = new Map<string, Effects>();
-  for (const tag of tagsAfter(folder, lastTag)) {
+  await migrate(db, { migrationsFolder });
+  const effects: Effects[] = [];
+  for (const migration of migrations) {
     await pool.query(watch);
-    await apply(tag);
-    effects.set(tag, {
+    await db.transaction((tx) => tx.execute(sql.raw(migration)));
+    effects.push({
       data: (await pool.query(dataEffects)).rows,
       rewrites: await tables(rewrites),
       unwatched: await tables(unwatched),

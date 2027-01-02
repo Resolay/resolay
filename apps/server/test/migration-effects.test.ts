@@ -1,11 +1,10 @@
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import {
   dataBeyond,
   effectsAfter,
   type Impact,
-  tagsAfter,
   undeclared,
 } from "./migration-effects.ts";
 import { migrationsFolder, migrationsUpTo } from "./migrations-folder.ts";
@@ -17,22 +16,26 @@ test(
   "every migration from 0087 on declares what it does to existing data",
   options,
   async ({ annotate, skip }) => {
-    skip(
-      tagsAfter(migrationsFolder, lastWithoutImpact).length === 0,
-      "No migration from 0087 on",
+    const before = migrationsUpTo(lastWithoutImpact);
+    const read = (file: string) =>
+      readFileSync(join(migrationsFolder, file), "utf8");
+    const { entries } = JSON.parse(read("meta/_journal.json")) as {
+      entries: { tag: string }[];
+    };
+    const tags = entries
+      .map(({ tag }) => tag)
+      .filter((tag) => tag > lastWithoutImpact);
+    skip(tags.length === 0, "No migration from 0087 on");
+    const effects = await effectsAfter(
+      before,
+      tags.map((tag) => read(`${tag}.sql`)),
     );
     const problems: string[] = [];
-    for (const [tag, effects] of await effectsAfter(
-      migrationsFolder,
-      lastWithoutImpact,
-    )) {
-      const declared = JSON.parse(
-        readFileSync(join(migrationsFolder, `${tag}.impact.json`), "utf8"),
-      ) as Impact;
-      problems.push(
-        ...undeclared(declared, effects).map((p) => `${tag}: ${p}`),
-      );
-      if (dataBeyond(declared, effects))
+    for (const [index, seen] of effects.entries()) {
+      const tag = tags[index];
+      const declared = JSON.parse(read(`${tag}.impact.json`)) as Impact;
+      problems.push(...undeclared(declared, seen).map((p) => `${tag}: ${p}`));
+      if (dataBeyond(declared, seen))
         await annotate(
           `${tag} declares data ${declared.data}, and the comparison saw less`,
         );
@@ -93,6 +96,30 @@ const fixtures: {
     problems: ["data is backfill, but label has a rewrite"],
   },
   {
+    sql: `ALTER TABLE task_change ADD COLUMN fixture integer,
+        ALTER COLUMN relay SET EXPRESSION AS (false);`,
+    right: { data: "rewrite", rewrites: ["task_change"] },
+    wrong: { data: "none", rewrites: ["task_change"] },
+    problems: ["data is none, but task_change has a rewrite"],
+  },
+  {
+    sql: "ALTER TYPE status_type RENAME VALUE 'backlog' TO 'fixture';",
+    right: { data: "rewrite", rewrites: [] },
+    wrong: none,
+    problems: ["data is none, but status_type has a rewrite"],
+  },
+  {
+    sql: `ALTER TABLE task DISABLE TRIGGER USER;
+      UPDATE task SET title = upper(title);
+      ALTER TABLE task ENABLE TRIGGER USER;`,
+    right: { data: "rewrite", rewrites: [] },
+    wrong: none,
+    problems: [
+      "data is none, but task has a backfill",
+      "data is none, but task has a rewrite",
+    ],
+  },
+  {
     sql: "DELETE FROM favorite;",
     right: { data: "delete", rewrites: [] },
     wrong: { data: "rewrite", rewrites: [] },
@@ -109,23 +136,6 @@ const fixtures: {
   },
 ];
 
-function folderWith(statements: string[]): string {
-  const folder = migrationsUpTo(lastWithoutImpact);
-  const path = join(folder, "meta", "_journal.json");
-  const journal = JSON.parse(readFileSync(path, "utf8")) as {
-    entries: { tag: string; when: number }[];
-  };
-  const last = journal.entries.at(-1);
-  if (!last) throw new Error("The journal is empty");
-  for (const [index, statement] of statements.entries()) {
-    const tag = `fixture_${index}`;
-    appendFileSync(join(folder, `${tag}.sql`), statement);
-    journal.entries.push({ ...last, tag, when: last.when + index + 1 });
-  }
-  writeFileSync(path, JSON.stringify(journal));
-  return folder;
-}
-
 test(
   "a declaration passes when it covers the effects of its migration and fails when it does not",
   options,
@@ -133,14 +143,10 @@ test(
     const unwatched = `ALTER TABLE label DISABLE TRIGGER ALL;
     ALTER TABLE label ENABLE TRIGGER ALL;
     ALTER EVENT TRIGGER watched_rewriting DISABLE;`;
-    const effects = [
-      ...(
-        await effectsAfter(
-          folderWith([...fixtures.map(({ sql }) => sql), unwatched]),
-          lastWithoutImpact,
-        )
-      ).values(),
-    ];
+    const effects = await effectsAfter(migrationsUpTo(lastWithoutImpact), [
+      ...fixtures.map(({ sql }) => sql),
+      unwatched,
+    ]);
     expect(
       effects.map((seen, index) =>
         undeclared(fixtures[index]?.right ?? none, seen),
@@ -156,11 +162,10 @@ test(
       const seen = effects[index];
       if (seen && wrong) expect(undeclared(wrong, seen)).toEqual(problems);
     }
+    expect(
+      effects
+        .slice(0, fixtures.length)
+        .map((seen) => dataBeyond({ data: "delete", rewrites: [] }, seen)),
+    ).toEqual(fixtures.map(({ right }) => right.data !== "delete"));
   },
 );
-
-test("a folder without the last migration that needs no impact file is refused", () => {
-  expect(() =>
-    tagsAfter(migrationsUpTo("0085_outcome_decision"), lastWithoutImpact),
-  ).toThrow(`has no ${lastWithoutImpact}`);
-});

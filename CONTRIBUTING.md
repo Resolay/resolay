@@ -162,12 +162,7 @@ Commit a file `apps/server/drizzle/<tag>.impact.json` with each new migration, w
 
 The file does not change the advice to operators: [going back](docs/operating/upgrade.md#go-back-to-the-earlier-version) means restoring the backup.
 
-When a pull request changes a migration, and in the full checks, `apps/server/test/migration-effects.test.ts` applies each migration from 0087 on to a database without rows and compares the file with what PostgreSQL does:
-
-- `rewrites` must name exactly the existing tables that `ALTER TABLE` or `ALTER TYPE` rewrites.
-- `data` must be at least as destructive as what the migration does. A statement counts even when it matches no row, and `INSERT ... ON CONFLICT DO UPDATE` counts as an `UPDATE`. A declaration that goes further passes with an annotation.
-
-The comparison misses what runs only when certain rows exist, such as a statement inside a condition or a loop over rows, and changes that a trigger makes to a row. Nothing compares `rollback`. Derive these from the SQL and from the code of the releases you name.
+`apps/server/test/migration-effects.test.ts` compares `data` and `rewrites` with what each migration does to a database without rows. A statement counts even when it matches no row, and `INSERT ... ON CONFLICT DO UPDATE` counts as an `UPDATE`. The comparison misses what depends on rows, everything that row triggers do, also in other tables, and `CLUSTER`. Derive these and `rollback` from the SQL and from the code of the releases you name.
 
 ## License of contributions
 
