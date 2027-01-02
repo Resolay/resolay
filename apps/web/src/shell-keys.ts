@@ -36,6 +36,7 @@ const goToDestinations = new Map<string, GoToDestination>([
   ["s", "settings"],
 ]);
 const teamDestinations = new Map<string, GoToDestination>([
+  ...goToDestinations,
   ["a", "active"],
   ["b", "backlog"],
 ]);
@@ -45,9 +46,7 @@ export type GoToChordResult =
   | { kind: "started"; state: number }
   | { kind: "completed"; state: null; destination: GoToDestination | null };
 
-type Shortcuts = Partial<Record<string, ShellKey>>;
-
-const singleKeyActions: Shortcuts = {
+const shortcuts: Partial<Record<string, ShellKey>> = {
   "?": "shortcutHelp",
   c: "createTask",
   s: "status",
@@ -59,32 +58,20 @@ const singleKeyActions: Shortcuts = {
   i: "take",
   x: "select",
   " ": "peek",
-};
-
-const shiftActions: Shortcuts = {
-  "?": "shortcutHelp",
-  d: "due",
-  p: "project",
-  v: "display",
-};
-
-const commandActions: Shortcuts = {
-  k: "commandMenu",
-  b: "layout",
-  ".": "copyIdentifier",
-};
-
-const shiftCommandActions: Shortcuts = {
-  m: "move",
-  ",": "copyLink",
-  "<": "copyLink",
-  ".": "copyBranch",
-  ">": "copyBranch",
-};
-
-const shiftCommandCodes: Shortcuts = {
-  Comma: "copyLink",
-  Period: "copyBranch",
+  "Shift+?": "shortcutHelp",
+  "Shift+d": "due",
+  "Shift+p": "project",
+  "Shift+v": "display",
+  "Mod+k": "commandMenu",
+  "Mod+b": "layout",
+  "Mod+.": "copyIdentifier",
+  "Mod+Shift+m": "move",
+  "Mod+Shift+,": "copyLink",
+  "Mod+Shift+<": "copyLink",
+  "Mod+Shift+.": "copyBranch",
+  "Mod+Shift+>": "copyBranch",
+  "Mod+Shift+Comma": "copyLink",
+  "Mod+Shift+Period": "copyBranch",
 };
 
 export type KeyPress = Pick<
@@ -144,18 +131,15 @@ export function goToChordOf(
   if (event.repeat) return ignored(current);
   if (unavailable(event) || event.shiftKey || event.metaKey || event.ctrlKey)
     return ignored(null);
-  if (current !== null) {
-    if (!singleKeys()) return ignored(null);
-    const key = event.key.toLowerCase();
-    const destination =
-      goToDestinations.get(key) ??
-      (teamAvailable ? teamDestinations.get(key) : null) ??
-      null;
-    return { kind: "completed", state: null, destination };
-  }
-  return event.key.toLowerCase() === "g" && singleKeys()
-    ? { kind: "started", state: now + 1000 }
-    : ignored(null);
+  const key = event.key.toLowerCase();
+  if (current === null)
+    return key === "g" && singleKeys()
+      ? { kind: "started", state: now + 1000 }
+      : ignored(null);
+  if (!singleKeys()) return ignored(null);
+  const destinations = teamAvailable ? teamDestinations : goToDestinations;
+  const destination = destinations.get(key) ?? null;
+  return { kind: "completed", state: null, destination };
 }
 
 const singleKeysOff = "resolay.single-key-shortcuts.off";
@@ -184,12 +168,10 @@ export function shellKeyOf(
     unavailable(event, scope)
   )
     return null;
+  const command = event.metaKey || event.ctrlKey;
+  if (!command && !singleKeys()) return null;
+  const modifiers = (command ? "Mod+" : "") + (event.shiftKey ? "Shift+" : "");
   const key = event.key.toLowerCase();
-  if (event.metaKey || event.ctrlKey) {
-    if (!event.shiftKey) return commandActions[key] ?? null;
-    const code = /\p{L}/u.test(key) ? "" : (event.code ?? "");
-    return shiftCommandActions[key] ?? shiftCommandCodes[code] ?? null;
-  }
-  const actions = event.shiftKey ? shiftActions : singleKeyActions;
-  return singleKeys() ? (actions[key] ?? null) : null;
+  const code = /\p{L}/u.test(key) ? "" : (event.code ?? "");
+  return shortcuts[modifiers + key] ?? shortcuts[modifiers + code] ?? null;
 }
