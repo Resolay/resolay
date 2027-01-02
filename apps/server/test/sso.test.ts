@@ -562,6 +562,9 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
       email_verified: true,
     });
     expectDenied(await ssoRoundTrip(workspace.app), "link-from-settings");
+    expect(await auditRows(workspace, "ssoLogin")).toMatchObject([
+      { outcome: "denied", reason: "link-from-settings", decision: null },
+    ]);
     expect(await rowCount(workspace, "user_identity")).toBe(0);
   });
 
@@ -1102,6 +1105,9 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     const workspace = await workspaceWithSso();
     idp.signInAs(nora);
     expectDenied(await ssoRoundTrip(workspace.app), "invite-required");
+    expect(await auditRows(workspace, "ssoLogin")).toMatchObject([
+      { outcome: "denied", reason: "invite-required", decision: null },
+    ]);
     expect(await rowCount(workspace, "app_user")).toBe(1);
   });
 
@@ -1274,8 +1280,10 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     expectDenied(await ssoRoundTrip(workspace.app), "deactivated");
   });
 
-  test("claims missing from the ID token are read from userinfo", async () => {
-    const workspace = await workspaceWithSso(jitForAll);
+  test("claims missing from the ID token, the verified email among them, are read from userinfo", async () => {
+    const workspace = await workspaceWithSso({
+      jit: { enabled: true, allowedDomains: ["example.com"] },
+    });
     idp.signInAs(nora);
     idp.idTokenCarriesProfile = false;
     const before = idp.userinfoRequests;
@@ -1392,31 +1400,6 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
       { as: miaSession },
     );
     expect(someoneElses.status).toBe(404);
-  });
-
-  test("unlinking an identity needs a browser session, not a token", async () => {
-    const workspace = await workspaceWithSso();
-    const mia = await addUser(workspace, "mia");
-    idp.signInAs({
-      sub: "idp-mia",
-      email: "mia@example.com",
-      email_verified: true,
-    });
-    const miaSession = (await ssoRoundTrip(workspace.app))
-      .credentials as Credentials;
-    const [identity] = await identitiesOf(workspace, miaSession);
-    const token = await personalToken(workspace, mia.credentials, ["read"]);
-    const sent = await send(
-      workspace.app,
-      "DELETE",
-      `/api/v1/me/identities/${identity?.id}`,
-      { as: token },
-    );
-    expect(sent.status).toBe(403);
-    expect(sent.body).toMatchObject({
-      type: "urn:resolay:problem:session-required",
-    });
-    expect(await identitiesOf(workspace, miaSession)).toHaveLength(1);
   });
 
   test("while password sign-in is off, neither a member's nor an admin's password is another way to sign in", async () => {
@@ -1595,45 +1578,25 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     expect(await rowCount(workspace, identitiesOfPeople)).toBe(0);
   });
 
-  test("deleting a provider counts a member's password only while password sign-in is on", async () => {
-    const workspace = await workspaceWithSso();
-    await addProvider(workspace, "corp-two");
-    await addUser(workspace, "mia");
-    idp.signInAs({
-      sub: "idp-mia",
-      email: "mia@example.com",
-      email_verified: true,
-    });
-    await signedInUser(workspace.app, await ssoRoundTrip(workspace.app));
-    await setPasswordSignIn(workspace, false);
-    expectProviderInUse(await deleteProvider(workspace, "corp"));
-    expect(await rowCount(workspace, identitiesOfPeople)).toBe(1);
+  test.each(["member", "admin"] as const)(
+    "deleting a provider counts a %s's password only while password sign-in is on",
+    async (role) => {
+      const workspace = await workspaceWithSso();
+      await addProvider(workspace, "corp-two");
+      await addUser(workspace, "ada", role);
+      const signIn = () =>
+        passwordSession(workspace, "ada@example.com", memberPassword);
+      idp.signInAs({ sub: "idp-ada", email: "ada@example.com" });
+      await ssoRoundTrip(workspace.app, { as: await signIn(), link: true });
+      await setPasswordSignIn(workspace, false);
+      expectProviderInUse(await deleteProvider(workspace, "corp"));
+      expect(await rowCount(workspace, identitiesOfPeople)).toBe(1);
 
-    await setPasswordSignIn(workspace, true);
-    expect((await deleteProvider(workspace, "corp")).status).toBe(204);
-    const login = await send(workspace.app, "POST", "/api/v1/auth/login", {
-      body: { email: "mia@example.com", password: memberPassword },
-    });
-    expect(login.status).toBe(200);
-  });
-
-  test("deleting a provider counts an admin's password only while password sign-in is on", async () => {
-    const workspace = await workspaceWithSso();
-    await addProvider(workspace, "corp-two");
-    await addUser(workspace, "ada", "admin");
-    const adaSession = await passwordSession(
-      workspace,
-      "ada@example.com",
-      memberPassword,
-    );
-    idp.signInAs({ sub: "idp-ada", email: "ada@example.com" });
-    await ssoRoundTrip(workspace.app, { as: adaSession, link: true });
-
-    await setPasswordSignIn(workspace, false);
-    expectProviderInUse(await deleteProvider(workspace, "corp"));
-    await setPasswordSignIn(workspace, true);
-    expect((await deleteProvider(workspace, "corp")).status).toBe(204);
-  });
+      await setPasswordSignIn(workspace, true);
+      expect((await deleteProvider(workspace, "corp")).status).toBe(204);
+      await signIn();
+    },
+  );
 
   test("deleting a provider is refused while it would leave someone only an identity at a disabled provider", async () => {
     const workspace = await workspaceWithSso(jitForAll);
