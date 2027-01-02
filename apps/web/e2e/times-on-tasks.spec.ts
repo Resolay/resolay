@@ -217,6 +217,7 @@ test("Time in status orders a team's list and My tasks longest first, both times
           orderByTimeInStatus: true,
           orderByRecentlyFinished: false,
           ...(project && { orderManually: false }),
+          orderReversed: false,
           fieldTimeInStatus: false,
           fieldTimeWithHolder: false,
         },
