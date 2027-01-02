@@ -53,21 +53,25 @@ function untilControlled(page: Page) {
     .toBe(true);
 }
 
-for (const choice of ["dark", "light", "system"] as const) {
-  test(`${choice} acts at once and stays after a reload in either setting of the system, while forced colors follow the system`, async ({
-    page,
-  }) => {
-    await signIn(page, admin);
-    await page.goto(settings);
-    await expect(appearance(page)).toHaveValue("system");
+test("dark, light and system act at once and stay after a reload in either setting of the system, while forced colors follow the system", async ({
+  page,
+}) => {
+  await signIn(page, admin);
+  await page.goto(settings);
+  await expect(appearance(page)).toHaveValue("system");
+  for (const choice of ["dark", "light", "system"] as const) {
     await appearance(page).selectOption(choice);
     for (const system of systems) {
       const shown = choice === "system" ? system : choice;
       await page.emulateMedia({ colorScheme: system });
-      await expectLook(page, shown, `on a ${system} system`);
+      await expectLook(page, shown, `${choice} on a ${system} system`);
       await page.reload();
       await expect(appearance(page)).toHaveValue(choice);
-      await expectLook(page, shown, `on a ${system} system after a reload`);
+      await expectLook(
+        page,
+        shown,
+        `${choice} on a ${system} system after a reload`,
+      );
       await page.emulateMedia({ forcedColors: "active" });
       expect(
         await page.evaluate(() =>
@@ -75,12 +79,12 @@ for (const choice of ["dark", "light", "system"] as const) {
             "--accent-text",
           ),
         ),
-        `forced colors on a ${system} system`,
+        `${choice} forced colors on a ${system} system`,
       ).toBe(system === "light" ? "#184c8d" : "#b0d5fe");
       await page.emulateMedia({ forcedColors: "none" });
     }
-  });
-}
+  }
+});
 
 test("a page in the dark appearance prints in the colors of the system", async ({
   page,

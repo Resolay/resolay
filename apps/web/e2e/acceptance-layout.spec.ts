@@ -1099,33 +1099,6 @@ test("at 200% zoom of a 1280x800 window, when the server fails to create a New t
   );
 });
 
-test("board lane and status reorder buttons have 24 pixel targets", async ({
-  browser,
-}) => {
-  const look = {
-    viewport: { width: 390, height: 844 },
-    deviceScaleFactor: 1,
-    colorScheme: "light",
-  } as const;
-  for (const [id, name] of [
-    ["project-board", /New task in/],
-    ["settings-project-statuses", /Move .* (up|down)/],
-  ] as const) {
-    await showScreen(browser, look, screen(id), world, async (page) => {
-      const buttons = page.getByRole("button", { name });
-      await expect(async () => {
-        expect(await buttons.count()).toBeGreaterThan(0);
-        for (const button of await buttons.all()) {
-          const box = await button.boundingBox();
-          if (box === null) throw new Error("Missing button box");
-          expect(box.width).toBeGreaterThanOrEqual(24);
-          expect(box.height).toBeGreaterThanOrEqual(24);
-        }
-      }).toPass();
-    });
-  }
-});
-
 test("project name and member fields take the full row at narrow widths", async ({
   browser,
 }) => {
@@ -1243,6 +1216,11 @@ const settingsPages: {
   },
 ];
 
+const namedButtons = new Map([
+  [screen("project-board"), /New task in/],
+  [screen("settings-project-statuses"), /Move .* (up|down)/],
+]);
+
 for (const size of sizes.filter(
   ({ deviceScaleFactor }) => deviceScaleFactor === 1,
 )) {
@@ -1275,9 +1253,22 @@ for (const size of sizes.filter(
 
     for (const each of screens) {
       if (!appliesTo(each, size)) continue;
-      await showScreen(browser, look, each, world, (page) =>
-        check(page, each.id),
-      );
+      await showScreen(browser, look, each, world, async (page) => {
+        const name = namedButtons.get(each);
+        if (name !== undefined && size.id === "narrow") {
+          const buttons = page.getByRole("button", { name });
+          await expect(async () => {
+            expect(await buttons.count()).toBeGreaterThan(0);
+            for (const button of await buttons.all()) {
+              const box = await button.boundingBox();
+              if (box === null) throw new Error("Missing button box");
+              expect(box.width).toBeGreaterThanOrEqual(smallestHitArea);
+              expect(box.height).toBeGreaterThanOrEqual(smallestHitArea);
+            }
+          }).toPass();
+        }
+        await check(page, each.id);
+      });
     }
 
     const admin = await openPageAs(browser, look, "viewer");

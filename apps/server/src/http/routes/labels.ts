@@ -31,6 +31,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { alias, type PgColumn } from "drizzle-orm/pg-core";
+import type { Context } from "hono";
 import { actsAsWorkspaceAdmin, type Reader } from "../../auth/scopes.ts";
 import {
   isUniqueViolation,
@@ -295,6 +296,11 @@ async function deleteLabels(
   ];
 }
 
+function nameConflict(c: Context, error: unknown, constraint: string) {
+  if (isUniqueViolation(error, constraint)) return problem(c, "name-taken");
+  throw error;
+}
+
 async function scopeCondition(
   db: Queryable,
   reader: Reader,
@@ -377,10 +383,7 @@ export function registerLabelRoutes(
       if ("problem" in result) return problem(c, result.problem);
       return c.json(result, 201);
     } catch (error) {
-      if (isUniqueViolation(error, uniqueConstraint.labelGroupName)) {
-        return problem(c, "name-taken");
-      }
-      throw error;
+      return nameConflict(c, error, uniqueConstraint.labelGroupName);
     }
   });
 
@@ -441,10 +444,7 @@ export function registerLabelRoutes(
       if ("problem" in result) return problem(c, result.problem);
       return c.json(result, 200);
     } catch (error) {
-      if (isUniqueViolation(error, uniqueConstraint.labelGroupName)) {
-        return problem(c, "name-taken");
-      }
-      throw error;
+      return nameConflict(c, error, uniqueConstraint.labelGroupName);
     }
   });
 
@@ -548,10 +548,7 @@ export function registerLabelRoutes(
       const { problem: slug, ...extra } = result;
       return problem(c, slug, extra);
     } catch (error) {
-      if (isUniqueViolation(error, uniqueConstraint.labelName)) {
-        return problem(c, "name-taken");
-      }
-      throw error;
+      return nameConflict(c, error, uniqueConstraint.labelName);
     }
   });
 
@@ -671,10 +668,7 @@ export function registerLabelRoutes(
       const { problem: slug, ...extra } = result;
       return problem(c, slug, extra);
     } catch (error) {
-      if (isUniqueViolation(error, uniqueConstraint.labelName)) {
-        return problem(c, "name-taken");
-      }
-      throw error;
+      return nameConflict(c, error, uniqueConstraint.labelName);
     }
   });
 

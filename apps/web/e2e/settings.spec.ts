@@ -11,7 +11,6 @@ import {
   updateWebhookRoute,
 } from "@resolay/schema";
 import { expectFocusShown, tabbableControls } from "./acceptance/keyboard.ts";
-import { test as isolatedTest } from "./empty-workspace.ts";
 import { admin, serverUrl, uniqueSuffix, workspaceName } from "./instance.ts";
 import { boxesOf, expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
@@ -542,52 +541,52 @@ test("below 768 pixels a deep settings URL opens as it is, a Settings control sh
   ).toBeVisible();
 });
 
-isolatedTest(
-  "the settings navigation reveals the current page in a short sidebar and drawer",
-  async ({ emptyWorkspace: { page, url } }) => {
-    const { api } = await workspace(url);
-    await api.request(createProjectRoute, {
-      body: { key: "BRK", name: "Brook" },
-    });
-    await api.request(createProjectRoute, {
-      body: { key: "HLL", name: "Hill" },
-    });
-    const team = await api.request(createProjectRoute, {
-      body: { key: "WST", name: "West" },
-    });
-    const path = `/teams/${team.key}/settings/delete-team`;
-    await page.setViewportSize({ width: 1280, height: 600 });
-    await openSignedIn(page, api, path);
-    const nav = page.getByRole("navigation", { name: "Settings" });
-    const current = nav.getByRole("link", { name: "Delete team", exact: true });
-    const expectCurrent = async () => {
-      await expect(current).toHaveAttribute("aria-current", "page");
-      await expect(current).toBeInViewport({ ratio: 1 });
-      await expect(sectionHeading(page, "Delete team")).toBeInViewport();
-      expect(await page.evaluate(() => scrollY)).toBe(0);
-    };
-    await expectCurrent();
-    await page.reload();
-    await expectCurrent();
-
-    const webhooks = nav.locator(
-      `a[href="/teams/${team.key}/settings/webhooks"]`,
-    );
-    await expect(webhooks).toBeInViewport({ ratio: 1 });
-    const before = await webhooks.boundingBox();
-    await webhooks.click();
-    await expect(webhooks).toHaveAttribute("aria-current", "page");
-    await expect(sectionHeading(page, "Webhooks")).toBeVisible();
-    expect(await webhooks.boundingBox()).toEqual(before);
-
-    await page.setViewportSize({ width: 390, height: 600 });
-    await page.goto(path);
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
+test("the settings navigation reveals the current page in a short sidebar and drawer", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const tag = suffix();
+  await api.request(createProjectRoute, {
+    body: { key: `B${tag}`, name: `Brook ${tag}` },
+  });
+  await api.request(createProjectRoute, {
+    body: { key: `H${tag}`, name: `Hill ${tag}` },
+  });
+  const team = await api.request(createProjectRoute, {
+    body: { key: `W${tag}`, name: `West ${tag}` },
+  });
+  const path = `/teams/${team.key}/settings/delete-team`;
+  await page.setViewportSize({ width: 1280, height: 600 });
+  await openSignedIn(page, api, path);
+  const nav = page.getByRole("navigation", { name: "Settings" });
+  const current = nav.locator(`a[href="${path}"]`);
+  const expectCurrent = async () => {
     await expect(current).toHaveAttribute("aria-current", "page");
     await expect(current).toBeInViewport({ ratio: 1 });
+    await expect(sectionHeading(page, "Delete team")).toBeInViewport();
     expect(await page.evaluate(() => scrollY)).toBe(0);
-  },
-);
+  };
+  await expectCurrent();
+  await page.reload();
+  await expectCurrent();
+
+  const webhooks = nav.locator(
+    `a[href="/teams/${team.key}/settings/webhooks"]`,
+  );
+  await expect(webhooks).toBeInViewport({ ratio: 1 });
+  const before = await webhooks.boundingBox();
+  await webhooks.click();
+  await expect(webhooks).toHaveAttribute("aria-current", "page");
+  await expect(sectionHeading(page, "Webhooks")).toBeVisible();
+  expect(await webhooks.boundingBox()).toEqual(before);
+
+  await page.setViewportSize({ width: 390, height: 600 });
+  await page.goto(path);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(current).toHaveAttribute("aria-current", "page");
+  await expect(current).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+});
 
 test("the narrow settings drawer opens on the current page", async ({
   page,
