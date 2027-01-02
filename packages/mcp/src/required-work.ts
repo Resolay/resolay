@@ -1,13 +1,12 @@
-import type { ToolCallback } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
   InitiativeId,
   listInitiativeTasksRoute,
   requiredWorkPagesNotice,
   visibleWorkNotice,
 } from "@resolay/schema";
-import type { Client, RequestOptions } from "@resolay/sdk";
+import type { RequestOptions } from "@resolay/sdk";
 import { z } from "zod";
+import type { Read } from "./planned-writes.ts";
 
 const definition = {
   description: `List the tasks that an initiative requires, with the counts of the whole initiative. Pass \`bucket\` to get the tasks behind one count. To see what is left, read both \`remaining\` and \`needsReview\`. ${visibleWorkNotice} ${requiredWorkPagesNotice}`,
@@ -20,32 +19,15 @@ const definition = {
 };
 
 export function registerRequiredWorkTool(
-  register: (
-    name: "list_initiative_tasks",
-    tool: typeof definition,
-    callback: ToolCallback<typeof definition.inputSchema>,
-  ) => void,
-  read: (
+  read: Read<"list_initiative_tasks">,
+  listTasks: (
     options: RequestOptions<typeof listInitiativeTasksRoute>,
-  ) => Promise<CallToolResult>,
+  ) => Promise<Record<string, unknown>>,
 ): void {
-  register(
+  read(
     "list_initiative_tasks",
     definition,
-    ({ initiativeId: id, ...query }) => read({ params: { id }, query }),
+    ({ initiativeId: id, ...query }, signal) =>
+      listTasks({ params: { id }, query, signal }),
   );
 }
-
-export const requiredWorkTemplate = (client: Client) => ({
-  kind: "initiatives",
-  suffix: "/tasks",
-  label: "Tasks of an initiative",
-  description: `The first 200 required tasks. ${visibleWorkNotice} ${requiredWorkPagesNotice}`,
-  id: InitiativeId,
-  read: (id: string, signal: AbortSignal) =>
-    client.request(listInitiativeTasksRoute, {
-      params: { id },
-      query: { limit: 200 },
-      signal,
-    }),
-});

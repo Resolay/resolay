@@ -31,7 +31,7 @@ import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { workspace } from "./people.ts";
 import { openSignedIn } from "./sign-in.ts";
-import { expect, type Page, type Route, test } from "./test.ts";
+import { expect, type Locator, type Page, type Route, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block", locale: "en-US", timezoneId: "UTC" });
 
@@ -774,15 +774,20 @@ async function secondProject(
 const projectsOf = (page: Page) =>
   page.getByRole("region", { name: "Projects" });
 
+async function pressEnabled(button: Locator) {
+  await expect(button).toBeEnabled();
+  await button.press("Enter");
+}
+
 async function link(page: Page, name: string) {
-  await projectsOf(page)
-    .getByRole("button", { name: "Link project" })
-    .press("Enter");
+  await pressEnabled(
+    projectsOf(page).getByRole("button", { name: "Link project" }),
+  );
   await page.getByRole("button", { name, exact: true }).press("Enter");
 }
 
 const unlink = (page: Page, name: string) =>
-  page.getByRole("button", { name: `Unlink ${name}` }).press("Enter");
+  pressEnabled(page.getByRole("button", { name: `Unlink ${name}` }));
 
 test("links a project, requires its task and unlinks it", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });

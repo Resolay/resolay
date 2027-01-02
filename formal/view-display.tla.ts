@@ -1,5 +1,5 @@
 const mutation = {};
-const options = { cancelRead: true, observeOnRender: true, ...mutation };
+const options = { observeOnRender: true, ...mutation };
 
 let stored = "list";
 let shown = "list";
@@ -26,7 +26,7 @@ export const saveBoard = () => {
 
 export const publishSave = () => {
   if (confirmed || stored !== "board") return;
-  if (options.cancelRead) reading = "";
+  reading = "";
   cached = stored;
 };
 

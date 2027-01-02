@@ -15,6 +15,11 @@ export * from "@playwright/test";
 
 const addresses = new WeakMap<BrowserContext, string>();
 
+const withoutReadingAgainUnderControl = `navigator.serviceWorker?.addEventListener(
+  "controllerchange",
+  (event) => event.stopImmediatePropagation(),
+)`;
+
 function countedByTheServer(url: URL): boolean {
   return (
     url.origin === serverUrl.origin && /^\/(api|oauth)\//.test(url.pathname)
@@ -27,6 +32,7 @@ function fromAddress(route: Route, address: string) {
 
 export async function fromItsOwnAddress(
   context: BrowserContext,
+  { readsAgainUnderControl = false } = {},
 ): Promise<void> {
   if (addresses.has(context)) return;
   const address = ownAddress();
@@ -34,6 +40,8 @@ export async function fromItsOwnAddress(
   await context.route(countedByTheServer, (route) =>
     route.fallback(fromAddress(route, address)),
   );
+  if (!readsAgainUnderControl)
+    await context.addInitScript(withoutReadingAgainUnderControl);
 }
 
 export function fetchFromItsOwnAddress(
@@ -47,9 +55,14 @@ export function fetchFromItsOwnAddress(
 export const withoutPushManager = "delete window.PushManager";
 
 export const test = base.extend<
-  { resetDelays: undefined; sharedPersonalDisplays: undefined },
+  {
+    readsAgainUnderControl: boolean;
+    resetDelays: undefined;
+    sharedPersonalDisplays: undefined;
+  },
   { displayDatabase: TestDatabase }
 >({
+  readsAgainUnderControl: [false, { option: true }],
   displayDatabase: [
     async ({ browserName: _browserName }, use) => withTestDatabase(use),
     { scope: "worker" },
@@ -69,8 +82,11 @@ export const test = base.extend<
     },
     { auto: true },
   ],
-  context: async ({ context, browserName, serviceWorkers }, use) => {
-    await fromItsOwnAddress(context);
+  context: async (
+    { context, browserName, serviceWorkers, readsAgainUnderControl },
+    use,
+  ) => {
+    await fromItsOwnAddress(context, { readsAgainUnderControl });
     const pushLookupsNeverAnswer =
       browserName === "webkit" && serviceWorkers === "allow";
     if (pushLookupsNeverAnswer) {

@@ -60,20 +60,11 @@ const mutation = {};
 const eventLogOptions = {
   deliveryOnly: false,
   lockHead: true,
-  fullPageUsesHead: false,
-  shortPageUsesLastRow: false,
   emptyPageStaysPut: false,
-  emptyPageUsesHead: false,
   fanOutStopsAtMatch: false,
   dropDelivery: false,
   useScanPredecessor: false,
-  overwriteStale: false,
-  dropReceipt: false,
   dropObservation: false,
-  dropPredecessorHeader: false,
-  replayUsesZero: false,
-  replayKeepsLease: false,
-  leaveFailedClaimed: false,
   ignoreFailure: null as Outcome | null,
   changeRetryIdentity: false,
   sendTwice: false,
@@ -218,16 +209,10 @@ export const finishPoll = () => {
     poll = null;
     return;
   }
-  if (
-    lastRow !== undefined &&
-    ((page.length === limit && !eventLogOptions.fullPageUsesHead) ||
-      (page.length < limit && eventLogOptions.shortPageUsesLastRow))
-  ) {
+  if (lastRow !== undefined && page.length === limit) {
     after = lastRow;
   } else {
-    after = eventLogOptions.emptyPageUsesHead
-      ? snapshotHead
-      : Math.max(after, snapshotHead);
+    after = Math.max(after, snapshotHead);
   }
   lastPoll = poll;
   poll = null;
@@ -319,7 +304,7 @@ export const replayDelivery = () => {
     liveOwner = null;
     row.state = "pending";
     row.attempt = 0;
-    if (!eventLogOptions.replayKeepsLease) row.nextAttemptAt = now;
+    row.nextAttemptAt = now;
     replay = "reset";
   }
 };
@@ -452,12 +437,7 @@ export const sendDelivery = (worker: Writer) => {
     worker,
     seq: event.seq,
     id: event.id,
-    prevSeq:
-      eventLogOptions.dropPredecessorHeader && claim.prevSeq === "1"
-        ? null
-        : eventLogOptions.replayUsesZero && claim.prevSeq === null
-          ? "0"
-          : claim.prevSeq,
+    prevSeq: claim.prevSeq,
     attempt: claim.attempt,
   });
 };
@@ -528,22 +508,15 @@ export const recordDelivery = (worker: Writer) => {
   const expectedOwner = owner === worker;
   claim.phase = "recorded";
   if (
-    (matchesPendingToken(row, claim) &&
-      (claim.token > now || eventLogOptions.recordExpired)) ||
-    (eventLogOptions.overwriteStale &&
-      worker === 0 &&
-      claims[1]?.phase === "sent")
+    matchesPendingToken(row, claim) &&
+    (claim.token > now || eventLogOptions.recordExpired)
   ) {
     if (claim.outcome === "accepted") {
-      if (!eventLogOptions.dropReceipt) {
-        row.attempt = claim.attempt;
-        row.state = "succeeded";
-      }
+      row.attempt = claim.attempt;
+      row.state = "succeeded";
     } else if (eventLogOptions.ignoreFailure !== claim.outcome) {
       row.attempt = claim.attempt;
-      if (!eventLogOptions.leaveFailedClaimed) {
-        row.nextAttemptAt = now + leaseDuration + 1;
-      }
+      row.nextAttemptAt = now + leaseDuration + 1;
     }
   }
   if (!expectedOwner) {

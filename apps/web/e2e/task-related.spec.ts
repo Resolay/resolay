@@ -246,6 +246,9 @@ test("when another person removes a related link, focus stays near it without sc
   await remove(other);
   await expect(blocker).toBeFocused();
 
+  await expect(
+    page.getByRole("textbox", { name: "Description" }),
+  ).toContainText("Step 59");
   await link(middle).focus();
   await page.evaluate(() => scrollTo(0, innerHeight));
   await expect(page.locator("[data-task-context]")).toBeVisible();

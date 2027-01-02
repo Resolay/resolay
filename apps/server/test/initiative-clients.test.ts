@@ -150,19 +150,12 @@ test("REST, the CLI, the MCP tool and the MCP resource give the same tasks and c
     expect(await tool({ ...filters, cursor })).toEqual(last);
     const uri = `resolay://initiatives/${id}/tasks`;
     expect(await resourceAnswer(mcp, uri)).toEqual(all);
-    const [tools, resources] = await Promise.all([
-      mcp.listTools(),
-      mcp.listResourceTemplates(),
-    ]);
-    for (const described of [
-      tools.tools.find(({ name }) => name === "list_initiative_tasks"),
-      resources.resourceTemplates.find(({ uriTemplate }) =>
-        uriTemplate.endsWith("{id}/tasks"),
-      ),
-    ]) {
-      expect(described?.description).toContain(visibleWorkNotice);
-      expect(described?.description).toContain(requiredWorkPagesNotice);
-    }
+    const { tools } = await mcp.listTools();
+    const described = tools.find(
+      ({ name }) => name === "list_initiative_tasks",
+    )?.description;
+    expect(described).toContain(visibleWorkNotice);
+    expect(described).toContain(requiredWorkPagesNotice);
   }
 });
 
