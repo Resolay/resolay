@@ -5,7 +5,6 @@ import {
   createCommitmentRoute,
   getCommitmentRoute,
   listCommitmentsRoute,
-  OutcomeId,
   SettleCommitment,
   settleCommitmentRoute,
 } from "@resolay/schema";
@@ -15,6 +14,7 @@ import { outcomeId } from "./milestones.ts";
 import {
   type Answer,
   plannedWrite,
+  type Read,
   type Register,
   writeInput,
 } from "./planned-writes.ts";
@@ -35,11 +35,12 @@ const again =
 
 export function registerCommitmentTools(
   register: Register<keyof typeof commitmentToolScopes>,
+  read: Read<keyof typeof commitmentToolScopes>,
   answer: Answer,
   client: Client,
   signal: AbortSignal,
 ): void {
-  register(
+  read(
     "list_commitments",
     {
       description:
@@ -49,22 +50,21 @@ export function registerCommitmentTools(
         ...listCommitmentsRoute.request.query.shape,
       }),
     },
-    ({ outcomeId: id, ...query }) => {
-      const options = { params: { id }, query, signal };
-      return answer(() => client.request(listCommitmentsRoute, options));
-    },
+    ({ outcomeId: id, ...query }, signal) =>
+      client.request(listCommitmentsRoute, { params: { id }, query, signal }),
   );
 
-  register(
+  read(
     "get_commitment",
     {
       description: "Get a commitment of a project by its ID.",
       inputSchema: z.strictObject(one),
     },
-    ({ outcomeId: id, commitmentId }) => {
-      const options = { params: { id, commitmentId }, signal };
-      return answer(() => client.request(getCommitmentRoute, options));
-    },
+    ({ outcomeId: id, commitmentId }, signal) =>
+      client.request(getCommitmentRoute, {
+        params: { id, commitmentId },
+        signal,
+      }),
   );
 
   register(
@@ -106,18 +106,3 @@ export function registerCommitmentTools(
     },
   );
 }
-
-export const commitmentTemplate = (client: Client) => ({
-  kind: "outcomes",
-  suffix: "/commitments",
-  label: "Commitments of a Project",
-  description:
-    "The first 200 commitments of a project, newest first, open and settled.",
-  id: OutcomeId,
-  read: (id: string, signal: AbortSignal) =>
-    client.request(listCommitmentsRoute, {
-      params: { id },
-      query: { limit: 200 },
-      signal,
-    }),
-});

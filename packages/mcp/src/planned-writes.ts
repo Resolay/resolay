@@ -8,6 +8,14 @@ export type Register<Name extends string> = <Input extends z.ZodObject>(
   definition: { description: string; inputSchema: Input },
   callback: ToolCallback<Input>,
 ) => void;
+export type Read<Name extends string> = <Input extends z.ZodObject>(
+  name: Name,
+  definition: { description: string; inputSchema: Input },
+  run: (
+    args: z.output<Input>,
+    signal: AbortSignal,
+  ) => Promise<Record<string, unknown>>,
+) => void;
 export type Answer = (
   call: () => Promise<Record<string, unknown>>,
 ) => Promise<CallToolResult>;

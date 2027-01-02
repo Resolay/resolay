@@ -1,9 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { McpError } from "@modelcontextprotocol/sdk/types.js";
-import { requiredWorkPagesNotice, scopesHeldBy } from "@resolay/schema";
+import { scopesHeldBy } from "@resolay/schema";
 import { expect, onTestFinished, test } from "vitest";
 import { type Credentials, listen, send } from "./client.ts";
 import {
@@ -15,7 +16,9 @@ import {
   setMember,
   setUpWorkspace,
 } from "./fixtures.ts";
-import { act, person } from "./task-fixtures.ts";
+import { planningWorld } from "./initiative-fixtures.ts";
+import { clientsOf, resourceAnswer, toolAnswer } from "./planning-clients.ts";
+import { act, commentOn, person } from "./task-fixtures.ts";
 
 const transports = ["stdio", "/mcp", "/mcp/readonly"] as const;
 type Transport = (typeof transports)[number];
@@ -178,60 +181,6 @@ test.each(transports)(
         tools: { listChanged: true },
       });
       const mimeType = "application/json";
-      expect(await mcp.listResourceTemplates()).toEqual({
-        resourceTemplates: [
-          ["Team view", "resolay://views/{id}"],
-          ["Workspace view", "resolay://workspace-views/{id}"],
-          ["Project", "resolay://outcomes/{id}"],
-          ["Team", "resolay://teams/{key}"],
-          [
-            "Initiatives of a Project",
-            "resolay://outcomes/{id}/initiatives",
-            "The first 200 initiatives of a home project, newest first. Withdrawn ones are left out.",
-          ],
-          [
-            "Initiative",
-            "resolay://initiatives/{id}",
-            "The name, goal, owner and target date of an initiative.",
-          ],
-          [
-            "Tasks of an initiative",
-            "resolay://initiatives/{id}/tasks",
-            expect.stringContaining(requiredWorkPagesNotice),
-          ],
-          [
-            "Projects of an initiative",
-            "resolay://initiatives/{id}/outcomes",
-            "The first 200 projects linked to an initiative that you can open, newest first.",
-          ],
-          [
-            "Milestones of a Project",
-            "resolay://outcomes/{id}/milestones",
-            "The first 200 milestones of a project, newest first.",
-          ],
-          [
-            "Milestone",
-            "resolay://milestones/{id}",
-            "The name and target date of a milestone.",
-          ],
-          [
-            "Tasks of a milestone",
-            "resolay://milestones/{id}/tasks",
-            expect.stringContaining(requiredWorkPagesNotice),
-          ],
-          [
-            "Commitments of a Project",
-            "resolay://outcomes/{id}/commitments",
-            "The first 200 commitments of a project, newest first, open and settled.",
-          ],
-        ].map(([name, uriTemplate, description]) => ({
-          name,
-          uriTemplate,
-          mimeType,
-          ...(description && { description }),
-        })),
-      });
-
       const listed = (await walk(mcp)).flat();
       expect(listed).toEqual(visible);
       const fromRest: string[] = [];
@@ -366,5 +315,148 @@ test.each(transports)(
       expect((await mcp.readResource({ uri })).contents).toMatchObject([
         { uri, text },
       ]);
+  },
+);
+
+test.each(transports)(
+  "every resource template over %s answers like its tool, and nothing without access",
+  { timeout: 60_000 },
+  async (transport) => {
+    const w = await planningWorld();
+    const { workspace, mia, miaId, home, docs, tasks } = w;
+    const { app } = workspace;
+    const url = await listen(app);
+    const connect = async (as: Credentials) => {
+      const { secret } = await personalToken(workspace, as, ["read"]);
+      return clientsOf(url, secret, "initiative").connect(transport);
+    };
+    const add = async (path: string, body: object) => {
+      const list = await send(app, "GET", path, { as: mia });
+      const sent = await send(app, "POST", path, {
+        as: mia,
+        body,
+        headers: {
+          "Idempotency-Key": randomUUID(),
+          "If-Match": (list.body as { etag: string }).etag,
+        },
+      });
+      expect(sent.status, sent.text).toBe(201);
+      return (sent.body as { id: string }).id;
+    };
+    const of = `/api/v1/outcomes/${home}`;
+    const initiativeId = await add(`${of}/initiatives`, w.body);
+    const milestoneId = await add(`${of}/milestones`, {
+      name: "Beta",
+      targetOn: "2027-02-28",
+      taskIds: [tasks.sign],
+    });
+    const commitmentId = await add(`${of}/commitments`, { text: "Keep it." });
+    await commentOn(workspace, mia, tasks.sign, "Synthetic");
+    const mcp = await connect(mia);
+    const statuses = await toolAnswer(mcp, "list_task_statuses", {
+      team: "ENG",
+    });
+    const [status] = (statuses as { data: { id: string }[] }).data;
+    const initiative = { initiativeId };
+    const milestone = { milestoneId };
+    const project = { outcomeId: home };
+    const team = { team: "ENG" };
+    const readable: [path: string, tool: string, args: object][] = [
+      ["outcomes", "list_outcomes", {}],
+      ["outcomes/{id}", "get_outcome", { id: home }],
+      ["outcomes/{id}/updates", "list_outcome_updates", project],
+      ["outcomes/{id}/initiatives", "list_initiatives", project],
+      ["outcomes/{id}/milestones", "list_milestones", project],
+      ["outcomes/{id}/commitments", "list_commitments", project],
+      [
+        "outcomes/{id}/commitments/{commitmentId}",
+        "get_commitment",
+        { ...project, commitmentId },
+      ],
+      ["initiatives/{id}", "get_initiative", { id: initiativeId }],
+      ["initiatives/{id}/tasks", "list_initiative_tasks", initiative],
+      [
+        "initiatives/{id}/tasks/{taskId}",
+        "get_initiative_task",
+        { ...initiative, taskId: tasks.sign },
+      ],
+      ["initiatives/{id}/outcomes", "list_initiative_outcomes", initiative],
+      [
+        "initiatives/{id}/outcomes/{outcomeId}",
+        "get_initiative_outcome",
+        { ...initiative, outcomeId: docs },
+      ],
+      ["milestones/{id}", "get_milestone", { id: milestoneId }],
+      ["milestones/{id}/tasks", "list_milestone_tasks", milestone],
+      [
+        "milestones/{id}/tasks/{taskId}",
+        "get_milestone_task",
+        { ...milestone, taskId: tasks.sign },
+      ],
+      ["tasks", "list_tasks", {}],
+      ["tasks?q=mail+send", "list_tasks", { q: "mail send" }],
+      ["tasks?q=mail%20send", "list_tasks", { q: "mail send" }],
+      ["tasks/{id}", "get_task", { id: tasks.sign }],
+      ["tasks/{id}/comments", "list_comments", { taskId: tasks.sign }],
+      ["teams", "list_teams", {}],
+      ["teams", "list_projects", {}],
+      ["teams/{key}", "get_team", { query: "ENG" }],
+      ["teams/{key}", "get_project", { query: "ENG" }],
+      ["teams/{key}/templates", "list_templates", team],
+      ["teams/{key}/statuses", "list_task_statuses", team],
+      [
+        "teams/{key}/statuses/{statusId}",
+        "get_task_status",
+        { ...team, id: status?.id },
+      ],
+      ["views", "list_views", {}],
+      ["labels", "list_task_labels", {}],
+      ["users", "list_users", {}],
+      ["users/{id}", "get_user", { query: miaId }],
+      ["workspace", "get_workspace", {}],
+    ];
+    const uriOf = (path: string, args: object) => {
+      const values = Object.values(args);
+      return `resolay://${path.replace(/\{\w+\}/g, () => String(values.shift()))}`;
+    };
+    for (const [path, tool, args] of readable) {
+      const uri = uriOf(path, args);
+      expect(await resourceAnswer(mcp, uri), uri).toEqual(
+        await toolAnswer(mcp, tool, args),
+      );
+    }
+    const { resourceTemplates } = await mcp.listResourceTemplates();
+    expect(new Set(resourceTemplates.map((each) => each.uriTemplate))).toEqual(
+      new Set(
+        [
+          ...readable.map(([path]) => path.replace(/\?.*/, "")),
+          "views/{id}",
+          "workspace-views/{id}",
+        ].map((path) => `resolay://${path}`),
+      ),
+    );
+
+    const first = await resourceAnswer(mcp, "resolay://tasks?limit=1");
+    const page = { limit: 1, cursor: first.nextCursor as string };
+    const second = await resourceAnswer(
+      mcp,
+      `resolay://tasks?limit=1&cursor=${encodeURIComponent(page.cursor)}`,
+    );
+    expect(second).toEqual(await toolAnswer(mcp, "list_tasks", page));
+    expect(second.data[0].id).not.toBe(first.data[0].id);
+    const required = `resolay://initiatives/${initiativeId}/tasks`;
+    for (const query of ["bucket=nope", "nope=1", "limit=0", "cursor=nope"]) {
+      const uri = `${required}?${query}`;
+      const { code } = await refusalOf(mcp.readResource({ uri }));
+      expect(code, query).toBe(-32602);
+    }
+
+    const outsider = await person(workspace, "oz");
+    await expectMissing(await connect(outsider.credentials), [
+      `${required}?limit=1`,
+      ...readable
+        .filter(([path]) => path.includes("{") && path !== "users/{id}")
+        .map(([path, , args]) => uriOf(path, args)),
+    ]);
   },
 );
