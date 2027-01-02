@@ -40,6 +40,17 @@ async function browserCatalog(parts: number, options: string[]) {
   return JSON.parse(stdout) as {
     catalog: BrowserCase[];
     lanes: BrowserCase[][];
+    end?: { status: string };
+  };
+}
+
+function listFile(text: string) {
+  const dir = mkdtempSync(join(tmpdir(), "browser-list-"));
+  const path = join(dir, "list.txt");
+  writeFileSync(path, text);
+  return {
+    option: `--test-list=${path}`,
+    [Symbol.dispose]: () => rmSync(dir, { recursive: true }),
   };
 }
 
@@ -63,7 +74,8 @@ function expectPartition(catalog: string[], lanes: string[][]) {
 }
 
 async function expectBrowserLanes(parts: number, options: string[] = []) {
-  const { catalog, lanes } = await browserCatalog(parts, options);
+  const { catalog, lanes, end } = await browserCatalog(parts, options);
+  expect(end).toBeUndefined();
   const setup = catalog.filter((entry) => entry.project === "workspace setup");
   const firstRun = catalog.filter((entry) => entry.project === "first run");
   expect(setup.length).toBeGreaterThan(0);
@@ -92,44 +104,42 @@ test.concurrent("browser lanes of the full checks cover each case once and keep 
 
 test.concurrent("browser lanes of a pull request cover each case once, 100 to 150 in all, and each line of its list names one", async () => {
   const cases = await expectBrowserLanes(2, [`--test-list=${pullRequestList}`]);
-  expect(cases.map(({ line }) => line).sort()).toEqual(
-    pullRequestLines.toSorted(),
-  );
+  expect(linesOf(cases)).toEqual(pullRequestLines.toSorted());
   expect(cases.length).toBeGreaterThanOrEqual(100);
   expect(cases.length).toBeLessThanOrEqual(150);
 }, 100_000);
 
-test.concurrent("changed spec files add all their cases to a pull request once, also those of the acceptance project", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "changed-specs-"));
-  try {
-    const list = join(dir, "list.txt");
-    const added = ["first-run", "inbox", "keyboard-only"];
-    writeFileSync(
-      list,
-      [...pullRequestLines, ...added.map((name) => `${name}.spec.ts`)].join(
-        "\n",
-      ),
-    );
-    const lines = (
-      await expectBrowserLanes(2, [
-        "--project=acceptance",
-        `--test-list=${list}`,
-      ])
-    ).map(({ line }) => line);
-    expect(new Set(lines).size).toBe(lines.length);
-    expect(lines).toEqual(expect.arrayContaining(pullRequestLines));
-    const extra = lines.filter((line) => !pullRequestLines.includes(line));
-    expect(
-      new Set(extra.map((line) => line.split(" › ", 2).join(" "))),
-    ).toEqual(
-      new Set([
-        "[workspace] inbox.spec.ts",
-        "[acceptance] keyboard-only.spec.ts",
-      ]),
-    );
-  } finally {
-    rmSync(dir, { recursive: true });
-  }
+const linesOf = (cases: BrowserCase[]) => cases.map(({ line }) => line).sort();
+
+test.concurrent("a pull request runs its listed cases and every case of the changed spec files once, also those of the acceptance project", async () => {
+  const changed = ["first-run", "inbox", "keyboard-only"].map(
+    (name) => `${name}.spec.ts`,
+  );
+  using list = listFile([...pullRequestLines, "", ...changed].join("\n"));
+  const acceptance = "--project=acceptance";
+  const [cases, { catalog }] = await Promise.all([
+    expectBrowserLanes(2, [acceptance, list.option]),
+    browserCatalog(1, [acceptance, ...changed]),
+  ]);
+  const inChanged = catalog.filter(
+    ({ project }) => project !== "workspace setup",
+  );
+  for (const file of changed)
+    expect(linesOf(inChanged).join("\n")).toContain(`] › ${file} › `);
+  expect(linesOf(cases)).toEqual(
+    [...new Set([...pullRequestLines, ...linesOf(inChanged)])].sort(),
+  );
+}, 100_000);
+
+test.concurrent("a list fails the run when a changed file is joined to its last case", async () => {
+  using list = listFile(
+    `${pullRequestLines.join("\n")}keyboard-only.spec.ts\n`,
+  );
+  const { end } = await browserCatalog(2, [
+    "--project=acceptance",
+    list.option,
+  ]);
+  expect(end).toEqual({ status: "failed" });
 }, 100_000);
 
 const reported = (path: string[]) => ({ titlePath: () => ["", ...path] });

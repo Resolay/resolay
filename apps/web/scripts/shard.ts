@@ -34,7 +34,7 @@ export function caseLine(test: Pick<TestCase, "titlePath">) {
 export default class Shard implements Reporter {
   private selected: TestCase[] = [];
   private problems: string[] = [];
-  listed = list ? readFileSync(list, "utf8").trim().split("\n") : [];
+  listed = list ? readFileSync(list, "utf8").split("\n").filter(Boolean) : [];
 
   onTestEnd(
     test: Pick<TestCase, "titlePath">,
@@ -61,10 +61,12 @@ export default class Shard implements Reporter {
   }
 
   async preprocess({ config: { shard }, suite, testRun }: Plan) {
-    const specs = new Set(suite.allTests().map((t) => t.titlePath()[2]));
+    const names = new Set(
+      suite.allTests().flatMap((test) => [caseLine(test), test.titlePath()[2]]),
+    );
     for (const line of this.listed)
-      if (!line.includes(" › ") && !specs.has(line))
-        this.problems.push(`No browser test was found in ${line}`);
+      if (!names.has(line))
+        this.problems.push(`No browser test was found for ${line}`);
     const { E2E_DELAY_LINES, E2E_DELAY_SEED } = process.env;
     if (E2E_DELAY_LINES && E2E_DELAY_SEED) {
       const ranges: [string, number, number][] = JSON.parse(E2E_DELAY_LINES);

@@ -43,6 +43,8 @@ export default class Catalog implements Reporter {
           .map(describe),
       );
     }
-    console.log(JSON.stringify({ catalog, lanes }));
+    console.log(
+      JSON.stringify({ catalog, lanes, end: await reporter.onEnd() }),
+    );
   }
 }

@@ -93,7 +93,7 @@ To work on the web app with hot reload, start the server on port 3000 with `RESO
 | Migration drift       | `pnpm --filter @resolay/server db:generate`                                       | The command writes a new migration into `apps/server/drizzle`. Commit the generated migration.              |
 | Migration impact      | `pnpm test`                                                                       | A migration lacks its valid [impact file](#migration-impact) or exceeds it, or a file has no migration.     |
 | Documentation         | `pnpm docs:build`                                                                 | VitePress cannot build `docs/`, or a page links to a page that does not exist.                              |
-| Browser tests         | `scripts/e2e.sh --test-list=e2e/pull-request.txt`                                 | A Playwright test fails in Chromium.                                                                        |
+| Browser tests         | `scripts/e2e.sh --test-list=e2e/pull-request.txt`                                 | A Playwright test fails in Chromium. CI adds [changed test files](#the-full-checks), this command does not. |
 | Image and agent tests | `scripts/compose-smoke.sh`, `scripts/agent-e2e.sh`, and `scripts/agent-outage.sh` | The image does not build, the compose stack does not become ready, or an agent run against the stack fails. |
 | Upgrade test          | `scripts/upgrade-test.sh`, as [TESTING.md](TESTING.md#upgrade-test) describes     | Data, a session or a token fails after the upgrade, or the newest release fails on the updated database.    |
 
@@ -102,7 +102,7 @@ To work on the web app with hot reload, start the server on port 3000 with `RESO
 [`.github/workflows/full.yml`](.github/workflows/full.yml) runs every check of a pull request and these:
 
 - The Vitest tests with the tag `full`, as in `test("name", { tags: ["full"] }, …)`. Add the tag `migrations` to also run a Vitest test on pull requests that change a migration.
-- Every browser test in Chromium. A pull request runs those that [`pull-request.txt`](apps/web/e2e/pull-request.txt) names and every case of the spec files that it changes. A change of many files can take longer than five minutes. The job warns when a shared file changes, which adds no cases. Put a test in the list only if its failure must stop a merge, and take out one that matters less.
+- Every browser test in Chromium. In a pull request, CI runs the cases that [`pull-request.txt`](apps/web/e2e/pull-request.txt) names and every case of the spec files that the change adds or edits, except `captures.spec.ts` and `authentik-checklist.spec.ts`. The job warns when one of these two or a shared file changes, since they add no cases. Deleted files add nothing and give no warning. A change of many files can take longer than five minutes. Put a test in the list only if its failure must stop a merge, and take out one that matters less.
 - The Inbox, push, offline, card drag and wide box tests in Firefox and WebKit.
 - The [acceptance tests](#web-acceptance-screens) of widths, accessibility and keyboard use.
 - The browser tests that changed since the previous release, with delayed API responses.

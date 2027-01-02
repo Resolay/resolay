@@ -562,11 +562,17 @@ test.each<[string, Docker]>([
   expect((await runWith({ ...scannedFailure, ...change })).output).toBe("");
 });
 
-function shards(count: string, scan = 0, part = "1/1", added = "") {
+function shards(
+  count: string,
+  scan = 0,
+  part = "1/1",
+  added = "",
+  listed = "",
+) {
   const dir = fixture();
   const list = join(dir, "e2e/pull-request.txt");
   mkdirSync(join(dir, "e2e"));
-  writeFileSync(list, "listed\n");
+  writeFileSync(list, listed);
   mkdirSync(join(dir, "kept"));
   const script = readFileSync(join(root, "docker/e2e.sh"), "utf8").replace(
     "/home/pwuser/results",
@@ -624,11 +630,19 @@ test.for(["", "0", "-1", "01", "1x", "100"])(
   },
 );
 
-test("changed spec files join the list before the shards start", () => {
-  const { list } = shards("1", 0, "1/1", "a.spec.ts\nb/c.spec.ts");
-  expect(list).toBe("listed\na.spec.ts\nb/c.spec.ts\n");
-  expect(shards("1").list).toBe("listed\n");
-});
+test.each(["first\nlast\n", "first\nlast"])(
+  "changed spec files join the list %j on lines of their own",
+  (listed) => {
+    const { list } = shards("1", 0, "1/1", "a.spec.ts\nb/c.spec.ts", listed);
+    expect(list.split("\n").filter(Boolean)).toEqual([
+      "first",
+      "last",
+      "a.spec.ts",
+      "b/c.spec.ts",
+    ]);
+    expect(shards("1", 0, "1/1", "", listed).list).toBe(listed);
+  },
+);
 
 test("a part runs only its own shards of all the parts", () => {
   const { calls } = shards("2", 0, "2/4");
