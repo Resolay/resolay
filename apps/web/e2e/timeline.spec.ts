@@ -18,7 +18,7 @@ import {
 } from "@resolay/schema";
 import { contrast } from "../src/color-contrast.ts";
 import { moveFocusTo } from "./acceptance/keyboard.ts";
-import { stopFollowingChanges, watchReads } from "./api.ts";
+import { nextChangeCheck, stopFollowingChanges, watchReads } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { boxesOf, expectNoHorizontalScroll, resizeApp } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
@@ -1103,6 +1103,7 @@ test("when the spans cannot be read, the rows and the bars that are there stay, 
       },
     });
   });
+  await page.clock.install();
   await installApiSession(page, mira.api);
   await showTimeline(page, key);
   const rows = main(page).locator("[data-row]");
@@ -1131,6 +1132,7 @@ test("when the spans cannot be read, the rows and the bars that are there stay, 
   await expect(alert).toHaveCount(0);
   refusedUntil += 1;
   await change(row, { assigneeId: mira.user.id });
+  await nextChangeCheck(page);
   await expect(alert).toBeVisible({ timeout: 20_000 });
   await expect(barsShown).toHaveCount(2);
   await retry();

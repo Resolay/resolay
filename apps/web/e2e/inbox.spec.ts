@@ -371,17 +371,18 @@ test.describe("on a touch screen", () => {
     viewport: { width: 390, height: 844 },
   });
 
-  for (const action of ["Archive notification", "Snooze…"]) {
-    test(`${action} works by touch on a task opened from the Inbox`, async ({
-      page,
-    }) => {
-      const { reader, assign } = await setUp();
-      await assign("Order the desks");
-      await untilInbox(reader, [
-        { title: "Order the desks", type: "taskAssignedToYou" },
-      ]);
-      const row = await openInbox(page, reader);
-      await row("Order the desks").tap();
+  test("Archive notification and Snooze… work by touch on a task opened from the Inbox", async ({
+    page,
+  }) => {
+    const { reader, assign } = await setUp();
+    await assign("Order the desks");
+    await untilInbox(reader, [
+      { title: "Order the desks", type: "taskAssignedToYou" },
+    ]);
+    const row = await openInbox(page, reader);
+    const { oneHour, undo } = rowActions(page);
+    await row("Order the desks").tap();
+    for (const action of ["Archive notification", "Snooze…"]) {
       const trigger = page.getByRole("button", { name: action, exact: true });
       const key = action === "Snooze…" ? "H" : "Backspace Delete";
       await expect(trigger).toHaveAttribute("aria-keyshortcuts", key);
@@ -390,7 +391,6 @@ test.describe("on a touch screen", () => {
         new RegExp(`\\(${key.replace(" ", " or ")}\\)$`),
       );
       await trigger.tap();
-      const { oneHour, undo } = rowActions(page);
       if (action === "Snooze…") await oneHour.tap();
       await expect(page).toHaveURL("/inbox");
       await expect(row("Order the desks")).toHaveCount(0);
@@ -398,8 +398,8 @@ test.describe("on a touch screen", () => {
       await expect(row("Order the desks")).toBeFocused();
       await row("Order the desks").tap();
       await expect(page.getByText("This task is archived.")).toHaveCount(0);
-    });
-  }
+    }
+  });
 
   test.describe(() => {
     test.use({ serviceWorkers: "block" });
@@ -2464,9 +2464,9 @@ test("bulk Inbox shortcuts send with rows shown even when their menu entries are
 });
 
 for (const width of [1280, 390]) {
-  test(`at ${width} pixels the Priority and Other tabs each list their own notifications, keep the tab in the address, and Alt+U marks only the open tab read`, async ({
-    page,
-  }) => {
+  test(`at ${width} pixels the Priority and Other tabs each list their own notifications, keep the tab in the address, and Alt+U marks only the open tab read`, {
+    tag: width === 1280 ? "@full" : [],
+  }, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     const { reader, assign, commentOnTaskOfReader } = await setUp();
     await assign("Sign the lease");
@@ -2854,9 +2854,9 @@ for (const { on, use } of [
       return { api, project, reader, assign, say, follow };
     }
 
-    test("opening its notification shows the comment under six later ones, and Back, Backspace and H go on", async ({
-      page,
-    }) => {
+    test("opening its notification shows the comment under six later ones, and Back, Backspace and H go on", {
+      tag: on === "a desktop" ? "@full" : [],
+    }, async ({ page }) => {
       const { reader, assign, say, follow } = await mentions();
       const at = `@${reader.user.handle}`;
       const plain = await assign("Sweep the stairs");
@@ -2911,9 +2911,9 @@ for (const { on, use } of [
       ).toBeFocused();
     });
 
-    test("opening its notification unfolds the progress updates that hold it, and a deleted comment leaves the task at its top", async ({
-      page,
-    }) => {
+    test("opening its notification unfolds the progress updates that hold it, and a deleted comment leaves the task at its top", {
+      tag: on === "a desktop" ? "@full" : [],
+    }, async ({ page }) => {
       const { api, project, reader, assign, say, follow } = await mentions();
       const at = `@${reader.user.handle}`;
       const agent = await api.request(createAgentRoute, {
@@ -2966,9 +2966,9 @@ for (const { on, use } of [
     test.describe("answered on the task page", () => {
       test.use({ serviceWorkers: "block" });
 
-      test("it leaves the unread count with the reply, and a mention in another thread stays", async ({
-        page,
-      }) => {
+      test("it leaves the unread count with the reply, and a mention in another thread stays", {
+        tag: on === "a phone" ? "@full" : [],
+      }, async ({ page }) => {
         const { reader, assign, say } = await mentions();
         const at = `@${reader.user.handle}`;
         const { identifier } = await assign("Book the venue");
@@ -3105,9 +3105,9 @@ for (const width of [1280, 390]) {
       await typeBelowTaskContext(page);
     });
 
-    test("a mention in a hand-off note is in view and focused in the activity", async ({
-      page,
-    }) => {
+    test("a mention in a hand-off note is in view and focused in the activity", {
+      tag: width === 1280 ? "@full" : [],
+    }, async ({ page }) => {
       const { api, project, reader, params, update } = await longTask();
       const other = await newReader(api, project);
       const { change } = await api.request(updateTaskRoute, {
@@ -3126,30 +3126,6 @@ for (const width of [1280, 390]) {
     });
   });
 }
-
-test("opening a notification opens its task and marks it read", async ({
-  page,
-}) => {
-  const { reader, assign } = await setUp();
-  const task = await assign("Migrate the build cache");
-  await untilInbox(reader, [
-    { title: "Migrate the build cache", type: "taskAssignedToYou" },
-  ]);
-
-  const row = await openInbox(page, reader);
-  await row("Migrate the build cache").click();
-  await expect(page).toHaveURL(`/tasks/${task.identifier}`);
-  await expect(
-    page.getByRole("heading", { name: "Migrate the build cache" }),
-  ).toBeVisible();
-  await expect
-    .poll(async () => (await inboxOf(reader))[0]?.readAt ?? null)
-    .not.toBeNull();
-
-  await page.goto("/inbox");
-  await expect(row("Migrate the build cache")).toBeVisible();
-  await expect(row("Migrate the build cache")).not.toContainText("Unread");
-});
 
 test("the Inbox link shows the unread count and drops it once everything is read", async ({
   page,

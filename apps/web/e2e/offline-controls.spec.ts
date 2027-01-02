@@ -122,22 +122,7 @@ test("a choice in a picker already open when the connection drops is refused", a
   expect(saved.statusId).toBe(task.statusId);
 });
 
-test("an unopened task has a way back when its details are unavailable offline", async ({
-  page,
-  context,
-}) => {
-  const { link } = await listWithTask(page);
-  await setWorkerOffline(context, true);
-  await expect(page.getByText(savedData, { exact: true })).toBeVisible();
-  await link.click();
-  await expect(
-    page.getByText("This task isn't available offline", { exact: true }),
-  ).toBeVisible();
-  await page.getByRole("link", { name: "Back to My tasks" }).click();
-  await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
-});
-
-test("an unopened task reloads when the connection returns", async ({
+test("an unopened task has a way back when unavailable offline and reloads when the connection returns", async ({
   page,
   context,
 }) => {
@@ -146,7 +131,13 @@ test("an unopened task reloads when the connection returns", async ({
   await expect(page.getByText(savedData, { exact: true })).toBeVisible();
   await link.click();
   await expect(
-    page.getByText("This task isn't available offline"),
+    page.getByText("This task isn't available offline", { exact: true }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "Back to My tasks" }).click();
+  await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
+  await page.goBack();
+  await expect(
+    page.getByText("This task isn't available offline", { exact: true }),
   ).toBeVisible();
 
   await setWorkerOffline(context, false);

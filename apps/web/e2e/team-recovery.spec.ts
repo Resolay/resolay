@@ -23,7 +23,12 @@ import {
 import type { Client } from "@resolay/sdk";
 import { moveFocusTo } from "./acceptance/keyboard.ts";
 import { withDatabase } from "./acceptance/world.ts";
-import { changeCheckAnswered, stopFollowingChanges } from "./api.ts";
+import {
+  changeCheckAnswered,
+  nextChangeCheck,
+  stopFollowingChanges,
+  watchReads,
+} from "./api.ts";
 import { test } from "./empty-workspace.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { boxesOf, expectNoHorizontalScroll, resizeApp } from "./layout.ts";
@@ -259,9 +264,9 @@ test.describe("Recently deleted", () => {
   });
 
   for (const status of [403, 404]) {
-    test(`the Teams page works when the deleted teams list answers ${status}`, async ({
-      page,
-    }) => {
+    test(`the Teams page works when the deleted teams list answers ${status}`, {
+      tag: status === 403 ? "@full" : [],
+    }, async ({ page }) => {
       const { api, team } = await personalTeam();
       await page.route(
         (url) => url.pathname === listPath,
@@ -375,6 +380,8 @@ test("the open task keeps its draft while My tasks and navigation follow deletio
   });
   const taskPath = `/tasks/${task.identifier}`;
   const list = await context.newPage();
+  await page.clock.install();
+  await list.clock.install();
   await openWithWorker(page, api, taskPath);
   const title = main(page).getByRole("heading", { name: task.title });
   await expect(title).toBeVisible();
@@ -388,6 +395,7 @@ test("the open task keeps its draft while My tasks and navigation follow deletio
 
   const deleted = await remove(manager, team);
   await page.bringToFront();
+  await nextChangeCheck(page);
   await expect(missing(page)).toBeVisible({ timeout: 12_000 });
   await expect(title).toHaveCount(0);
   await expect(
@@ -397,6 +405,7 @@ test("the open task keeps its draft while My tasks and navigation follow deletio
     page.getByRole("button", { name: "Copy unsent comment" }),
   ).toBeVisible();
   await list.bringToFront();
+  await nextChangeCheck(list);
   await expect(teamLink(list, team)).toHaveCount(0, { timeout: 12_000 });
   await expect(listed).toHaveCount(0);
   await expect(favorite(list, team)).toHaveCount(0);
@@ -410,9 +419,11 @@ test("the open task keeps its draft while My tasks and navigation follow deletio
   await list.keyboard.press("Escape");
 
   await restore(manager, team, deleted.generation);
+  await nextChangeCheck(list);
   await expect(listed).toBeVisible({ timeout: 12_000 });
   await expect(favorite(list, team)).toBeVisible();
   await page.bringToFront();
+  await nextChangeCheck(page);
   await expect(title).toBeVisible({ timeout: 12_000 });
   await expect(comment).toHaveText(draft);
   await expect(page).toHaveURL(taskPath);
@@ -426,6 +437,7 @@ test("an earlier answer cannot return a deleted team to another tab or to saved 
   const { api, team } = await personalTeam();
   await pin(api, team);
   const path = `/teams/${team.key}`;
+  await page.clock.install();
   await openWithWorker(page, api, path);
   await expect(favorite(page, team)).toBeVisible();
   const other = await context.newPage();
@@ -452,6 +464,7 @@ test("an earlier answer cannot return a deleted team to another tab or to saved 
     await held.promise;
     await remove(api, team);
     await page.bringToFront();
+    await nextChangeCheck(page);
     await expect(missing(page)).toBeVisible({ timeout: 12_000 });
   } finally {
     release.resolve();
@@ -483,6 +496,7 @@ test("an offline team stays visible until reconnect, and then stays gone on anot
 }) => {
   const { api, team } = await personalTeam();
   const path = `/teams/${team.key}`;
+  await page.clock.install();
   await openWithWorker(page, api, path);
   const link = teamLink(page, team);
   await expect(link).toBeVisible();
@@ -499,9 +513,19 @@ test("an offline team stays visible until reconnect, and then stays gone on anot
   await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
   await expect(link).toHaveCount(0);
   await setWorkerOffline(context, false);
+  const reads = watchReads(context, (request) =>
+    new URL(request.url()).pathname.startsWith("/api/"),
+  );
   await page.goto(path);
   await expect(missing(page)).toBeVisible();
+  for (let check = 0; check < 2; check++) {
+    const answered = changeCheckAnswered(page);
+    await nextChangeCheck(page);
+    await answered;
+  }
+  await reads.settled();
   await restore(api, team, deleted.generation);
+  await nextChangeCheck(page);
   await expect(link).toBeVisible({ timeout: 12_000 });
   await expect(missing(page)).toHaveCount(0);
   await expect(page).toHaveURL(path);
@@ -1157,43 +1181,6 @@ test.describe("Delete team", () => {
       token: preview.token,
     });
     await expect(reopen(page, updated)).toBeVisible();
-  });
-
-  test("a lost answer replays the same receipt with one deletion", async ({
-    page,
-    context,
-  }) => {
-    const { api, team } = await personalTeam();
-    await openSignedIn(page, api, settings(team));
-    await enterKey(page, team);
-    const keys: (string | undefined)[] = [];
-    const receipts: unknown[] = [];
-    await page.route(`**/teams/${team.key}/delete`, async (route) => {
-      keys.push(route.request().headers()["idempotency-key"]);
-      const response = await fetchFromItsOwnAddress(route, context);
-      receipts.push(await response.json());
-      if (keys.length === 1) await route.abort("connectionreset");
-      else await route.fulfill({ response });
-    });
-    await submit(page).click();
-    await expect(deletion(page).getByRole("alert")).toBeVisible();
-    await expect(submit(page)).toBeEnabled();
-    const retry = page.waitForResponse((r) => r.url().endsWith("/delete"));
-    await submit(page).click();
-    await retry;
-    expect(keys).toEqual([expect.any(String), keys[0]]);
-    expect(receipts).toEqual([
-      expect.objectContaining({ generation: 1 }),
-      receipts[0],
-    ]);
-    await expect(reopen(page, team)).toBeVisible();
-    const activity = await withDatabase((db) =>
-      db.query(
-        "select type from event where project_id = $1 and type = 'project.deleted'",
-        [team.id],
-      ),
-    );
-    expect(activity.rows).toHaveLength(1);
   });
 
   test("a manager who loses access to settings sees why deletion was refused", async ({

@@ -5,29 +5,35 @@ import {
   updateOutcomeRoute,
   updateTaskRoute,
 } from "@resolay/schema";
-import { signedInApi } from "./api.ts";
-import { test } from "./empty-workspace.ts";
-import { admin } from "./instance.ts";
-import { newReader } from "./people.ts";
+import { uniqueSuffix } from "./instance.ts";
+import { newReader, workspace } from "./people.ts";
 import { openSignedIn, openWithoutChanges } from "./sign-in.ts";
-import { expect } from "./test.ts";
+import { expect, test } from "./test.ts";
+
+function uniqueKey(prefix: string) {
+  return `${prefix}${uniqueSuffix(6).toUpperCase()}`;
+}
 
 test("a project admin changes the key, and the old task and project URLs open under the new key", async ({
-  emptyWorkspace: { page, url },
+  page,
 }) => {
-  const api = await signedInApi(admin, undefined, url);
+  const { api } = await workspace();
+  const tag = uniqueSuffix(6);
+  const beforeKey = uniqueKey("B");
+  const otherKey = uniqueKey("O");
+  const afterKey = uniqueKey("A");
   const project = await api.request(createProjectRoute, {
-    body: { key: "BEFORE", name: "Billing" },
+    body: { key: beforeKey, name: `Billing ${tag}` },
   });
   await api.request(createProjectRoute, {
-    body: { key: "OTHER", name: "Other" },
+    body: { key: otherKey, name: `Other ${tag}` },
   });
   const { task } = await api.request(createTaskRoute, {
     body: { projectId: project.id, title: "Send the invoices" },
   });
-  expect(task.identifier).toBe("BEFORE-1");
+  expect(task.identifier).toBe(`${beforeKey}-1`);
 
-  await openSignedIn(page, api, "/teams/BEFORE/settings");
+  await openSignedIn(page, api, `/teams/${beforeKey}/settings`);
   const nameAndKey = page.getByRole("region", { name: "General" });
   await expect(nameAndKey).toContainText(
     "Changing the key changes the identifier of every task in this team",
@@ -36,48 +42,54 @@ test("a project admin changes the key, and the old task and project URLs open un
     "Old identifiers and links keep working.",
   );
 
-  await nameAndKey.getByLabel("Key").fill("OTHER");
+  await nameAndKey.getByLabel("Key").fill(otherKey);
   await nameAndKey.getByRole("button", { name: "Save" }).click();
   await expect(
     nameAndKey.getByText("Another team uses this key or used it before."),
   ).toBeVisible();
-  await expect(page).toHaveURL("/teams/BEFORE/settings");
+  await expect(page).toHaveURL(`/teams/${beforeKey}/settings`);
 
-  await nameAndKey.getByLabel("Name").fill("Invoicing");
-  await nameAndKey.getByLabel("Key").fill("AFTER");
+  const renamed = `Invoicing ${tag}`;
+  await nameAndKey.getByLabel("Name").fill(renamed);
+  await nameAndKey.getByLabel("Key").fill(afterKey);
   await nameAndKey.getByRole("button", { name: "Save" }).click();
-  await expect(page).toHaveURL("/teams/AFTER/settings");
+  await expect(page).toHaveURL(`/teams/${afterKey}/settings`);
   await expect(
-    page.getByRole("link", { name: "AFTER · Invoicing" }),
+    page.getByRole("link", { name: `${afterKey} · ${renamed}` }),
   ).toBeVisible();
-  await expect(nameAndKey.getByLabel("Key")).toHaveValue("AFTER");
+  await expect(nameAndKey.getByLabel("Key")).toHaveValue(afterKey);
 
-  await page.goto("/tasks/BEFORE-1");
-  await expect(page).toHaveURL("/tasks/AFTER-1");
+  await page.goto(`/tasks/${beforeKey}-1`);
+  await expect(page).toHaveURL(`/tasks/${afterKey}-1`);
   await expect(
     page.getByRole("heading", { name: "Send the invoices" }),
   ).toBeVisible();
   await page.goBack();
-  await expect(page).toHaveURL("/teams/AFTER/settings");
+  await expect(page).toHaveURL(`/teams/${afterKey}/settings`);
 
-  await page.goto("/teams/BEFORE?view=board");
-  await expect(page).toHaveURL("/teams/AFTER?view=board");
-  await expect(page.getByRole("link", { name: "AFTER-1" })).toContainText(
+  await page.goto(`/teams/${beforeKey}?view=board`);
+  await expect(page).toHaveURL(`/teams/${afterKey}?view=board`);
+  await expect(page.getByRole("link", { name: `${afterKey}-1` })).toContainText(
     "Send the invoices",
   );
   await page.goBack();
-  await expect(page).toHaveURL("/teams/AFTER/settings");
+  await expect(page).toHaveURL(`/teams/${afterKey}/settings`);
 });
 
 test("a task moved to another project takes that project's next number, and its old URL opens it", async ({
-  emptyWorkspace: { page, url },
+  page,
 }) => {
-  const api = await signedInApi(admin, undefined, url);
+  const { api } = await workspace();
+  const tag = uniqueSuffix(6);
+  const fromKey = uniqueKey("F");
+  const intoKey = uniqueKey("I");
+  const sourceName = `Support ${tag}`;
+  const targetName = `Platform ${tag}`;
   const source = await api.request(createProjectRoute, {
-    body: { key: "FROM", name: "Support" },
+    body: { key: fromKey, name: sourceName },
   });
   const target = await api.request(createProjectRoute, {
-    body: { key: "INTO", name: "Platform" },
+    body: { key: intoKey, name: targetName },
   });
   await api.request(createTaskRoute, {
     body: { projectId: target.id, title: "Already in the target" },
@@ -85,9 +97,9 @@ test("a task moved to another project takes that project's next number, and its 
   const { task } = await api.request(createTaskRoute, {
     body: { projectId: source.id, title: "Rotate the certificates" },
   });
-  expect(task.identifier).toBe("FROM-1");
+  expect(task.identifier).toBe(`${fromKey}-1`);
 
-  await openSignedIn(page, api, "/tasks/FROM-1");
+  await openSignedIn(page, api, `/tasks/${fromKey}-1`);
   await page.getByRole("button", { name: "Task actions" }).click();
   const actions = page.getByRole("menu", { name: "Task actions" });
   await expect(actions.getByRole("menuitem")).toHaveText([
@@ -106,12 +118,16 @@ test("a task moved to another project takes that project's next number, and its 
   ]);
   await actions.getByRole("menuitem", { name: "Move to team…" }).click();
   const move = page.getByRole("dialog");
-  await expect(move).toContainText("FROM-1 keeps opening it");
-  await expect(move.getByLabel("Team")).not.toContainText("Support (FROM)");
-  await move.getByLabel("Team").selectOption({ label: "Platform (INTO)" });
+  await expect(move).toContainText(`${fromKey}-1 keeps opening it`);
+  await expect(move.getByLabel("Team")).not.toContainText(
+    `${sourceName} (${fromKey})`,
+  );
+  await move
+    .getByLabel("Team")
+    .selectOption({ label: `${targetName} (${intoKey})` });
   await move.getByRole("button", { name: "Move", exact: true }).click();
 
-  await expect(page).toHaveURL("/tasks/INTO-2");
+  await expect(page).toHaveURL(`/tasks/${intoKey}-2`);
   await expect(move).toBeHidden();
   const heading = page.getByRole("heading", {
     name: "Rotate the certificates",
@@ -119,30 +135,34 @@ test("a task moved to another project takes that project's next number, and its 
   await expect(heading).toBeVisible();
   const timeline = page.getByRole("region", { name: "Activity" });
   await expect(timeline).toContainText(
-    "Ada Admin moved the task from FROM-1 to INTO-2",
+    `Ada Admin moved the task from ${fromKey}-1 to ${intoKey}-2`,
   );
   await expect(timeline).not.toContainText("deleted status");
 
-  await page.goto("/tasks/FROM-1");
-  await expect(page).toHaveURL("/tasks/INTO-2");
+  await page.goto(`/tasks/${fromKey}-1`);
+  await expect(page).toHaveURL(`/tasks/${intoKey}-2`);
   await expect(heading).toBeVisible();
 });
 
-test("moving a task warns when it leaves its project", async ({
-  emptyWorkspace: { page, url },
-}) => {
-  const api = await signedInApi(admin, undefined, url);
+test("moving a task warns when it leaves its project", async ({ page }) => {
+  const { api } = await workspace();
+  const tag = uniqueSuffix(6);
   const source = await api.request(createProjectRoute, {
-    body: { key: "SOURCE", name: "Source" },
+    body: { key: uniqueKey("S"), name: `Source ${tag}` },
   });
   const target = await api.request(createProjectRoute, {
-    body: { key: "TARGET", name: "Target" },
+    body: { key: uniqueKey("T"), name: `Target ${tag}` },
   });
   const participant = await api.request(createProjectRoute, {
-    body: { key: "SHARED", name: "Shared" },
+    body: { key: uniqueKey("P"), name: `Shared ${tag}` },
   });
+  const outcomeName = `Launch ${tag}`;
   const outcome = await api.request(createOutcomeRoute, {
-    body: { name: "Launch", leadTeamId: source.id, teamIds: [participant.id] },
+    body: {
+      name: outcomeName,
+      leadTeamId: source.id,
+      teamIds: [participant.id],
+    },
   });
   const { task } = await api.request(createTaskRoute, {
     body: { projectId: source.id, title: "Prepare", outcomeId: outcome.id },
@@ -153,11 +173,11 @@ test("moving a task warns when it leaves its project", async ({
   await page.getByRole("menuitem", { name: "Move to team…" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Team").selectOption(target.id);
-  await expect(dialog).toContainText("leaves the project Launch");
+  await expect(dialog).toContainText(`leaves the project ${outcomeName}`);
   await dialog.getByLabel("Team").selectOption(participant.id);
-  await expect(dialog).not.toContainText("leaves the project Launch");
+  await expect(dialog).not.toContainText(`leaves the project ${outcomeName}`);
   await dialog.getByLabel("Team").selectOption(target.id);
-  await expect(dialog).toContainText("leaves the project Launch");
+  await expect(dialog).toContainText(`leaves the project ${outcomeName}`);
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
@@ -183,18 +203,18 @@ test("moving a task warns when it leaves its project", async ({
   await expect(dialog).not.toContainText("The task leaves the project");
 });
 
-test("the move warning waits for the project to load", async ({
-  emptyWorkspace: { page, url },
-}) => {
-  const api = await signedInApi(admin, undefined, url);
+test("the move warning waits for the project to load", async ({ page }) => {
+  const { api } = await workspace();
+  const tag = uniqueSuffix(6);
   const source = await api.request(createProjectRoute, {
-    body: { key: "WAIT", name: "Source" },
+    body: { key: uniqueKey("W"), name: `Source ${tag}` },
   });
   const target = await api.request(createProjectRoute, {
-    body: { key: "DEST", name: "Destination" },
+    body: { key: uniqueKey("D"), name: `Destination ${tag}` },
   });
+  const projectName = `Launch ${tag}`;
   const project = await api.request(createOutcomeRoute, {
-    body: { name: "Launch", leadTeamId: source.id },
+    body: { name: projectName, leadTeamId: source.id },
   });
   const { task } = await api.request(createTaskRoute, {
     body: { projectId: source.id, title: "Prepare", outcomeId: project.id },
@@ -222,7 +242,7 @@ test("the move warning waits for the project to load", async ({
     ).toHaveCount(0);
     release.resolve();
     await expect(dialog.getByRole("status")).toHaveText(
-      "The task leaves the project Launch.",
+      `The task leaves the project ${projectName}.`,
     );
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await page.context().unroute(matches);
@@ -239,7 +259,7 @@ test("the move warning waits for the project to load", async ({
       await dialog.getByLabel("Team").selectOption(target.id);
       await refreshing.promise;
       await expect(dialog.getByRole("status")).toHaveText(
-        "The task leaves the project Launch.",
+        `The task leaves the project ${projectName}.`,
       );
     } finally {
       refresh.resolve();
@@ -250,28 +270,38 @@ test("the move warning waits for the project to load", async ({
 });
 
 test("the move warning handles a project the person cannot read", async ({
-  emptyWorkspace: { page, url },
+  page,
 }) => {
-  const api = await signedInApi(admin, undefined, url);
+  const { api } = await workspace();
+  const tag = uniqueSuffix(6);
   const source = await api.request(createProjectRoute, {
-    body: { key: "READ", name: "Source", visibility: "private" },
+    body: {
+      key: uniqueKey("R"),
+      name: `Source ${tag}`,
+      visibility: "private",
+    },
   });
   const target = await api.request(createProjectRoute, {
-    body: { key: "NEXT", name: "Destination", visibility: "public" },
+    body: {
+      key: uniqueKey("N"),
+      name: `Destination ${tag}`,
+      visibility: "public",
+    },
   });
   const lead = await api.request(createProjectRoute, {
-    body: { key: "LEAD", name: "Lead", visibility: "private" },
+    body: { key: uniqueKey("L"), name: `Lead ${tag}`, visibility: "private" },
   });
-  const reader = await newReader(api, source, undefined, url);
+  const reader = await newReader(api, source);
+  const projectName = `Launch ${tag}`;
   const project = await api.request(createOutcomeRoute, {
-    body: { name: "Launch", leadTeamId: lead.id, teamIds: [source.id] },
+    body: { name: projectName, leadTeamId: lead.id, teamIds: [source.id] },
   });
   const { task } = await api.request(createTaskRoute, {
     body: { projectId: source.id, title: "Prepare", outcomeId: project.id },
   });
   await openWithoutChanges(page, reader.api, `/tasks/${task.identifier}`);
   await expect(
-    page.getByRole("link", { name: "Launch", exact: true }),
+    page.getByRole("link", { name: projectName, exact: true }),
   ).toBeVisible();
   await api.request(updateTaskRoute, {
     params: { ref: task.id },

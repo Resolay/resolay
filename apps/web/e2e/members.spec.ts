@@ -99,6 +99,7 @@ test("an admin invites a member and copies the link shown once, and after the pe
   ]);
 
   const dialog = await openInvite(page);
+  await expect(dialog.getByText("Password sign-in is off")).toHaveCount(0);
   await dialog.getByLabel("Email", { exact: true }).fill(email);
   await expect(dialog.getByLabel("Invite as", { exact: true })).toHaveValue(
     "member",
@@ -352,25 +353,7 @@ test("changing a member's role to Admin lists them as an admin", async ({
   await expect(roleOf(rowOf(table, reader.user.email))).toHaveText("Admin");
 });
 
-test("the break-glass admin's row carries a badge and the command that changes it, and offers no actions", async ({
-  page,
-}) => {
-  await signIn(page, admin);
-  const table = await openMembers(page);
-  const row = rowOf(table, admin.email);
-  await expect(
-    row.getByText("Break-glass admin", { exact: true }),
-  ).toBeVisible();
-  await expect(row).toContainText(
-    "Changes only through resolay-server admin transfer-break-glass.",
-  );
-  await expect(row.locator("code")).toHaveText(
-    "resolay-server admin transfer-break-glass",
-  );
-  await expect(row.getByRole("button")).toHaveCount(0);
-});
-
-test("an admin's own row offers no actions, the break-glass admin's row stays locked, and other people's rows offer actions", async ({
+test("an admin's own row offers no actions, the break-glass admin's row carries its badge and transfer command without actions, and other people's rows offer actions", async ({
   page,
 }) => {
   const { api, project } = await workspace();
@@ -387,7 +370,15 @@ test("an admin's own row offers no actions, the break-glass admin's row stays lo
   await expect(roleOf(own)).toHaveText("Admin");
   await expect(own.getByRole("button")).toHaveCount(0);
   const breakGlass = rowOf(table, admin.email);
-  await expect(breakGlass).toContainText("Break-glass admin");
+  await expect(
+    breakGlass.getByText("Break-glass admin", { exact: true }),
+  ).toBeVisible();
+  await expect(breakGlass).toContainText(
+    "Changes only through resolay-server admin transfer-break-glass.",
+  );
+  await expect(breakGlass.locator("code")).toHaveText(
+    "resolay-server admin transfer-break-glass",
+  );
   await expect(breakGlass.getByRole("button")).toHaveCount(0);
   await expect(
     rowOf(table, other.user.email).getByRole("button", {
@@ -492,15 +483,6 @@ test.describe("with password sign-in off", () => {
     await role.selectOption({ label: "Admin" });
     await expect(note).toBeVisible();
   });
-});
-
-test("with password sign-in on, the invite dialog adds no sign-in note", async ({
-  page,
-}) => {
-  await signIn(page, admin);
-  await openMembers(page);
-  const dialog = await openInvite(page);
-  await expect(dialog.getByText("Password sign-in is off")).toHaveCount(0);
 });
 
 test("at 390 pixels wide the Members page does not scroll sideways, shows each person's email and two-factor state under their name, and a row's actions open", async ({

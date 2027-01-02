@@ -118,7 +118,7 @@ test("a person links a provider by signing in there once, returns to Security & 
   });
 });
 
-test("a person whose only way in is one provider sees why its Unlink is disabled, and has no password listed", async ({
+test("a person whose only way in is one provider sees why its Unlink is disabled, and has no password or two-factor authentication listed", async ({
   page,
 }) => {
   await withProvider(async ({ displayName }) => {
@@ -135,17 +135,6 @@ test("a person whose only way in is one provider sees why its Unlink is disabled
       "This is your only way to sign in, so you cannot unlink it.",
     );
     await expect(methods.getByText("Password", { exact: true })).toHaveCount(0);
-  });
-});
-
-test("a person without a password sees no two-factor authentication section, since it adds a code to password sign-in", async ({
-  page,
-}) => {
-  await withProvider(async ({ displayName }) => {
-    idp.signInAs(newcomer());
-    await continueWith(page, displayName);
-    await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
-    await expect(await openSignInMethods(page)).toBeVisible();
     await expect(
       page.getByRole("region", { name: "Two-factor authentication" }),
     ).toHaveCount(0);

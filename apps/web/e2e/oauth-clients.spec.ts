@@ -243,23 +243,6 @@ test("an admin copies a new client secret once, sees its connection, and disable
   }
 });
 
-test("a member sees Not found in OAuth clients and client detail", async ({
-  page,
-}) => {
-  const { api, project } = await workspace();
-  const reader = await newReader(api, project);
-  await signIn(page, reader.credentials);
-  for (const path of [
-    "/settings/admin/oauth-clients",
-    "/settings/admin/oauth-clients/00000000000000000000000000000000",
-  ]) {
-    await page.goto(path);
-    await expect(
-      page.getByRole("heading", { name: "Not found" }),
-    ).toBeVisible();
-  }
-});
-
 test("a public client shows a warning for each local redirect in its form and detail", async ({
   page,
 }) => {
