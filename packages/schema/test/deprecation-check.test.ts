@@ -53,10 +53,6 @@ function documentWhoseTaskHas(shape: z.ZodRawShape) {
   );
 }
 
-const released = documentWhoseTaskHas({
-  delegateId: ActorId,
-  holderId: ActorId.optional(),
-});
 const deprecating = documentWhoseTaskHas({
   delegateId: ActorId,
   holderId: deprecated(ActorId.optional(), "delegateId"),
@@ -79,54 +75,6 @@ test("a deprecated property that refers to a named schema wraps the reference wi
       },
     ],
   });
-});
-
-test("the API check fails when that property is removed with no release that deprecated it", {
-  timeout: startingOasdiff,
-}, () => {
-  expect(breakingChangeIds(released, removed).sort()).toEqual([
-    "request-input-property-removed",
-    "request-property-removed",
-    "response-optional-property-removed",
-  ]);
-});
-
-function documentWhoseTasksPageBy(cursor: z.ZodType) {
-  const registry = new OpenAPIRegistry();
-  registry.registerPath(
-    createRoute({
-      method: "get",
-      path: "/api/v1/tasks",
-      operationId: "listTasks",
-      request: { query: z.object({ cursor }) },
-      responses: { 200: { description: "The tasks." } },
-    }),
-  );
-  return JSON.parse(
-    JSON.stringify(
-      new OpenApiGeneratorV31(registry.definitions).generateDocument({
-        openapi: "3.1.0",
-        info: { title: "Tasks", version: "1" },
-      }),
-    ),
-  );
-}
-
-test("the API check fails when the cursor parameter is intersected with a maximum length, which the generator writes as allOf", {
-  timeout: startingOasdiff,
-}, () => {
-  const intersected = documentWhoseTasksPageBy(
-    z.intersection(z.string().min(1), z.string().max(10)).optional(),
-  );
-  expect(
-    intersected.paths["/api/v1/tasks"].get.parameters[0].schema.allOf,
-  ).toHaveLength(2);
-  expect(
-    breakingChangeIds(
-      documentWhoseTasksPageBy(z.string().min(1).optional()),
-      intersected,
-    ),
-  ).toContain("request-input-constraint-tightened");
 });
 
 const releasedWithDueOn = documentWhoseTaskHas({

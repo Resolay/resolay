@@ -9,6 +9,7 @@ import {
 import type { QueryClient } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, expect, type Mock, test, vi } from "vitest";
+import "./api.ts";
 import { savedAnswerHeader } from "./offline.ts";
 
 const NodeBroadcastChannel = BroadcastChannel;
