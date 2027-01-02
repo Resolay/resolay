@@ -657,3 +657,49 @@ test("a task that is finished leaves a view without completed tasks until Undo",
     await shows(page, "alpha", "cobalt", "bravo");
   }
 });
+
+for (const [showCompletedTasks, invalid] of [
+  ["all", "later"],
+  ["none", "true"],
+] as const)
+  test(`a link with an unknown choice of completed tasks keeps the saved ${showCompletedTasks}`, async ({
+    page,
+  }) => {
+    const { team, reader, tasks, view } = await seed(three);
+    await finish(team.key, tasks[0]);
+    const saved = { layout: "list", taskGrouping: "team", showCompletedTasks };
+    const { id, display } = await view(saved);
+    const shown = ["alpha", "cobalt", "bravo"].slice(
+      showCompletedTasks === "all" ? 0 : 1,
+    );
+    const writes: unknown[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "PATCH") writes.push(request.postDataJSON());
+    });
+    const link = `/views/${id}?completed=${invalid}&source=mail`;
+    await openSignedIn(page, reader.api, link);
+    await shows(page, ...shown);
+    await expect(button(page, "Save")).toHaveCount(0);
+    await grouping(page, "Priority").click();
+    await expect(button(page, "Save for me")).toBeVisible();
+    await page.goBack();
+    await expect(button(page, "Save for me")).toHaveCount(0);
+    await shows(page, ...shown);
+    await page.goForward();
+    await button(page, "Save for me").click();
+    await expect(button(page, "Save for me")).toHaveCount(0);
+    await grouping(page, "Assignee").click();
+    await button(page, "Save").click();
+    await expect(button(page, "Save")).toHaveCount(0);
+    await shows(page, ...shown);
+    await expect(page).toHaveURL(`/views/${id}?source=mail`);
+    const taskGrouping = "assignee";
+    expect(writes).toEqual([
+      { personalDisplay: { taskGrouping: "priority" } },
+      {
+        personalDisplay: { taskGrouping },
+        saveTogether: true,
+        display: { ...display, taskGrouping },
+      },
+    ]);
+  });
