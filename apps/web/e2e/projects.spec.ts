@@ -8,6 +8,7 @@ import {
   getOutcomeRoute,
   listOutcomesRoute,
   meRoute,
+  type OutcomeState,
   setProjectMemberRoute,
   updateOutcomeRoute,
 } from "@resolay/schema";
@@ -520,6 +521,93 @@ test("create, filter, edit, remove a team with tasks, archive and restore", asyn
   await expect(excluded).toBeVisible();
   await expect(revised).toHaveCount(0);
 });
+
+for (const entry of ["Workspace", "Team"] as const)
+  test(`the ${entry} Projects link lists unfinished projects until another State is chosen`, async ({
+    page,
+  }) => {
+    const { api } = await workspace();
+    const tag = uniqueSuffix().toUpperCase();
+    const team = await api.request(createProjectRoute, {
+      body: { key: `U${tag}`, name: `Upland ${tag}` },
+    });
+    const add = async (
+      name: string,
+      state: OutcomeState,
+      targetOn: string | null = null,
+    ) => {
+      const { id } = await api.request(createOutcomeRoute, {
+        body: { name: `${name} ${tag}`, leadTeamId: team.id, state, targetOn },
+      });
+      return id;
+    };
+    await add("Backlog", "backlog");
+    await add("Planned", "planned", "2027-03-01");
+    await add("Active", "started", "2027-02-01");
+    await add("Paused", "paused");
+    await add("Completed", "completed", "2027-01-01");
+    await add("Canceled", "canceled");
+    for (const id of [
+      await add("Old planned", "planned"),
+      await add("Old completed", "completed"),
+    ])
+      await api.request(archiveOutcomeRoute, { params: { id } });
+    const reader = await newReader(api, team);
+    await openSignedIn(page, reader.api, `/teams/${team.key}`);
+    const shows = (...names: string[]) =>
+      expect(
+        page.getByRole("row").getByRole("link", { name: new RegExp(tag) }),
+      ).toHaveText(names.map((name) => `${name} ${tag}`));
+    const state = page.getByLabel("State", { exact: true });
+    const archived = page.getByLabel("Show archived");
+    const search = page.getByLabel("Search", { exact: true });
+
+    const path = entry === "Team" ? `/projects?team=${team.key}` : "/projects";
+    await page
+      .getByRole(entry === "Team" ? "main" : "navigation")
+      .getByRole("link", { name: "Projects", exact: true })
+      .and(page.locator(`[href="${path}"]`))
+      .click();
+    await expect(page).toHaveURL(path);
+    await search.fill(tag);
+    await shows("Paused", "Active", "Planned", "Backlog");
+    await expect(state.locator("option:checked")).toHaveText("All unfinished");
+    await page.getByLabel("Order", { exact: true }).selectOption("target");
+    await shows("Active", "Planned", "Backlog", "Paused");
+
+    await archived.check();
+    await shows("Old planned");
+    await state.selectOption("All states");
+    await shows("Old completed", "Old planned");
+    await archived.uncheck();
+    const all = ["Completed", "Active", "Planned"];
+    const undated = ["Backlog", "Canceled", "Paused"];
+    await shows(...all, ...undated);
+    await expect(page).toHaveURL(/[?&]state=all(&|$)/);
+    await page.reload();
+    await expect(state.locator("option:checked")).toHaveText("All states");
+    await shows(...all, ...undated);
+
+    for (const name of ["Completed", "Canceled"]) {
+      await state.selectOption(name);
+      await shows(name);
+    }
+    await page.goBack();
+    await shows("Completed");
+    await page.reload();
+    await shows("Completed");
+    await state.selectOption("All unfinished");
+    await expect(page).not.toHaveURL(/[?&]state=/);
+    await page.reload();
+    await shows("Active", "Planned", "Backlog", "Paused");
+
+    await search.fill(`Completed ${tag}`);
+    await expect(
+      page.getByText(`No unfinished projects match "Completed ${tag}".`),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Show all states" }).click();
+    await shows("Completed");
+  });
 
 test("keyboard choices in the project menus keep focus and block the menu while saving", async ({
   page,
