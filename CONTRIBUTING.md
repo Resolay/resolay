@@ -89,7 +89,7 @@ To work on the web app with hot reload, start the server on port 3000 with `RESO
 | MCP tool list drift   | `pnpm --filter @resolay/mcp tools`                                                | The command changes `packages/mcp/tools.json`. Commit the regenerated file.                                 |
 | API stability         | `pnpm api:check`                                                                  | `openapi.json` or `tools.json` shows a breaking change since the previous release.                          |
 | Migration drift       | `pnpm --filter @resolay/server db:generate`                                       | The command writes a new migration into `apps/server/drizzle`. Commit the generated migration.              |
-| Migration impact      | `pnpm test`                                                                       | A migration lacks its valid [impact file](#migration-impact), or an impact file has no migration.           |
+| Migration impact      | `pnpm test`                                                                       | A migration lacks its valid [impact file](#migration-impact) or exceeds it, or a file has no migration.     |
 | Documentation         | `pnpm docs:build`                                                                 | VitePress cannot build `docs/`, or a page links to a page that does not exist.                              |
 | Browser tests         | `scripts/e2e.sh`                                                                  | A Playwright test fails in Chromium.                                                                        |
 | Image and agent tests | `scripts/compose-smoke.sh`, `scripts/agent-e2e.sh`, and `scripts/agent-outage.sh` | The image does not build, the compose stack does not become ready, or an agent run against the stack fails. |
@@ -153,7 +153,7 @@ Commit a file `apps/server/drizzle/<tag>.impact.json` with each new migration, w
 
 - `data`: the most destructive effect that applies to existing data.
   - `delete`: removes rows, or drops a column or a table, even when no row is deleted.
-  - `rewrite`: changes existing values.
+  - `rewrite`: changes existing values, or changes a column in a way that rewrites the table, such as a new type or `USING`.
   - `backfill`: fills an added column with a statement such as `UPDATE`.
   - `none`: none of these. A column that gets its value only from `ADD COLUMN ... DEFAULT` belongs here.
 - `rewrites`: the existing tables that PostgreSQL rewrites in full, also when `data` is `none`.
@@ -162,7 +162,7 @@ Commit a file `apps/server/drizzle/<tag>.impact.json` with each new migration, w
 
 The file does not change the advice to operators: [going back](docs/operating/upgrade.md#go-back-to-the-earlier-version) means restoring the backup.
 
-Nothing compares the file with the SQL, so derive each value from the SQL and from the code of the releases you name.
+`apps/server/test/migration-effects.test.ts` compares `data` and `rewrites` with what each migration does to a database without rows. A statement counts even when it matches no row, and `INSERT ... ON CONFLICT DO UPDATE` counts as an `UPDATE`. The comparison misses what depends on rows, everything that row triggers do, also in other tables, and `CLUSTER`. Derive these and `rollback` from the SQL and from the code of the releases you name.
 
 ## License of contributions
 
