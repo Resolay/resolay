@@ -35,6 +35,7 @@ import {
   text,
   UsageError,
 } from "./command-input.ts";
+import { commitmentCommands, commitmentUsage } from "./commitment-commands.ts";
 import { initiativeCommands, initiativeUsage } from "./initiative-commands.ts";
 import {
   initiativeOutcomeCommands,
@@ -68,7 +69,8 @@ ${initiativeUsage}
 ${requiredWorkUsage}
 ${initiativeTaskUsage}
 ${initiativeOutcomeUsage}
-${milestoneUsage}`;
+${milestoneUsage}
+${commitmentUsage}`;
 
 const createHeaders = z.object({ "idempotency-key": printableKey });
 
@@ -197,6 +199,7 @@ const commands = new Map<string, (args: string[]) => Call | Promise<Call>>([
   ...initiativeTaskCommands,
   ...initiativeOutcomeCommands,
   ...milestoneCommands,
+  ...commitmentCommands,
 ]);
 
 export const commandNames = [...commands.keys()];
