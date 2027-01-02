@@ -9,7 +9,7 @@ import {
   test,
   vi,
 } from "vitest";
-import type { TeamHandover } from "./offline.ts";
+import { type TeamHandover, takeControl } from "./offline.ts";
 
 const origin = "https://resolay.example.test";
 const firstKey = "AQEB";
@@ -180,7 +180,9 @@ async function browser(
   { cache, caches } = cacheStorage(),
 ) {
   const push = browserPush();
-  const registration = { pushManager: push.pushManager };
+  const worker = Object.assign(new EventTarget(), { state: "activating" });
+  const claim = vi.fn(async () => {});
+  const registration = { pushManager: push.pushManager, active: worker };
   const getRegistration = vi.fn(async () => registration);
   const server: {
     signedIn: string | null;
@@ -305,6 +307,7 @@ async function browser(
       listeners.set(type, listener),
     location: { origin },
     registration,
+    clients: { claim },
   });
   vi.stubGlobal("__PRECACHE__", { name: "precache", urls: [] });
   vi.stubGlobal("caches", caches);
@@ -318,8 +321,8 @@ async function browser(
       getRegistration,
     },
   });
-  const worker = "./sw.ts";
-  await import(worker);
+  const script = "./sw.ts";
+  await import(script);
   vi.stubGlobal("location", { href: `${origin}/`, origin });
   vi.stubGlobal("window", { PushManager: {}, Notification: {} });
   vi.stubGlobal("fetch", send);
@@ -340,6 +343,8 @@ async function browser(
 
   return {
     push,
+    worker,
+    claim,
     cache,
     caches,
     server,
@@ -366,9 +371,13 @@ async function browser(
     previewTheSignInLink: (method: string, path: string) =>
       send(path, { method }),
     openTheApp: () => send("/api/v1/me"),
-    open: send,
+    open: (
+      input: Request | string,
+      init: RequestInit = expecting(server.signedIn ?? "ada"),
+    ) => send(input, init),
     shownOffline,
-    openProjects: () => send("/api/v1/projects?limit=200"),
+    openProjects: () =>
+      send("/api/v1/projects?limit=200", expecting(server.signedIn ?? "ada")),
     personShownOffline: async (): Promise<string | null> =>
       (await shownOffline("/api/v1/me"))?.id ?? null,
     personNamedOffline: async () => (await shownOffline("/api/v1/me"))?.name,
@@ -958,8 +967,7 @@ describe.each(sessionEnds)("saved answers when $how", ({ endSession }) => {
     device.cache.put.mockRejectedValueOnce(cacheUnavailable);
     await device.openTheApp();
     expect(await device.failures()).toEqual([cacheUnavailable]);
-    await device.openProjects();
-    await device.failures();
+    await device.cache.put("/api/v1/projects?limit=200", Response.json({}));
     expect(device.cache.savedOfThePerson()).toEqual(["/api/v1/projects"]);
     device.caches.open.mockRejectedValue(cacheUnavailable);
     device.caches.delete.mockRejectedValue(cacheUndeletable);
@@ -1320,6 +1328,99 @@ test.each([
     expect(await device.failures()).toEqual([]);
   },
 );
+
+test("a page that asks for control while the worker activates gets it once that has ended", async () => {
+  const { worker, claim, postMessage, failures } = await browser();
+
+  postMessage(takeControl);
+  expect(claim).not.toHaveBeenCalled();
+  worker.state = "activated";
+  worker.dispatchEvent(new Event("statechange"));
+  expect(await failures()).toEqual([]);
+  expect(claim).toHaveBeenCalledTimes(1);
+
+  postMessage(takeControl);
+  expect(claim).toHaveBeenCalledTimes(2);
+});
+
+test("a personal answer is saved only once the worker knows whose it is", async () => {
+  const device = await browser();
+  const openTask = (person: string) => {
+    device.answer.mockResolvedValueOnce(Response.json({}));
+    return device.open("/api/v1/tasks/ENG-1", expecting(person));
+  };
+
+  await openTask("ada");
+  handOver(device, "GAR", "Weed the beds");
+  expect(await device.failures()).toEqual([]);
+  expect(device.cache.savedOfThePerson()).toEqual([]);
+
+  await device.openTheApp();
+  await openTask("grace");
+  expect(await device.failures()).toEqual([]);
+  expect(device.cache.savedOfThePerson()).toEqual(["/api/v1/me"]);
+
+  await openTask("ada");
+  expect(await device.failures()).toEqual([]);
+  expect(device.cache.savedOfThePerson()).toContain("/api/v1/tasks/ENG-1");
+});
+
+test("an answer to a request that names nobody is not saved when a person becomes known meanwhile", async () => {
+  const device = await browser();
+  const late = bodyThatEndsLater("{}");
+  device.answer.mockResolvedValueOnce(new Response(late.body));
+  const pending = device.open("/api/v1/tasks/ENG-1", {});
+
+  device.server.signedIn = "grace";
+  await device.openTheApp();
+  late.end();
+  await pending;
+
+  expect(await device.failures()).toEqual([]);
+  expect(device.cache.savedOfThePerson()).toEqual(["/api/v1/me"]);
+});
+
+test("an answer right after the person's own one is saved, however long that one takes to be read", async () => {
+  const device = await browser();
+  const reading = Promise.withResolvers<void>();
+  const readLate = (answer: Response): Response => {
+    const clone = answer.clone.bind(answer);
+    const json = answer.json.bind(answer);
+    answer.clone = () => readLate(clone());
+    answer.json = () => reading.promise.then(json);
+    return answer;
+  };
+  device.answer.mockResolvedValueOnce(
+    readLate(Response.json({ id: "ada", kind: "human" })),
+  );
+  await device.openTheApp();
+  device.answer.mockResolvedValueOnce(Response.json({}));
+  await device.open("/api/v1/tasks/ENG-1");
+  reading.resolve();
+
+  expect(await device.failures()).toEqual([]);
+  expect(device.cache.savedOfThePerson()).toContain("/api/v1/tasks/ENG-1");
+});
+
+test("the first known person gets no answer that was there before, and keeps push", async () => {
+  const device = await browser();
+  await device.turnOnPush();
+  device.answer.mockResolvedValueOnce(Response.json({}));
+  await device.open("/api/v1/tasks/ENG-1", expecting("ada"));
+  expect(await device.failures()).toEqual([]);
+  await device.cache.put("/api/v1/tasks/ENG-2", Response.json({}));
+
+  device.server.signedIn = "grace";
+  await device.openTheApp();
+
+  expect(await device.failures()).toEqual([]);
+  expect(device.cache.savedOfThePerson()).toEqual(["/api/v1/me"]);
+  for (const task of ["ENG-1", "ENG-2"])
+    expect(
+      await device.shownOffline(`/api/v1/tasks/${task}`, expecting("grace")),
+    ).toBeNull();
+  expect(device.push.unsubscribe).not.toHaveBeenCalled();
+});
 
 test("an answer whose body ends after the next person signed in is not saved", async () => {
   const device = await adaSignedIn();
@@ -2102,9 +2203,13 @@ describe.each([
       expect(device.cache.savedOfThePerson()).toEqual([]);
 
       await device.signIn("grace");
+      await device.openTheApp();
       await device.openProjects();
       await device.failures();
-      expect(device.cache.savedOfThePerson()).toEqual(["/api/v1/projects"]);
+      expect(device.cache.savedOfThePerson()).toEqual([
+        "/api/v1/me",
+        "/api/v1/projects",
+      ]);
     },
   );
 
@@ -2304,10 +2409,10 @@ test("the next person's first saved answer replaces the outgoing person's answer
   device.caches.open.mockReset();
   device.caches.delete.mockReset();
 
-  await device.openProjects();
+  await device.openTheApp();
 
   expect(await device.failures()).toEqual([cacheUndeletable]);
-  expect(device.cache.savedOfThePerson()).toEqual(["/api/v1/projects"]);
+  expect(await device.personShownOffline()).toBe("grace");
 });
 
 describe.each([

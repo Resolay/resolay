@@ -12,9 +12,7 @@ import {
 } from "../../db/initiative-tasks.ts";
 import type { AppDependencies } from "../app.ts";
 import type { AppEnv } from "../caller.ts";
-import { replayHeaders, unanswered } from "../idempotency.ts";
-import { admitPlanning, transactPlanned } from "../planning.ts";
-import { problem } from "../problem.ts";
+import { admitPlanning, answerFound, writePlanned } from "../planning.ts";
 
 const routes = [
   {
@@ -39,34 +37,29 @@ export function registerPlannedTaskRoutes(
   for (const { plan, get, save } of routes) {
     app.openapi({ ...get, middleware: reads }, async (c) => {
       const { id, taskId } = c.req.valid("param");
-      const caller = c.get("planner");
-      const found = await findPlannedTask(db, caller, plan, id, taskId);
-      if (!found) return problem(c, "not-found");
-      return c.json(found, 200, { ETag: found.etag });
+      return answerFound(
+        c,
+        await findPlannedTask(db, c.get("planner"), plan, id, taskId),
+      );
     });
 
-    app.openapi({ ...save, middleware: writes }, async (c) => {
+    app.openapi({ ...save, middleware: writes }, (c) => {
       const caller = c.get("planner");
       const { id, taskId } = c.req.valid("param");
       const sent = {
         headers: c.req.valid("header"),
         body: c.req.valid("json"),
       };
-      const run = await transactPlanned(
+      return writePlanned(
         c,
         db,
         sent,
+        200,
         plan.stale,
         (tx, body, tag) =>
           savePlannedTask(tx, caller, plan, id, taskId, body, tag),
+        () => findPlannedTask(db, caller, plan, id, taskId),
       );
-      if (run.outcome !== "answered") return unanswered(c, run);
-      const now = await findPlannedTask(db, caller, plan, id, taskId);
-      if (!now) return problem(c, "not-found");
-      return c.json(now, 200, {
-        ETag: now.etag,
-        ...replayHeaders(run.replayed),
-      });
     });
   }
 }

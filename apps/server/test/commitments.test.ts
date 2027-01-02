@@ -125,6 +125,15 @@ test("of two settlements at once with one tag one wins, and it is final", async 
   expect(await w.count()).toBe(2);
 });
 
+test("creating with the set tag from before another creation gets 412", async () => {
+  const w = await commitmentWorld();
+  const tag = await w.setTag(w.mia);
+  await w.created();
+  const late = await w.create(w.mia, tag);
+  expect(refused(late, "precondition-failed")).not.toHaveProperty("version");
+  expect(await w.count()).toBe(1);
+});
+
 test("a repeat answers the commitment as it is now, and 404 after lost access", async () => {
   const w = await commitmentWorld();
   const tag = await w.setTag(w.mia);
