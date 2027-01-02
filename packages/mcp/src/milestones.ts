@@ -28,7 +28,7 @@ export const milestoneToolScopes = {
   save_milestone: "tasks:write",
 } as const;
 
-const outcomeId = OutcomeId.describe("A project ID from list_outcomes.");
+export const outcomeId = OutcomeId.describe("A project ID from list_outcomes.");
 const NewMilestone = CreateMilestone.extend({
   outcomeId,
   taskIds: CreateMilestone.shape.taskIds.describe(
