@@ -352,6 +352,39 @@ describe("labels and label groups", () => {
   );
 
   test.each(namedPaths)(
+    "%s: two renames and a creation that give one name in one scope at once leave it to one entry",
+    async (path) => {
+      const workspace = await setUpWorkspace();
+      const eng = await createProject(workspace, workspace.admin, "ENG");
+      const post = poster(workspace);
+      for (const scope of [{}, { projectId: eng.id }]) {
+        const name = `Shared ${Object.keys(scope).length}`;
+        const existing = await Promise.all(
+          ["first", "second"].map((each) =>
+            post(path, { name: `${name} ${each}`, ...scope }),
+          ),
+        );
+        const sent = await Promise.all([
+          post(path, { name, ...scope }),
+          ...existing.map(({ body }) =>
+            send(
+              workspace.app,
+              "PATCH",
+              `${path}/${(body as { id: string }).id}`,
+              { as: workspace.admin, body: { name } },
+            ),
+          ),
+        ]);
+        const denied = sent.filter(({ status }) => status >= 400);
+        expect(denied).toHaveLength(2);
+        for (const each of denied) {
+          expect(refused(each, "name-taken").detail).toBeUndefined();
+        }
+      }
+    },
+  );
+
+  test.each(namedPaths)(
     "%s: a workspace-wide entry and a project entry of one name, created at once, never both commit",
     async (path) => {
       const workspace = await setUpWorkspace();
