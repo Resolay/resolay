@@ -224,24 +224,18 @@ async function setUpAllChannels() {
   await setMember(workspace, team.key, idleAgent.id);
   const agentReceiver = await startReceiver();
   const idleReceiver = await startReceiver();
-  await act(
-    workspace,
-    workspace.admin,
-    "PUT",
-    `/api/v1/agents/${agent.id}/webhook`,
-    {
-      url: agentReceiver.url,
-    },
-  );
-  await act(
-    workspace,
-    workspace.admin,
-    "PUT",
-    `/api/v1/agents/${idleAgent.id}/webhook`,
-    {
-      url: idleReceiver.url,
-    },
-  );
+  for (const [{ id }, { url }] of [
+    [agent, agentReceiver],
+    [idleAgent, idleReceiver],
+  ] as const) {
+    await act(
+      workspace,
+      workspace.admin,
+      "PUT",
+      `/api/v1/agents/${id}/webhook`,
+      { url },
+    );
+  }
 
   await reader.listRepositories();
   const dispatch = () =>
@@ -255,6 +249,15 @@ async function setUpAllChannels() {
   };
   const change = (changes: Partial<HostedPull>, key = "42/7") =>
     pulls.set(key, pullOf({ ...pulls.get(key), ...changes }));
+  const archiveHolderNotification = async () => {
+    const [shown] = await inboxOf(workspace, holder.credentials);
+    await act(
+      workspace,
+      holder.credentials,
+      "POST",
+      `/api/v1/notifications/${shown?.id}/archive`,
+    );
+  };
   const clearMailAndPush = () => {
     smtp.received.length = 0;
     workspace.pushService.received.length = 0;
@@ -281,6 +284,7 @@ async function setUpAllChannels() {
     dispatch,
     read,
     change,
+    archiveHolderNotification,
     clearMailAndPush,
   };
 }
@@ -383,12 +387,7 @@ test("failing checks notify only the human holder in Priority across Inbox, emai
   });
   expect(await ctx.read()).toBe(true);
   await ctx.dispatch();
-  await act(
-    workspace,
-    holder.credentials,
-    "POST",
-    `/api/v1/notifications/${(await inboxOf(workspace, holder.credentials))[0]?.id}/archive`,
-  );
+  await ctx.archiveHolderNotification();
   ctx.clearMailAndPush();
 
   ctx.change({
@@ -447,12 +446,7 @@ test("failing checks notify only the human holder in Priority across Inbox, emai
   });
   expect(await ctx.read()).toBe(true);
   await ctx.dispatch();
-  await act(
-    workspace,
-    holder.credentials,
-    "POST",
-    `/api/v1/notifications/${(await inboxOf(workspace, holder.credentials))[0]?.id}/archive`,
-  );
+  await ctx.archiveHolderNotification();
   ctx.clearMailAndPush();
   ctx.change({ runs: [failed], head: sha("b") });
   expect(await ctx.read()).toBe(true);
@@ -474,12 +468,7 @@ test("when checks change back and forth, Inbox, email, and push send one message
   });
   expect(await ctx.read()).toBe(true);
   await ctx.dispatch();
-  await act(
-    workspace,
-    holder.credentials,
-    "POST",
-    `/api/v1/notifications/${(await inboxOf(workspace, holder.credentials))[0]?.id}/archive`,
-  );
+  await ctx.archiveHolderNotification();
   ctx.clearMailAndPush();
 
   for (const runs of [[failed], [passed], [failed], [running], [failed]]) {
@@ -621,12 +610,7 @@ test("L4 holds for Inbox, email, push, and the holding agent's webhook when the 
   });
   expect(await ctx.read()).toBe(true);
   await ctx.dispatch();
-  await act(
-    workspace,
-    holder.credentials,
-    "POST",
-    `/api/v1/notifications/${(await inboxOf(workspace, holder.credentials))[0]?.id}/archive`,
-  );
+  await ctx.archiveHolderNotification();
   ctx.clearMailAndPush();
 
   const lost = ctx.hosted.repositories.splice(0, 1);
@@ -692,12 +676,7 @@ test("when review and checks change in one read, the holder gets the Priority ch
   });
   expect(await ctx.read()).toBe(true);
   await ctx.dispatch();
-  await act(
-    workspace,
-    holder.credentials,
-    "POST",
-    `/api/v1/notifications/${(await inboxOf(workspace, holder.credentials))[0]?.id}/archive`,
-  );
+  await ctx.archiveHolderNotification();
   ctx.clearMailAndPush();
 
   ctx.change({ reviews: [changesRequested], runs: [failed] });
@@ -724,12 +703,7 @@ test("without SMTP, an unread failed-checks entry older than the email digest de
   const dispatchWithoutEmail = () => dispatchOnce(dispatcherFor(workspace));
   expect(await ctx.read()).toBe(true);
   await dispatchWithoutEmail();
-  await act(
-    workspace,
-    holder.credentials,
-    "POST",
-    `/api/v1/notifications/${(await inboxOf(workspace, holder.credentials))[0]?.id}/archive`,
-  );
+  await ctx.archiveHolderNotification();
   ctx.clearMailAndPush();
 
   ctx.change({ head: sha("a"), runs: [failed] });
