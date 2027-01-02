@@ -104,38 +104,30 @@ const fields: readonly {
 ];
 
 const notOnTimeline = ["fieldLabels", "fieldTimeInStatus"];
-const notAcrossTeams = [
-  "fieldAssignee",
-  "fieldLabels",
-  "fieldTimeWithHolder",
-  "fieldParent",
-  "fieldSubTasks",
-];
+const acrossTeams = ["fieldPriority", "fieldTimeInStatus"];
 
 function FieldChoices({
   display,
-  hidden,
+  choices,
   onChange,
   children,
 }: {
   display: Display;
-  hidden: readonly string[];
+  choices: typeof fields;
   onChange: (changes: Partial<Display>) => void;
   children?: ReactNode;
 }) {
   return (
     <DropdownMenu.Group aria-label="Display properties" className="py-0.5">
       <MenuLabel>Display properties</MenuLabel>
-      {fields.map(({ key, label }) =>
-        hidden.includes(key) ? null : (
-          <CheckChoice
-            key={key}
-            label={label}
-            checked={display[key]}
-            onChange={(shown) => onChange({ [key]: shown })}
-          />
-        ),
-      )}
+      {choices.map(({ key, label }) => (
+        <CheckChoice
+          key={key}
+          label={label}
+          checked={display[key]}
+          onChange={(shown) => onChange({ [key]: shown })}
+        />
+      ))}
       {children}
     </DropdownMenu.Group>
   );
@@ -326,7 +318,7 @@ export function OrderMenu({
         />
         <FieldChoices
           display={display}
-          hidden={notAcrossTeams}
+          choices={fields.filter(({ key }) => acrossTeams.includes(key))}
           onChange={onChange}
         />
       </MenuContent>
@@ -428,7 +420,10 @@ export function DisplayMenu({ options }: { options: DisplayOptions }) {
           ) : null}
           <FieldChoices
             display={display}
-            hidden={display.showTimeline ? notOnTimeline : []}
+            choices={fields.filter(
+              ({ key }) =>
+                !display.showTimeline || !notOnTimeline.includes(key),
+            )}
             onChange={change}
           >
             {"fieldLastHandoff" in shape && layout === "list" && (

@@ -182,6 +182,11 @@ function fieldsUnlike(
   return unlike.length ? readFields(Object.fromEntries(unlike)) : undefined;
 }
 
+const sharedDisplayOf = (view: WorkspaceView | undefined) =>
+  ({ ...displayViews.allTasks.builtIn, ...view?.display }) as Display;
+const savedDisplayOf = (view: WorkspaceView | undefined) =>
+  ({ ...sharedDisplayOf(view), ...view?.personalDisplay }) as Display;
+
 const savedGroupingOf = (view: WorkspaceView | undefined) =>
   workspaceGroupingOf(
     view?.personalDisplay?.taskGrouping ?? view?.display.taskGrouping,
@@ -510,14 +515,8 @@ function WorkspaceFilters({
   const group = search.group ?? savedGroup;
   const regrouped = group !== savedGroup;
   const timeZone = view?.timeZone ?? browserZone();
-  const sharedDisplay = {
-    ...displayViews.allTasks.builtIn,
-    ...view?.display,
-  } as Display;
-  const savedDisplay = {
-    ...sharedDisplay,
-    ...view?.personalDisplay,
-  } as Display;
+  const sharedDisplay = sharedDisplayOf(view);
+  const savedDisplay = savedDisplayOf(view);
   const fields = readFields(search.fields);
   const changedFields = fieldsUnlike(fields, savedDisplay);
   const display = {
@@ -537,7 +536,7 @@ function WorkspaceFilters({
         ...search,
         fields: fieldsUnlike(
           { ...fields, ...toggled },
-          write.isPending ? undefined : savedDisplay,
+          saving ? undefined : savedDisplay,
         ),
       });
       return;
@@ -740,34 +739,42 @@ function WorkspaceFilters({
         entry,
       },
       {
-        onSuccess: () => {
+        onSettled: (_, error) => {
           const latest = router.latestLocation;
+          if (session !== currentSession() || latest.pathname !== pathname)
+            return;
+          const saved = !error && savedFrom(latest.state, entry);
           const kept = readWorkspaceDraft(latest.search.draft);
           const dropDraft =
-            !!savedDraft && JSON.stringify(kept.data) === savedDraft;
-          const dropGroup = regrouped && latest.search.group === search.group;
+            saved && !!savedDraft && JSON.stringify(kept.data) === savedDraft;
+          const dropOrder = saved && ordered;
+          const dropGroup =
+            saved && regrouped && latest.search.group === search.group;
           const dropCompleted =
-            completedChanged && latest.search.completed === search.completed;
+            saved &&
+            completedChanged &&
+            latest.search.completed === search.completed;
+          const inLink = readFields(latest.search.fields);
+          const unsaved = fieldsUnlike(
+            inLink,
+            savedDisplayOf(cache.getQueryData(workspaceViewKey(id))),
+          );
+          const dropFields = JSON.stringify(inLink) !== JSON.stringify(unsaved);
           if (
-            session === currentSession() &&
-            latest.pathname === pathname &&
-            savedFrom(latest.state, entry) &&
-            (dropDraft ||
-              ordered ||
-              dropGroup ||
-              dropCompleted ||
-              changedFields)
+            dropDraft ||
+            dropOrder ||
+            dropGroup ||
+            dropCompleted ||
+            dropFields
           )
             void go(
               (at) => ({
                 ...at,
                 ...(dropDraft && { draft: undefined }),
-                ...(ordered && { order: undefined }),
+                ...(dropOrder && { order: undefined }),
                 ...(dropGroup && { group: undefined }),
                 ...(dropCompleted && { completed: undefined }),
-                ...(changedFields && {
-                  fields: fieldsUnlike(readFields(at.fields), fields),
-                }),
+                ...(dropFields && { fields: unsaved }),
               }),
               true,
             );
