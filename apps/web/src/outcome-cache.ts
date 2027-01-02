@@ -20,13 +20,16 @@ export function outcomeNotFound(error: unknown) {
   return isProblem(error) && error.status === 404;
 }
 
-function accessDenied(error: unknown) {
+export function accessDenied(error: unknown) {
   return isProblem(error) && (error.status === 403 || error.status === 404);
 }
 
 function listFilter(userId: ActorId) {
   return { queryKey: outcomeListsKey(userId) };
 }
+
+const readInitiativesAgain = (client: QueryClient, userId: ActorId) =>
+  client.invalidateQueries({ queryKey: ["initiatives", userId, "list"] });
 
 function evictRows(
   client: QueryClient,
@@ -54,6 +57,7 @@ function forgetTasksAndRows(
   void client.cancelQueries(tasks);
   client.removeQueries(tasks);
   evictRows(client, userId, (row) => row.id === id);
+  void readInitiativesAgain(client, userId);
 }
 
 function forgetOutcome(client: QueryClient, userId: ActorId, id: OutcomeId) {
@@ -87,6 +91,7 @@ function readAgainAfterLoss(
   void client.resetQueries({ ...others, ...listFilter(userId) });
   void client.invalidateQueries(others);
   void client.invalidateQueries({ queryKey: ["projects"], exact: true });
+  void readInitiativesAgain(client, userId);
 }
 
 function seenThrough(outcome: Outcome, visible: Outcome): ShownOutcome {

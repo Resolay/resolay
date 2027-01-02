@@ -8,7 +8,13 @@ import {
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
-import { api, meQuery, networkFailures, outcomeQuery } from "../api.ts";
+import {
+  api,
+  meQuery,
+  networkFailures,
+  outcomeQuery,
+  outcomesQuery,
+} from "../api.ts";
 import { shortDay } from "../due.ts";
 import {
   homeOf,
@@ -17,6 +23,7 @@ import {
   planKinds,
   plansQuery,
 } from "../initiatives.ts";
+import { accessDenied } from "../outcome-cache.ts";
 import { ActorLink } from "../ui/actor-name.tsx";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogTrigger } from "../ui/dialog.tsx";
@@ -60,57 +67,52 @@ function Done({ id }: { id: MilestoneId }) {
   );
 }
 
-function Home({ id }: { id: OutcomeId }) {
+function Home({
+  id,
+  active,
+}: {
+  id: OutcomeId;
+  active: Outcome[] | undefined;
+}) {
   const { data: me } = useSuspenseQuery(meQuery);
-  const { data } = useQuery(outcomeQuery(me.id, id));
+  const listed = active?.find((project) => project.id === id);
+  const { data, error } = useQuery({
+    ...outcomeQuery(me.id, id),
+    enabled: Boolean(active && !listed),
+  });
+  const project = listed ?? (accessDenied(error) ? undefined : data);
   return (
-    data && (
+    project && (
       <span className="wrap-anywhere">
         <span className="text-ink-muted">Starts in</span>{" "}
         <Link to="/project/$id" params={{ id }} className="underline">
-          {data.name}
+          <bdi>{project.name}</bdi>
         </Link>
       </span>
     )
   );
 }
 
-function Plans({
-  kind,
-  outcome,
-  editable,
-}: {
-  kind: PlanKind;
-  outcome: Outcome;
-  editable: boolean;
-}) {
-  const { title, about } = planKinds[kind];
-  const heading = `project-${kind}s`;
+type Rows = { kind: PlanKind; outcome: Outcome; plans: Planned[] | undefined };
+
+function PlanRows({ kind, outcome, plans }: Rows) {
   const { data: me } = useSuspenseQuery(meQuery);
   const today = useToday();
-  const writeTrigger = useWriteTrigger();
-  const [creating, setCreating] = useState(false);
-  const list = useQuery(plansQuery(me.id, kind, outcome.id));
-  const { data: withdrawn } = useQuery({
-    ...plansQuery(me.id, kind, outcome.id, "withdrawn"),
-    enabled: kind === "initiative",
+  const { data: active } = useQuery({
+    ...outcomesQuery(me.id),
+    enabled: plans?.some((plan) => homeOf(plan) !== outcome.id) ?? false,
   });
-  const linked = useQuery({
-    ...plansQuery(me.id, kind, outcome.id, "linked"),
-    enabled: kind === "initiative",
-  });
-  const { data, error } = list;
-  if (data === null) return null;
-  const failed = error && !(data && networkFailures.has(error));
-  const linkedFailed =
-    linked.error && !(linked.data && networkFailures.has(linked.error));
-  const linkedRows = linkedFailed ? [] : (linked.data?.rows ?? []);
-  const reading = kind === "initiative" && linked.isPending;
-  const rows =
-    kind === "milestone" ? data?.rows.toSorted(byTargetDate) : data?.rows;
-  const entries = (plans: Planned[]) => (
+  if (!plans) return <LoadingRows />;
+  if (!plans.length)
+    return (
+      <p className="mt-2 text-ink-muted">
+        No {kind}s yet. {planKinds[kind].about}
+      </p>
+    );
+  const shown = kind === "milestone" ? plans.toSorted(byTargetDate) : plans;
+  return (
     <ul className="mt-2 grid gap-2">
-      {plans.map((plan) => (
+      {shown.map((plan) => (
         <li
           key={plan.id}
           className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-line p-3"
@@ -122,7 +124,9 @@ function Plans({
           >
             {plan.name}
           </Link>
-          {homeOf(plan) !== outcome.id && <Home id={homeOf(plan)} />}
+          {homeOf(plan) !== outcome.id && (
+            <Home id={homeOf(plan)} active={active} />
+          )}
           {"ownerId" in plan && (
             <span className="wrap-anywhere">
               <span className="text-ink-muted">Owner</span>{" "}
@@ -138,6 +142,48 @@ function Plans({
       ))}
     </ul>
   );
+}
+
+const loadFailed = ({ data, error }: { data: unknown; error: Error | null }) =>
+  error !== null && !(data && networkFailures.has(error));
+
+function Plans({
+  kind,
+  outcome,
+  editable,
+}: {
+  kind: PlanKind;
+  outcome: Outcome;
+  editable: boolean;
+}) {
+  const { title } = planKinds[kind];
+  const heading = `project-${kind}s`;
+  const { data: me } = useSuspenseQuery(meQuery);
+  const writeTrigger = useWriteTrigger();
+  const [creating, setCreating] = useState(false);
+  const list = useQuery(plansQuery(me.id, kind, outcome.id));
+  const { data: withdrawn } = useQuery({
+    ...plansQuery(me.id, kind, outcome.id, "withdrawn"),
+    enabled: kind === "initiative",
+  });
+  const linked = useQuery({
+    ...plansQuery(me.id, kind, outcome.id, "linked"),
+    enabled: kind === "initiative",
+  });
+  const { data } = list;
+  if (data === null) return null;
+  const failed = loadFailed(list);
+  const linkedFailed = loadFailed(linked);
+  const more = linkedFailed ? undefined : linked.data?.rows;
+  const rows = data && [...data.rows, ...(more ?? [])];
+  const plans = rows?.length || !linked.isLoading ? rows : undefined;
+  const unread = failed
+    ? `${title}s`
+    : data && linkedFailed && "Initiatives that start in other projects";
+  const readAgain = () =>
+    void [list, linked]
+      .filter((read) => read.isError)
+      .map((read) => read.refetch());
   return (
     <section aria-labelledby={heading} className="mt-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -160,34 +206,21 @@ function Plans({
           </Dialog>
         )}
       </div>
-      {failed ? (
-        <FormAlert>
-          {title}s could not load.{" "}
-          <Button onClick={() => void list.refetch()}>Try again</Button>
-        </FormAlert>
-      ) : !rows || (reading && !rows.length) ? (
-        <LoadingRows />
-      ) : rows.length + linkedRows.length ? (
-        entries([...rows, ...linkedRows])
-      ) : (
-        !linkedFailed && (
-          <p className="mt-2 text-ink-muted">
-            No {kind}s yet. {about}
-          </p>
-        )
+      {!failed && (!linkedFailed || plans?.length !== 0) && (
+        <PlanRows kind={kind} outcome={outcome} plans={plans} />
       )}
-      {linkedFailed && !failed && (
+      {unread && (
         <FormAlert>
-          Initiatives that start in other projects could not load.{" "}
-          <Button onClick={() => void linked.refetch()}>Try again</Button>
+          {unread} could not load.{" "}
+          <Button onClick={readAgain}>Try again</Button>
         </FormAlert>
       )}
-      {Boolean(withdrawn?.rows.length) && (
+      {withdrawn && withdrawn.rows.length > 0 && (
         <details className="mt-2">
           <summary className="cursor-pointer underline">
-            Withdrawn {kind}s ({withdrawn?.rows.length})
+            Withdrawn {kind}s ({withdrawn.rows.length})
           </summary>
-          {entries(withdrawn?.rows ?? [])}
+          <PlanRows kind={kind} outcome={outcome} plans={withdrawn.rows} />
         </details>
       )}
       {kind === "milestone" && !failed && Boolean(rows?.length) && (
