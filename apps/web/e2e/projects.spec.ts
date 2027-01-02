@@ -1053,6 +1053,10 @@ test.describe("with the service worker blocked", () => {
         await page.keyboard.press("Shift+Tab");
         await expect(target).toBeFocused();
       } else {
+        await expect(page.getByText("No updates yet.")).toBeVisible();
+        await expect(
+          page.getByRole("textbox", { name: "Description" }),
+        ).toContainText("Project details.");
         await page.evaluate(() => scrollTo(0, innerHeight));
         await expect(add).not.toBeInViewport();
         await expect(add).toBeFocused();
