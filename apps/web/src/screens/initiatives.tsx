@@ -22,6 +22,7 @@ import { FormAlert } from "../ui/form-alert.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
 import { useWriteTrigger } from "../ui/menu.tsx";
 import { useToday } from "../ui/when.tsx";
+import { Commitments } from "./commitments.tsx";
 import { PlanDialog } from "./initiative-create.tsx";
 
 export function Planning(props: { outcome: Outcome; editable: boolean }) {
@@ -29,6 +30,7 @@ export function Planning(props: { outcome: Outcome; editable: boolean }) {
     <>
       <Plans kind="initiative" {...props} />
       <Plans kind="milestone" {...props} />
+      <Commitments {...props} />
     </>
   );
 }
