@@ -8,6 +8,7 @@ import {
   WorkspaceView,
 } from "@resolay/schema";
 import { expect, test } from "vitest";
+import { sha256 } from "../src/auth/secrets.ts";
 import { database } from "../src/db/client.ts";
 import { purgeDueTeams } from "../src/db/team-purge.ts";
 import { adminWhoIsNotAnOwner } from "./admin-not-owner.ts";
@@ -282,6 +283,29 @@ test("a save of a view with own choices needs the right to both", async () => {
   const own = view(await key.create(), 201);
   expect(view(await key.edit(own.id, body))).toMatchObject(saved);
 });
+
+test.each([
+  [
+    { name: "Open" },
+    '{"name":"Open","shared":false,"filter":[],"display":{"layout":"board","taskGrouping":"statusType","viewOrdering":"priority","fieldPriority":true,"fieldAssignee":true,"fieldLabels":true,"showEmptyGroupsList":false,"showEmptyGroupsBoard":true,"showCompletedTasks":"all"},"viewType":"allTasks","timeZone":"UTC"}',
+  ],
+  [
+    { name: "Open", display: { layout: "list" } },
+    '{"name":"Open","shared":false,"filter":[],"display":{"layout":"list","taskGrouping":"statusType","viewOrdering":"priority","fieldPriority":true,"fieldAssignee":true,"fieldLabels":true,"showEmptyGroupsList":false,"showEmptyGroupsBoard":true,"showCompletedTasks":"all"},"viewType":"allTasks","timeZone":"UTC"}',
+  ],
+])(
+  "a create of %j keeps the fingerprint by which a repeat is known",
+  async (body, known) => {
+    const w = await setUpWorkspace();
+    const key = "create";
+    view(await asReader(w, w.admin).create(body, key), 201);
+    const { rows } = await w.pool.query(
+      "SELECT fingerprint FROM idempotency_key WHERE key = $1",
+      [key],
+    );
+    expect(rows).toEqual([{ fingerprint: sha256(`POST ${path}\n${known}`) }]);
+  },
+);
 
 test("two readers see their own teams on read, edit, task pages and create replay", async () => {
   const w = await setUpWorkspace();

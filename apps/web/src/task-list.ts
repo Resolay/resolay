@@ -212,10 +212,11 @@ export function taskRows(
 }
 
 type AssigneeContext = {
-  me: ActorId;
+  me: ActorId | undefined;
   actors: readonly ActorSummary[];
   members?: readonly ProjectMember[];
   visibility?: TeamVisibility;
+  serverDecides?: boolean;
 };
 
 export type GroupContext = {
@@ -347,7 +348,7 @@ export function waitingFirst<Row extends GroupedRow>(
 
 function groupByActor<Row extends GroupedRow>(
   rows: readonly Row[],
-  { me, actors, members = [], visibility }: AssigneeContext,
+  { me, actors, members = [], visibility, serverDecides }: AssigneeContext,
   kind: "assignee" | "holder",
 ): TaskGroup<Row>[] {
   const byId = new Map(actors.map((actor) => [actor.id, actor]));
@@ -382,7 +383,8 @@ function groupByActor<Row extends GroupedRow>(
       label: actorId ? name(actorId) : "Unassigned",
       handle: actorId ? handle(actorId) : undefined,
       startable: !actorId || starts(actorId),
-      assignable: !actorId || active.has(actorId) || visits(actorId),
+      assignable:
+        !actorId || serverDecides || active.has(actorId) || visits(actorId),
     },
     rows: rows.filter((row) => row.task[field] === actorId),
   }));

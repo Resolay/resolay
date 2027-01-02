@@ -1981,10 +1981,10 @@ test.describe("while a workspace filter is saving", () => {
       const held = () => expect.poll(() => status).toBe(200);
       return { held, release: release.resolve };
     };
-    const saveDuring = async (act: () => Promise<void>) => {
+    const saveDuring = async (act: () => Promise<void>, button = save) => {
       const { held, release } = await hold(write, "PATCH");
       try {
-        await save.click();
+        await button.click();
         await held();
         await act();
         const limit = { timeout: 5_000 };
@@ -2003,7 +2003,18 @@ test.describe("while a workspace filter is saving", () => {
     await openSignedIn(page, reader.api, view);
     await choose("High");
     const draft = page.url();
-    return { choose, draft, hold, link, save, saveDuring, task, key, view };
+    return {
+      choose,
+      draft,
+      hold,
+      link,
+      save,
+      saveDuring,
+      task,
+      key,
+      view,
+      write,
+    };
   };
   let at: Awaited<ReturnType<typeof openFilter>>;
   test.beforeEach(async ({ page }) => {
@@ -2024,9 +2035,60 @@ test.describe("while a workspace filter is saving", () => {
       await expect(page).toHaveURL(`${at.view}?layout=list&group=team`);
       await expect(group.filter({ has: at.link })).toBeVisible();
       await expect(page.getByRole("region", { name: "Board" })).toHaveCount(0);
-      await expect(at.save).toHaveCount(0);
+      await expect(at.save).toBeVisible();
     }
   });
+
+  for (const name of ["Save", "Save for me"])
+    test(`${name} leaves a grouping that is chosen meanwhile unsaved`, async ({
+      page,
+    }) => {
+      const button = page.getByRole("button", { name, exact: true });
+      const grouping = (name: string) =>
+        page.getByRole("link", { name, exact: true });
+      const team = grouping("Team");
+      await team.click();
+      await at.save.click();
+      await expect(page).toHaveURL(at.view);
+      await grouping("Priority").click();
+      const saved = `${at.view}?group=priority`;
+      await expect(page).toHaveURL(saved);
+      await at.saveDuring(async () => {
+        await team.click();
+        await expect(team).toHaveAttribute("aria-current", "page");
+      }, button);
+
+      const chosen = `${at.view}?group=team`;
+      const expectUnsaved = async () => {
+        await expect(page).toHaveURL(chosen);
+        await expect(team).toHaveAttribute("aria-current", "page");
+        await expect(
+          page.getByRole("region", { name: `${at.key} · Harbor` }),
+        ).toBeVisible();
+        await expect(button).toBeEnabled();
+      };
+      await expectUnsaved();
+      await page.goBack();
+      await expect(page).toHaveURL(saved);
+      await expect(button).toHaveCount(0);
+      await page.goForward();
+      await page.reload();
+      await expectUnsaved();
+
+      let writes = 0;
+      await page.route(`**${at.write}`, (route) =>
+        route.request().method() === "PATCH" && ++writes === 1
+          ? route.fulfill({ status: 503 })
+          : route.fallback(),
+      );
+      await button.click();
+      await expect(page.getByRole("alert")).toBeVisible();
+      await expectUnsaved();
+      await button.click();
+      await expect(button).toHaveCount(0);
+      await expect(page).toHaveURL(at.view);
+      await expect(team).toHaveAttribute("aria-current", "page");
+    });
 
   test("Back to the saved entry clears its draft", async ({ page }) => {
     await at.saveDuring(async () => {

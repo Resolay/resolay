@@ -58,11 +58,14 @@ import {
   readWorkspaceDraft,
   readWorkspaceOrder,
   type WorkspaceDraft,
+  type WorkspaceGrouping,
   workspaceFieldEditable,
   workspaceFields,
   workspaceFilterControls,
   workspaceFilterFromAddress,
   workspaceFilterOf,
+  workspaceGroupingOf,
+  workspaceGroupings,
   workspaceOrderOf,
 } from "../saved-view.ts";
 import { currentSession } from "../session-tabs.ts";
@@ -71,6 +74,8 @@ import { headerLink, ListHeader } from "../shell/list-header.tsx";
 import type { FilterKey, TaskFilters } from "../task-filters.ts";
 import {
   displaySort,
+  groupRows,
+  localActivityDate,
   statusTypeGroups,
   taskRows,
   uniqueById,
@@ -101,7 +106,7 @@ import { UndoNotice } from "./inbox.tsx";
 
 export type WorkspaceSearch = {
   layout?: "list" | "board" | undefined;
-  group?: "team" | "statusType" | undefined;
+  group?: WorkspaceGrouping | undefined;
   filter?: unknown;
   draft?: unknown;
   order?: unknown;
@@ -119,7 +124,7 @@ const savedFrom = (
 ) => !!entry && [state.__TSR_key, state.filterSave].includes(entry);
 
 const viewChoices =
-  "flex min-w-0 items-center gap-1 rounded-md border border-line bg-surface p-0.5";
+  "flex min-w-0 flex-wrap items-center gap-1 rounded-md border border-line bg-surface p-0.5";
 
 const viewsPath = "/views/{-$id}" as const;
 const allTeams = { to: viewsPath, params: { id: undefined }, search: {} };
@@ -140,6 +145,7 @@ function viewLink(
     search.layout === current.layout && search.group === current.group;
   return (
     <Link
+      key={label}
       to={viewsPath}
       params={{ id }}
       className={headerLink}
@@ -162,6 +168,11 @@ const shownFields = ({
   fieldPriority,
   fieldTimeInStatus,
 });
+
+const savedGroupingOf = (view: WorkspaceView | undefined) =>
+  workspaceGroupingOf(
+    view?.personalDisplay?.taskGrouping ?? view?.display.taskGrouping,
+  ) ?? "statusType";
 
 type WorkspaceLocation = { search: WorkspaceSearch; id: string | undefined };
 export function WorkspaceViews({ search, id }: WorkspaceLocation) {
@@ -203,8 +214,7 @@ function WorkspaceHeader({
   const known = !id || !!view;
   const savedLayout =
     known && (view?.display.layout === "list" ? "list" : "board");
-  const savedGroup =
-    known && (view?.display.taskGrouping === "team" ? "team" : "statusType");
+  const savedGroup = known && savedGroupingOf(view);
   return (
     <ListHeader
       title={view?.name ?? (id ? "Workspace view" : "All teams")}
@@ -246,29 +256,21 @@ function WorkspaceHeader({
             >
               Group by
             </span>
-            {viewLink(
-              "Status type",
-              search,
-              {
-                group:
-                  savedGroup === "statusType" && search.group !== "statusType"
-                    ? undefined
-                    : "statusType",
-              },
-              id,
-              saving,
-            )}
-            {viewLink(
-              "Team",
-              search,
-              {
-                group:
-                  savedGroup === "team" && search.group !== "team"
-                    ? undefined
-                    : "team",
-              },
-              id,
-              saving,
+            {workspaceGroupings.map(([group, label]) =>
+              viewLink(
+                label,
+                search,
+                {
+                  group:
+                    savedGroup === group &&
+                    search.group !== group &&
+                    !(saving && search.group)
+                      ? undefined
+                      : group,
+                },
+                id,
+                saving,
+              ),
             )}
           </fieldset>
         </>
@@ -487,9 +489,11 @@ function WorkspaceFilters({
   );
   const layout =
     search.layout ?? (view?.display.layout === "list" ? "list" : "board");
-  const group =
-    search.group ??
-    (view?.display.taskGrouping === "team" ? "team" : "statusType");
+  const savedGroup = savedGroupingOf(view);
+  const sharedGroup =
+    workspaceGroupingOf(view?.display.taskGrouping) ?? "statusType";
+  const group = search.group ?? savedGroup;
+  const regrouped = group !== savedGroup;
   const timeZone = view?.timeZone ?? browserZone();
   const sharedDisplay = {
     ...displayViews.allTasks.builtIn,
@@ -501,6 +505,7 @@ function WorkspaceFilters({
   } as Display;
   const display = { ...savedDisplay, ...readWorkspaceOrder(search.order) };
   const ordered = displaySort(display) !== displaySort(savedDisplay);
+  const changed = ordered || regrouped;
   const chooseOrder = (changes: Partial<Display>) => {
     if (write.isPending) return;
     const next = { ...display, ...changes };
@@ -647,24 +652,31 @@ function WorkspaceFilters({
     const changes =
       forEveryone && draft ? patchWorkspaceFilter(base, shown) : undefined;
     const filtered = !!(changes?.filter.length || changes?.removeFields.length);
-    const order = ordered ? workspaceOrderOf(display) : undefined;
-    const sharedAlready = displaySort(display) === displaySort(sharedDisplay);
+    const choice = changed
+      ? {
+          ...(ordered && workspaceOrderOf(display)),
+          ...(regrouped && { taskGrouping: group }),
+        }
+      : undefined;
+    const sharedAlready =
+      (!ordered || displaySort(display) === displaySort(sharedDisplay)) &&
+      (!regrouped || group === sharedGroup);
     const body = {
       ...(draft &&
         filtered && {
           filter: draft.filter,
           removeFields: draft.removeFields,
         }),
-      ...(order && {
-        personalDisplay: order,
+      ...(choice && {
+        personalDisplay: choice,
         ...(forEveryone && { saveTogether: true }),
       }),
-      ...(order &&
+      ...(choice &&
         forEveryone &&
         !sharedAlready && {
           display: {
             ...view.display,
-            ...order,
+            ...choice,
           } as UpdateWorkspaceView["display"],
         }),
     };
@@ -687,17 +699,19 @@ function WorkspaceFilters({
           const kept = readWorkspaceDraft(latest.search.draft);
           const dropDraft =
             !!savedDraft && JSON.stringify(kept.data) === savedDraft;
+          const dropGroup = regrouped && latest.search.group === search.group;
           if (
             session === currentSession() &&
             latest.pathname === pathname &&
             savedFrom(latest.state, entry) &&
-            (dropDraft || order)
+            (dropDraft || ordered || dropGroup)
           )
             void go(
               (at) => ({
                 ...at,
                 ...(dropDraft && { draft: undefined }),
-                ...(order && { order: undefined }),
+                ...(ordered && { order: undefined }),
+                ...(dropGroup && { group: undefined }),
               }),
               true,
             );
@@ -757,7 +771,7 @@ function WorkspaceFilters({
           project: projectLists.some((query) => !query.isSuccess),
         }}
       >
-        {view && (draft || ordered) && (
+        {view && (draft || changed) && (
           <div className="flex gap-2">
             {!refused && (
               <Button
@@ -767,7 +781,7 @@ function WorkspaceFilters({
                 Save
               </Button>
             )}
-            {ordered && (
+            {changed && (
               <Button
                 disabled={write.isPending}
                 onClick={() => saveChanges(false)}
@@ -779,7 +793,12 @@ function WorkspaceFilters({
               variant="ghost"
               disabled={write.isPending}
               onClick={() =>
-                void go({ ...search, draft: undefined, order: undefined })
+                void go({
+                  ...search,
+                  draft: undefined,
+                  order: undefined,
+                  group: undefined,
+                })
               }
             >
               Reset
@@ -789,13 +808,13 @@ function WorkspaceFilters({
       </TaskFilterChips>
       {view &&
         ((draft && draft.version !== view.version) ||
-          (ordered && isProblem(write.error, "precondition-failed"))) && (
+          (changed && isProblem(write.error, "precondition-failed"))) && (
           <FormAlert>
             This view changed meanwhile. Your changes are shown on top of the
             newest version.
           </FormAlert>
         )}
-      {(draft || ordered) &&
+      {(draft || changed) &&
         write.error &&
         (sent?.filter ||
           sent?.removeFields ||
@@ -1065,17 +1084,20 @@ function WorkspaceTasks({
 }) {
   const scope = useId();
   const read = { ...filtered, order: displaySort(display) };
-  const byTeam = search.group === "team";
+  const group = search.group ?? "statusType";
+  const split = group !== "statusType";
   const columns = {
-    triage: useColumn(scope, read, !byTeam, "triage"),
-    backlog: useColumn(scope, read, !byTeam, "backlog"),
-    unstarted: useColumn(scope, read, !byTeam, "unstarted"),
-    started: useColumn(scope, read, !byTeam, "started"),
-    completed: useColumn(scope, read, !byTeam, "completed"),
-    canceled: useColumn(scope, read, !byTeam, "canceled"),
+    triage: useColumn(scope, read, !split, "triage"),
+    backlog: useColumn(scope, read, !split, "backlog"),
+    unstarted: useColumn(scope, read, !split, "unstarted"),
+    started: useColumn(scope, read, !split, "started"),
+    completed: useColumn(scope, read, !split, "completed"),
+    canceled: useColumn(scope, read, !split, "canceled"),
   };
-  const teamStream = useColumn(scope, read, byTeam);
-  const streams = byTeam ? [teamStream] : Object.values(columns);
+  const oneStream = useColumn(scope, read, split);
+  const streams = split ? [oneStream] : Object.values(columns);
+  const people = useQuery(everyActorQuery);
+  const names = group === "assignee" ? [people] : [];
   const { data: me } = useQuery(meQuery);
   const tasks = uniqueById(
     streams.flatMap(
@@ -1107,11 +1129,11 @@ function WorkspaceTasks({
     if (!row || !link) return;
     link.focus();
     announce(
-      `${represented.find(({ id }) => id === row.task.projectId)?.name}, ${row.status?.name}. ${rows.filter(({ status }) => byTeam || status?.type === row.status?.type).length} tasks loaded.`,
+      `${represented.find(({ id }) => id === row.task.projectId)?.name}, ${row.status?.name}. ${rows.filter(({ status }) => split || status?.type === row.status?.type).length} tasks loaded.`,
     );
     setAdded(undefined);
   });
-  const more = (stream: typeof teamStream, label?: string) =>
+  const more = (stream: typeof oneStream, label?: string) =>
     stream.hasNextPage && (
       <>
         <Button
@@ -1140,7 +1162,7 @@ function WorkspaceTasks({
         )}
       </>
     );
-  const [failure] = [...streams, ...statuses].filter(blocksRead);
+  const [failure] = [...streams, ...statuses, ...names].filter(blocksRead);
   if (failure)
     return (
       <LoadError
@@ -1150,25 +1172,44 @@ function WorkspaceTasks({
         onRetry={() => void failure.refetch()}
       />
     );
-  if ([...streams, ...statuses].some(({ isPending }) => isPending))
+  if ([...streams, ...statuses, ...names].some(({ isPending }) => isPending))
     return <LoadingRows />;
   const View = search.layout === "list" ? TaskList : TaskBoard;
   const rank = (type: StatusType) =>
     Number(!!display.orderByRecentlyFinished && isClosed(type));
-  const groups = byTeam
-    ? represented
+  const splitGroups = () => {
+    if (group === "team")
+      return represented
         .toSorted((a, b) => a.key.localeCompare(b.key))
-        .map(({ id, key, name }) => {
-          const shown = rows.filter(({ task }) => task.projectId === id);
-          return {
-            key,
-            heading: { kind: "text", label: `${key} · ${name}` } as const,
-            rows: shown,
-            count: teamStream.hasNextPage
-              ? `Loaded ${shown.length}`
-              : shown.length,
-          };
-        })
+        .map(({ id, key, name }) => ({
+          key,
+          heading: { kind: "text", label: `${key} · ${name}` } as const,
+          rows: rows.filter(({ task }) => task.projectId === id),
+        }));
+    return groupRows(rows, group, {
+      statuses: [],
+      activityDate: localActivityDate,
+      assignee: {
+        me: me?.id,
+        actors: people.data ?? [],
+        serverDecides: true,
+      },
+    });
+  };
+  const groups = split
+    ? splitGroups()
+        .filter(
+          ({ key, heading, rows }) =>
+            rows.length > 0 ||
+            (search.layout === "board" &&
+              (heading?.kind === "priority" || key === "unassigned")),
+        )
+        .map((each) => ({
+          ...each,
+          count: oneStream.hasNextPage
+            ? `Loaded ${each.rows.length}`
+            : each.rows.length,
+        }))
     : Object.keys(columns)
         .flatMap((key) => statusTypeGroups.filter(({ type }) => type === key))
         .toSorted((a, b) => rank(b.type) - rank(a.type))
@@ -1201,7 +1242,7 @@ function WorkspaceTasks({
           workspace: { teams, scope },
         }}
       />
-      {byTeam && more(teamStream)}
+      {split && more(oneStream)}
       {!rows.length && <EmptyState title="No tasks match" />}
     </>
   );
