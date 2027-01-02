@@ -847,10 +847,10 @@ async function linkedElsewhere() {
   const team = await api.request(createProjectRoute, {
     body: { key: `L${uniqueSuffix().toUpperCase()}`, name: "Outreach" },
   });
-  const { project } = await secondProject(fixture, team.id);
+  const { project, task } = await secondProject(fixture, team.id);
   const reader = await newReader(api, team);
   await linkInitiative(fixture, project.id);
-  return { ...fixture, linked: project, reader };
+  return { ...fixture, linked: project, linkedTask: task, reader };
 }
 
 test("opens an initiative from a linked project, unless its first project is hidden", async ({
@@ -979,7 +979,21 @@ for (const [state, reread] of [
 test("says that an initiative starts elsewhere while the projects cannot load", async ({
   page,
 }) => {
-  const { api, project, linked } = await linkedElsewhere();
+  const { api, project, linked, linkedTask, read } = await linkedElsewhere();
+  const params = { id: linked.id };
+  const { etag } = await api.request(listMilestonesRoute, { params });
+  await api.request(createMilestoneRoute, {
+    params,
+    headers: { "idempotency-key": idempotencyKey(), "if-match": etag },
+    body: { name: "Pilot", targetOn: "2031-03-31", taskIds: [linkedTask.id] },
+  });
+  const own = { name: "Old plan", homeOutcomeId: linked.id, withdrawn: true };
+  const withdrawn = { ...(await read()), ...own };
+  await page.route(/\/initiatives\?.*withdrawn=true/, (route) =>
+    route.fulfill({
+      json: { data: [withdrawn], nextCursor: null, etag: '"set.1"' },
+    }),
+  );
   let fails = true;
   let readsAlone = 0;
   await page.route(projectLists, (route) =>
@@ -998,6 +1012,10 @@ test("says that an initiative starts elsewhere while the projects cannot load", 
   await expect(
     section(page).getByRole("link", { name: "another project" }),
   ).toHaveAttribute("href", `/project/${project.id}`);
+  await section(page).getByText("Withdrawn initiatives (1)").press("Enter");
+  for (const name of ["Old plan", "Pilot"])
+    await expect(page.getByRole("link", { name, exact: true })).toBeVisible();
+  await expect(page.getByText("Project names could not load.")).toHaveCount(1);
   fails = false;
   await alert.getByRole("button", { name: "Try again" }).press("Enter");
   await expect(section(page)).toContainText("Starts in Customer portal");

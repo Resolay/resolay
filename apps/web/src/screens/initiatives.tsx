@@ -140,7 +140,7 @@ function PlanRows({ kind, outcome, plans }: Rows) {
           </li>
         ))}
       </ul>
-      {names.isError && !names.data && (
+      {names.isEnabled && names.isError && !names.data && (
         <FormAlert>
           Project names could not load.{" "}
           <Button onClick={() => void names.refetch()}>Try again</Button>
