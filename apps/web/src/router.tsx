@@ -363,6 +363,7 @@ const workspaceViewsRoute = createRoute({
     ...(search.filter !== undefined && { filter: search.filter }),
     ...(search.draft !== undefined && { draft: search.draft }),
     ...(search.order !== undefined && { order: search.order }),
+    ...(search.fields !== undefined && { fields: search.fields }),
     completed:
       search.completed === "all" || search.completed === "none"
         ? search.completed
