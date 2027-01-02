@@ -29,7 +29,7 @@ import { idempotencyKey } from "@resolay/sdk";
 import { answered } from "./api.ts";
 import { uniqueSuffix } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
-import { workspace } from "./people.ts";
+import { newReader, workspace } from "./people.ts";
 import { openSignedIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, type Route, test } from "./test.ts";
 
@@ -129,7 +129,9 @@ async function openPlanning(page: Page, { project }: Fixture) {
     if (request.method() === "GET") {
       const { searchParams } = new URL(request.url());
       const withdrawn = searchParams.get("withdrawn") === "true";
-      const data = saved.filter((item) => item.withdrawn === withdrawn);
+      const data = searchParams.has("linked")
+        ? []
+        : saved.filter((item) => item.withdrawn === withdrawn);
       return route.fulfill({
         json: { data, nextCursor: null, etag: etag() },
       });
@@ -817,6 +819,46 @@ test("links a project, requires its task and unlinks it", async ({ page }) => {
   expect(asked).toEqual([expect.stringContaining("need review")]);
   await link(page, project.name);
   await expect(count(page, "Needs review 0")).toBeVisible();
+});
+
+test("opens an initiative from a linked project, unless its first project is hidden", async ({
+  page,
+}) => {
+  const fixture = await savedInitiative();
+  const { api, id } = fixture;
+  const team = await api.request(createProjectRoute, {
+    body: { key: `L${uniqueSuffix().toUpperCase()}`, name: "Outreach" },
+  });
+  const { project } = await secondProject(fixture, team.id);
+  const reader = await newReader(api, team);
+  const params = { id, outcomeId: project.id };
+  const { etag } = await api.request(getInitiativeOutcomeRoute, { params });
+  await api.request(saveInitiativeOutcomeRoute, {
+    params,
+    headers: { "idempotency-key": idempotencyKey(), "if-match": etag },
+    body: { linked: true },
+  });
+  let fails = true;
+  await page.route(/\/initiatives\?.*linked=true/, (route) =>
+    fails ? refuse(route, "not-found") : route.fallback(),
+  );
+  await openSignedIn(page, api, `/project/${fixture.project.id}`);
+  const title = section(page).getByRole("link", { name: "Open the pilot" });
+  await expect(section(page).getByRole("alert")).toContainText(
+    "Initiatives that start in other projects could not load.",
+  );
+  await expect(title).toBeVisible();
+  fails = false;
+  await page.goto(`/project/${project.id}`);
+  await expect(section(page)).toContainText("Starts in Customer portal");
+  await title.press("Enter");
+  await expect(
+    page.getByRole("heading", { name: "Open the pilot" }),
+  ).toBeVisible();
+
+  await openSignedIn(page, reader.api, `/project/${project.id}`);
+  await expect(section(page)).toContainText("No initiatives yet.");
+  await expect(title).toHaveCount(0);
 });
 
 test("saves a link change once, and not at all after a change", async ({

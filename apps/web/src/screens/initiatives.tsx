@@ -2,14 +2,16 @@ import {
   listMilestoneTasksRoute,
   type MilestoneId,
   type Outcome,
+  type OutcomeId,
   visibleWorkNotice,
 } from "@resolay/schema";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
-import { api, meQuery, networkFailures } from "../api.ts";
+import { api, meQuery, networkFailures, outcomeQuery } from "../api.ts";
 import { shortDay } from "../due.ts";
 import {
+  homeOf,
   type PlanKind,
   type Planned,
   planKinds,
@@ -58,6 +60,21 @@ function Done({ id }: { id: MilestoneId }) {
   );
 }
 
+function Home({ id }: { id: OutcomeId }) {
+  const { data: me } = useSuspenseQuery(meQuery);
+  const { data } = useQuery(outcomeQuery(me.id, id));
+  return (
+    data && (
+      <span className="wrap-anywhere">
+        <span className="text-ink-muted">Starts in</span>{" "}
+        <Link to="/project/$id" params={{ id }} className="underline">
+          {data.name}
+        </Link>
+      </span>
+    )
+  );
+}
+
 function Plans({
   kind,
   outcome,
@@ -75,12 +92,20 @@ function Plans({
   const [creating, setCreating] = useState(false);
   const list = useQuery(plansQuery(me.id, kind, outcome.id));
   const { data: withdrawn } = useQuery({
-    ...plansQuery(me.id, kind, outcome.id, true),
+    ...plansQuery(me.id, kind, outcome.id, "withdrawn"),
+    enabled: kind === "initiative",
+  });
+  const linked = useQuery({
+    ...plansQuery(me.id, kind, outcome.id, "linked"),
     enabled: kind === "initiative",
   });
   const { data, error } = list;
   if (data === null) return null;
   const failed = error && !(data && networkFailures.has(error));
+  const linkedFailed =
+    linked.error && !(linked.data && networkFailures.has(linked.error));
+  const linkedRows = linkedFailed ? [] : (linked.data?.rows ?? []);
+  const reading = kind === "initiative" && linked.isPending;
   const rows =
     kind === "milestone" ? data?.rows.toSorted(byTargetDate) : data?.rows;
   const entries = (plans: Planned[]) => (
@@ -97,6 +122,7 @@ function Plans({
           >
             {plan.name}
           </Link>
+          {homeOf(plan) !== outcome.id && <Home id={homeOf(plan)} />}
           {"ownerId" in plan && (
             <span className="wrap-anywhere">
               <span className="text-ink-muted">Owner</span>{" "}
@@ -139,14 +165,22 @@ function Plans({
           {title}s could not load.{" "}
           <Button onClick={() => void list.refetch()}>Try again</Button>
         </FormAlert>
-      ) : !rows ? (
+      ) : !rows || (reading && !rows.length) ? (
         <LoadingRows />
-      ) : rows.length === 0 ? (
-        <p className="mt-2 text-ink-muted">
-          No {kind}s yet. {about}
-        </p>
+      ) : rows.length + linkedRows.length ? (
+        entries([...rows, ...linkedRows])
       ) : (
-        entries(rows)
+        !linkedFailed && (
+          <p className="mt-2 text-ink-muted">
+            No {kind}s yet. {about}
+          </p>
+        )
+      )}
+      {linkedFailed && !failed && (
+        <FormAlert>
+          Initiatives that start in other projects could not load.{" "}
+          <Button onClick={() => void linked.refetch()}>Try again</Button>
+        </FormAlert>
       )}
       {Boolean(withdrawn?.rows.length) && (
         <details className="mt-2">

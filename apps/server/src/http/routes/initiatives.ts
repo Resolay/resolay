@@ -34,9 +34,9 @@ export function registerInitiativeRoutes(
 
   app.openapi({ ...listInitiativesRoute, middleware: reads }, (c) => {
     const { id } = c.req.valid("param");
-    const { withdrawn, cursor, limit } = c.req.valid("query");
+    const { cursor, limit, ...filter } = c.req.valid("query");
     return answerPage(c, cursor, (after) =>
-      listInitiatives(db, c.get("planner"), id, withdrawn, after, limit),
+      listInitiatives(db, c.get("planner"), id, filter, after, limit),
     );
   });
 

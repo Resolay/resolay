@@ -28,6 +28,8 @@ An initiative is a goal with an owner, a target date and the tasks it requires. 
 
 On the Project page, under **Initiatives**, choose **Create initiative**, fill in the form and pick at least one unarchived task of the Project or of a Project that you link there. Everyone who can open the Project, now or later, sees the name, goal, owner and target date.
 
+The list shows the initiatives that start in the Project first, then those of other Projects that link it, each with the name of the Project where it starts. You see one of another Project only if you can open that Project. Withdrawn ones are listed only on the Project where they start.
+
 If the form says that it is unclear whether the initiative was saved, save again without changing it. It is not created twice. If you change it first, look for your earlier save in the list before you save again. The list leaves out an initiative that was withdrawn since, so look under **Withdrawn initiatives** too. If someone else added an initiative in the meantime, the form shows the current ones and keeps your draft. The draft stays in this browser tab until you save it, discard it or sign out.
 
 The page of an initiative shows how much is left. **Completion** is the share of completed tasks among the completed and remaining ones. It stays below 100% while any task remains or needs review. Choose a number to list its tasks; the address keeps your choice, so you can share it. **Needs review** holds required tasks that are outside the initiative's Projects or were archived before they were finished, so it can still hold open work. Only work visible to you is counted.
