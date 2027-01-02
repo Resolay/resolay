@@ -655,7 +655,10 @@ function WorkspaceFilters({
           filter: draft.filter,
           removeFields: draft.removeFields,
         }),
-      ...(order && { personalDisplay: order }),
+      ...(order && {
+        personalDisplay: order,
+        ...(forEveryone && { saveTogether: true }),
+      }),
       ...(order &&
         forEveryone &&
         !sharedAlready && {

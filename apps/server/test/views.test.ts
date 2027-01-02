@@ -1049,8 +1049,11 @@ test.each(["the view", "the personal display"])(
       201,
     );
     const choice = { taskGrouping: "priority" };
-    const body = { display: choice, personalDisplay: choice };
-    result(await mia.edit(id, { personalDisplay: choice }));
+    const both = { display: choice, personalDisplay: choice };
+    const body = { ...both, saveTogether: true };
+    const before = result(await mia.edit(id, { personalDisplay: choice }));
+    refused(await mia.edit(id, both), "forbidden");
+    expect(result(await mia.get(id))).toEqual(before);
     refused(await vera.edit(id, body), "forbidden");
     const mine = { fieldLabels: false };
     const gate = await heldTransaction(workspace);

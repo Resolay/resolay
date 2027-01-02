@@ -204,12 +204,16 @@ export const CreateView = writable
   .openapi("CreateView");
 export type CreateView = z.infer<typeof CreateView>;
 
+const saveTogether = z.boolean().optional().openapi({
+  description:
+    "True saves personalDisplay and the other fields of the request together or not at all. Otherwise a request with both returns 403.",
+});
 export const UpdateView = writable
   .partial()
-  .extend({ personalDisplay: personalDisplay.optional() })
+  .extend({ personalDisplay: personalDisplay.optional(), saveTogether })
   .openapi("UpdateView", {
     description:
-      "Send personalDisplay to change your choices ({} resets them). Any other fields are replaced in full. A request with both saves everything or nothing.",
+      "Send personalDisplay alone to change your choices ({} resets them), or replace any other fields in full.",
   });
 export type UpdateView = z.infer<typeof UpdateView>;
 
@@ -402,6 +406,7 @@ const updateWorkspace = writable
       .optional(),
     display: workspaceDisplay.optional(),
     personalDisplay: personal.optional(),
+    saveTogether,
   })
   .openapi("UpdateWorkspaceView");
 export type UpdateWorkspaceView = z.infer<typeof updateWorkspace>;

@@ -1227,7 +1227,10 @@ describe.each([
       display: { ...next.display, taskGrouping: "priority" },
       personalDisplay: { layout: inTeam ? "board" : "list" },
     };
-    const own = saved(await save.update(writer.env, made.id, 2, both));
+    expectRefusal(await save.update(writer.env, made.id, 2, both), "forbidden");
+    expect(await stored(writer.as, made.id)).toEqual(next);
+    const together = { ...both, saveTogether: true };
+    const own = saved(await save.update(writer.env, made.id, 2, together));
     expect(own).toMatchObject({ ...both, version: 3 });
     expect(await stored(writer.as, made.id)).toEqual(own);
   });

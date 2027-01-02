@@ -10849,10 +10849,14 @@
               }
             },
             "additionalProperties": false
+          },
+          "saveTogether": {
+            "type": "boolean",
+            "description": "True saves personalDisplay and the other fields of the request together or not at all. Otherwise a request with both returns 403."
           }
         },
         "additionalProperties": false,
-        "description": "Send personalDisplay to change your choices ({} resets them). Any other fields are replaced in full. A request with both saves everything or nothing."
+        "description": "Send personalDisplay alone to change your choices ({} resets them), or replace any other fields in full."
       },
       "Favorite": {
         "type": "object",
@@ -19698,6 +19702,10 @@
               }
             },
             "additionalProperties": false
+          },
+          "saveTogether": {
+            "type": "boolean",
+            "description": "True saves personalDisplay and the other fields of the request together or not at all. Otherwise a request with both returns 403."
           }
         },
         "additionalProperties": false

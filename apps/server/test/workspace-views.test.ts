@@ -196,6 +196,7 @@ test("one save changes a view and the saver's own choices together or not at all
     filter: [is("priority", "1")],
     display: { ...display, ...order },
     personalDisplay: order,
+    saveTogether: true,
   };
 
   const unknown = [is("label", randomUUID())];
@@ -220,12 +221,43 @@ test("one save changes a view and the saver's own choices together or not at all
   expect(others).toEqual(order);
 
   const personalDisplay = { taskGrouping: "statusType" };
-  const removal = { removeFields: ["priority"], personalDisplay };
+  const removal = {
+    removeFields: ["priority"],
+    personalDisplay,
+    saveTogether: true,
+  };
   expect(view(await owner.edit(id, removal, 2))).toMatchObject({
     filter: [],
     personalDisplay: {},
     version: 3,
   });
+});
+
+test("own choices beside other fields are refused unless the request asks to save them together", async () => {
+  const w = await setUpWorkspace();
+  const owner = asReader(w, w.admin);
+  const { id, display } = view(await owner.create(), 201);
+  const choice = { personalDisplay: { taskGrouping: "team" } };
+  const before = view(await owner.edit(id, choice));
+  for (const fields of [
+    { name: "Changed" },
+    { display: { ...display, ...order } },
+    { filter: [is("label", randomUUID())] },
+    { removeFields: [] },
+    { name: "Changed", saveTogether: false },
+  ])
+    for (const version of [1, 2])
+      for (const personalDisplay of [order, {}]) {
+        const body = { ...fields, personalDisplay };
+        expect((await owner.edit(id, body, version)).status).toBe(403);
+      }
+  expect(view(await owner.get(`${path}/${id}`))).toEqual(before);
+  const together = { saveTogether: true };
+  expect(view(await owner.edit(id, { ...choice, ...together }))).toEqual(
+    before,
+  );
+  const cleared = { display: { ...display, ...order }, ...together };
+  expect(view(await owner.edit(id, cleared)).personalDisplay).toEqual({});
 });
 
 test("a save of a view with own choices needs the right to both", async () => {
@@ -236,7 +268,8 @@ test("a save of a view with own choices needs the right to both", async () => {
   const agent = asReader(w, await agentToken(w, await addAgent(w, "bot")));
   const shared = view(await owner.create({ shared: true }), 201);
   const agents = view(await agent.create(), 201);
-  const body = { name: "Changed", personalDisplay: { taskGrouping: "team" } };
+  const saved = { name: "Changed", personalDisplay: { taskGrouping: "team" } };
+  const body = { ...saved, saveTogether: true };
   for (const [caller, { id }] of [
     [key, shared],
     [agent, shared],
@@ -247,7 +280,7 @@ test("a save of a view with own choices needs the right to both", async () => {
     expect((await caller.get(`${path}/${id}`)).body).toEqual(before);
   }
   const own = view(await key.create(), 201);
-  expect(view(await key.edit(own.id, body))).toMatchObject(body);
+  expect(view(await key.edit(own.id, body))).toMatchObject(saved);
 });
 
 test("two readers see their own teams on read, edit, task pages and create replay", async () => {

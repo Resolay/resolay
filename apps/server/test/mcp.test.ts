@@ -1245,18 +1245,21 @@ describe("the MCP server", () => {
       });
       const create = { name: "Own", ...(inTeam && { teamId: project.id }) };
       const both = { name: "Both", personalDisplay: { layout: "list" } };
-      const save = async (client: typeof mcp) => {
+      const save = async (client: typeof mcp, more: object) => {
         const own = answered(await call(client, tool, create)) as SavedView;
         const display = { ...own.display, layout: "board" };
-        return call(client, tool, { id: own.id, version: 1, display, ...both });
+        const change = { id: own.id, version: 1, display, ...both, ...more };
+        return call(client, tool, change);
       };
-      expect(answered(await save(person))).toMatchObject({
+      const together = { saveTogether: true };
+      expect(answered(await save(person, together))).toMatchObject({
         ...both,
         version: 2,
       });
-      expect(jsonOf(await save(mcp))).toMatchObject({
-        type: problemType("forbidden"),
-      });
+      for (const refused of [save(mcp, together), save(person, {})])
+        expect(jsonOf(await refused)).toMatchObject({
+          type: problemType("forbidden"),
+        });
     },
   );
 

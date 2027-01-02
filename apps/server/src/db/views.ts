@@ -434,18 +434,23 @@ export async function updateView(
   input: Omit<UpdateView | UpdateWorkspaceView, "filter"> & {
     filter?: ViewCondition[] | undefined;
     removeFields?: string[] | undefined;
+    saveTogether?: boolean | undefined;
   },
   scope: Scope,
   expectedVersion: number | null,
   now: Date,
 ): Promise<Refusable<View, EditRefusal>> {
-  const { personalDisplay, removeFields, ...patch } = input;
+  const { personalDisplay, removeFields, saveTogether, ...patch } = input;
   const held = await holdView(tx, authenticated, id, scope, patch.filter);
   if (!held) return notFound;
   const { caller, row, isMember, isOwn, unknown } = held;
-  if (personalDisplay && caller.actor.kind !== "human") return forbidden;
   const personalOnly =
     personalDisplay && !Object.keys(patch).length && !removeFields;
+  if (
+    personalDisplay &&
+    (caller.actor.kind !== "human" || !(personalOnly || saveTogether))
+  )
+    return forbidden;
   const { shared = row.shared } = patch;
   if (!personalOnly && (row.shared || shared) && !isMember) return forbidden;
   if (shared !== row.shared && !isOwn) return forbidden;
