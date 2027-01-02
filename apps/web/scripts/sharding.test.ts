@@ -1,6 +1,7 @@
 import { execFile, execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { expect, test, vi } from "vitest";
 import Shard from "./shard.ts";
@@ -8,11 +9,18 @@ import Shard from "./shard.ts";
 const web = resolve(import.meta.dirname, "..");
 const root = resolve(web, "../..");
 
-type BrowserCase = { id: string; name: string; project: string };
+type BrowserCase = { id: string; line: string; project: string };
 
 const pullRequestList = "e2e/pull-request.txt";
+const pullRequestLines = readFileSync(resolve(web, pullRequestList), "utf8")
+  .trim()
+  .split("\n");
 
-async function browserCatalog(parts: number, options: string[]) {
+async function browserCatalog(
+  parts: number,
+  options: string[],
+  { projects = ["first run", "workspace"], ci = true } = {},
+) {
   const { stdout } = await promisify(execFile)(
     process.execPath,
     [
@@ -20,8 +28,7 @@ async function browserCatalog(parts: number, options: string[]) {
       resolve(root, "node_modules/@playwright/test/cli.js"),
       "test",
       "--list",
-      "--project=first run",
-      "--project=workspace",
+      ...projects.map((project) => `--project=${project}`),
       "--reporter=./scripts/test-fixtures/shard-catalog.ts",
       `--shard=1/${parts * 2}`,
       ...options,
@@ -29,13 +36,28 @@ async function browserCatalog(parts: number, options: string[]) {
     {
       cwd: web,
       maxBuffer: 16 * 1024 ** 2,
-      env: { ...process.env, E2E_PART: `1/${parts}` },
+      env: {
+        ...process.env,
+        E2E_ADD_CHANGED: String(ci),
+        E2E_PART: `1/${parts}`,
+      },
       timeout: 90_000,
     },
   );
   return JSON.parse(stdout) as {
     catalog: BrowserCase[];
     lanes: BrowserCase[][];
+    end?: { status: string };
+  };
+}
+
+function listFile(text: string) {
+  const dir = mkdtempSync(join(tmpdir(), "browser-list-"));
+  const path = join(dir, "list.txt");
+  writeFileSync(path, text);
+  return {
+    option: `--test-list=${path}`,
+    [Symbol.dispose]: () => rmSync(dir, { recursive: true }),
   };
 }
 
@@ -59,7 +81,8 @@ function expectPartition(catalog: string[], lanes: string[][]) {
 }
 
 async function expectBrowserLanes(parts: number, options: string[] = []) {
-  const { catalog, lanes } = await browserCatalog(parts, options);
+  const { catalog, lanes, end } = await browserCatalog(parts, options);
+  expect(end).toBeUndefined();
   const setup = catalog.filter((entry) => entry.project === "workspace setup");
   const firstRun = catalog.filter((entry) => entry.project === "first run");
   expect(setup.length).toBeGreaterThan(0);
@@ -88,26 +111,82 @@ test.concurrent("browser lanes of the full checks cover each case once and keep 
 
 test.concurrent("browser lanes of a pull request cover each case once, 100 to 150 in all, and each line of its list names one", async () => {
   const cases = await expectBrowserLanes(2, [`--test-list=${pullRequestList}`]);
-  const lines = readFileSync(resolve(web, pullRequestList), "utf8")
-    .trim()
-    .split("\n");
-  expect(
-    cases.map(({ project, name }) => `[${project}] › ${name}`).sort(),
-  ).toEqual(lines.sort());
+  expect(linesOf(cases)).toEqual(pullRequestLines.toSorted());
   expect(cases.length).toBeGreaterThanOrEqual(100);
   expect(cases.length).toBeLessThanOrEqual(150);
 }, 100_000);
 
+const linesOf = (cases: BrowserCase[]) => cases.map(({ line }) => line).sort();
+
+test.concurrent("a pull request runs its listed cases and every case of the changed spec files once, also those of the acceptance project", async () => {
+  const changed = ["first-run", "inbox", "keyboard-only"].map(
+    (name) => `${name}.spec.ts`,
+  );
+  using list = listFile([...pullRequestLines, "", ...changed].join("\n"));
+  const acceptance = "--project=acceptance";
+  const [cases, { catalog }] = await Promise.all([
+    expectBrowserLanes(2, [acceptance, list.option]),
+    browserCatalog(1, [acceptance, ...changed]),
+  ]);
+  const inChanged = catalog.filter(
+    ({ project }) => project !== "workspace setup",
+  );
+  for (const file of changed)
+    expect(linesOf(inChanged).join("\n")).toContain(`] › ${file} › `);
+  expect(linesOf(cases)).toEqual(
+    [...new Set([...pullRequestLines, ...linesOf(inChanged)])].sort(),
+  );
+}, 100_000);
+
+test.concurrent("a list fails the run when a changed file is joined to its last case", async () => {
+  using list = listFile(
+    `${pullRequestLines.join("\n")}keyboard-only.spec.ts\n`,
+  );
+  const { end } = await browserCatalog(2, [
+    "--project=acceptance",
+    list.option,
+  ]);
+  expect(end).toEqual({ status: "failed" });
+}, 100_000);
+
+test.concurrent.each([
+  ["a local run", false, undefined],
+  ["CI", true, { status: "failed" }],
+])(
+  "in %s, the list with only the workspace project ends with %o",
+  async (_, ci, end) => {
+    const run = await browserCatalog(1, [`--test-list=${pullRequestList}`], {
+      projects: ["workspace"],
+      ci,
+    });
+    expect(run.end).toEqual(end);
+    expect(
+      linesOf(
+        run.catalog.filter(({ project }) => project !== "workspace setup"),
+      ),
+    ).toEqual(
+      pullRequestLines.filter((line) => line.startsWith("[workspace]")).sort(),
+    );
+  },
+  100_000,
+);
+
+const reported = (path: string[]) => ({ titlePath: () => ["", ...path] });
+
 test.each([
-  [true, "skipped", { status: "failed" }],
-  [true, "passed", undefined],
-  [false, "skipped", undefined],
+  ["a listed case", "signs in", "skipped", { status: "failed" }],
+  ["a listed case", "signs in", "passed", undefined],
+  ["another case of a changed file", "signs out", "skipped", undefined],
 ] as const)(
-  "with a list %s, a %s test ends the run with %o",
-  async (listed, status, end) => {
+  "%s, %s, that %s ends the run with %o",
+  async (_, title, status, end) => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
-    const reporter = Object.assign(new Shard(), { listed });
-    reporter.onTestEnd({ title: "signs in" }, { status });
+    const reporter = Object.assign(new Shard(), {
+      listed: ["[workspace] › in.spec.ts › signs in", "in.spec.ts"],
+    });
+    reporter.onTestEnd(reported(["workspace", "in.spec.ts", title]), {
+      status,
+    });
     expect(await reporter.onEnd()).toEqual(end);
     expect(error).toHaveBeenCalledTimes(end ? 1 : 0);
     error.mockRestore();

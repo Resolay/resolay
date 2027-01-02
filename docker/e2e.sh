@@ -21,6 +21,10 @@ total=$((BASH_REMATCH[2] * shards))
 mkdir -p "$output" || exit 1
 [ -z "${E2E_REPORTS:-}" ] || mkdir -p /home/pwuser/reports || exit 1
 
+if [ -n "${E2E_ADDED_SPECS:-}" ]; then
+  printf '\n%s\n' "$E2E_ADDED_SPECS" >> e2e/pull-request.txt || exit 1
+fi
+
 run_shard() {
   local shard=$1
   shift

@@ -511,6 +511,7 @@ test("local and CI browser commands select the intended projects and CI shards",
       env: {
         E2E_VOLUME: "1",
         E2E_SHARDS: "2",
+        E2E_ADD_CHANGED: `\${{ !inputs.full }}`,
         E2E_DELAY_CHANGED: `\${{ inputs.full && matrix.tests == 'workspace' && matrix.part <= 3 }}`,
         E2E_PART: `\${{ matrix.part }}/\${{ matrix.parts }}`,
       },
