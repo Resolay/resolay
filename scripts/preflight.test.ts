@@ -462,9 +462,13 @@ const workflows: Workflow[] = [
   return { file, jobs: parse(readFileSync(join(root, file), "utf8")).jobs };
 });
 
-function partsOfTheFullRun(include = ""): Record<string, unknown>[] {
-  const json = include.match(/inputs\.full && '(\[.+\])' \|\| '\[\]'/s)?.[1];
-  return JSON.parse(json ?? "[]");
+function matrixOf<T>(value: T[] | string = []): { full: T[]; pull: T[] } {
+  if (typeof value !== "string") return { full: value, pull: value };
+  const choice = value.match(/inputs\.full && '(\[.+?\])' \|\| '(\[.*?\])'/s);
+  return {
+    full: JSON.parse(choice?.[1] ?? "null"),
+    pull: JSON.parse(choice?.[2] ?? "null"),
+  };
 }
 
 test("local and CI browser commands select the intended projects and CI shards", () => {
@@ -483,13 +487,19 @@ test("local and CI browser commands select the intended projects and CI shards",
     ["scripts/e2e.sh", "--project=authentik checklist"],
   ]);
   const jobs = Object.assign({}, ...workflows.map((workflow) => workflow.jobs));
-  const { projects, part, parts } = jobs["e2e-parts"].strategy.matrix;
-  const include = partsOfTheFullRun(jobs["e2e-parts"].strategy.matrix.include);
-  expect(parts).toEqual([part.length]);
-  expect(part).toEqual(Array.from({ length: part.length }, (_, i) => i + 1));
-  for (const project of include)
+  const { projects, ...matrix } = jobs["e2e-parts"].strategy.matrix;
+  const part = matrixOf<number>(matrix.part);
+  const parts = matrixOf<number>(matrix.parts);
+  const include = matrixOf<Record<string, unknown>>(matrix.include);
+  expect(part).toEqual({ full: [1, 2, 3, 4, 5], pull: [1, 2] });
+  expect(parts).toEqual({ full: [5], pull: [2] });
+  expect(include.pull).toEqual([]);
+  for (const project of include.full)
     expect(project).toMatchObject({ part: 1, parts: 1 });
-  expect([projects[0], ...include.map(({ projects }) => projects)]).toEqual([
+  expect([
+    projects[0],
+    ...include.full.map(({ projects }) => projects),
+  ]).toEqual([
     '--project="first run" --project=workspace',
     "--project=acceptance",
     "--project=firefox",
@@ -534,10 +544,13 @@ test.for([
   ([gate, id, prefix]) => {
     const jobs = Object.assign({}, ...workflows.map(({ jobs }) => jobs));
     const { strategy, outputs, steps } = jobs[id];
-    const { tests = ["part"], part } = strategy.matrix;
-    const include = partsOfTheFullRun(strategy.matrix.include);
+    const { tests = ["part"] } = strategy.matrix;
+    const part = matrixOf<number>(strategy.matrix.part);
+    const { full: include } = matrixOf<Record<string, unknown>>(
+      strategy.matrix.include,
+    );
     const names = [
-      ...tests.flatMap((t: string) => part.map((p: number) => `${t}-${p}`)),
+      ...tests.flatMap((t: string) => part.full.map((p) => `${t}-${p}`)),
       ...include.map((i) => `${i.tests}-${i.part}`),
     ];
     expect(outputs).toEqual(
@@ -558,7 +571,7 @@ test.for([
             RESULT: `\${{ needs.${id}.result }}`,
             PASSED: `\${{ toJSON(needs.${id}.outputs) }}`,
             ...(include.length > 0 && {
-              PARTS: `\${{ inputs.full && ${names.length} || ${part.length} }}`,
+              PARTS: `\${{ inputs.full && ${names.length} || ${part.pull.length} }}`,
             }),
           },
           run: `test "$RESULT $(jq '[.[] | select(. == "1")] | length' <<< "$PASSED")" = "success ${include.length > 0 ? "$PARTS" : names.length}"`,

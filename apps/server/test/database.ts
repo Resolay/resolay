@@ -219,7 +219,7 @@ export function createTestPool(
 }
 
 export async function createDatabase(
-  from: "migrated" | "empty" = "migrated",
+  from: "migrated" | "empty" | Pick<TestDatabase, "url"> = "migrated",
   options?: string,
 ) {
   const adminUrl = inject("postgresAdminUrl");
@@ -228,7 +228,12 @@ export async function createDatabase(
   const admin = new pg.Client({ connectionString: adminUrl });
   try {
     await admin.connect();
-    const template = from === "migrated" ? templateDatabase : "template0";
+    const template =
+      from === "migrated"
+        ? templateDatabase
+        : from === "empty"
+          ? "template0"
+          : new URL(from.url).pathname.slice(1);
     await admin.query(
       `CREATE DATABASE ${name} TEMPLATE ${template} STRATEGY FILE_COPY`,
     );

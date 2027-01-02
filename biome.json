@@ -52,7 +52,6 @@
         "!apps/server/src/db/outcomes.ts",
         "!apps/server/src/db/pull-requests.ts",
         "!apps/server/src/db/task-order.ts",
-        "!apps/server/src/db/task-spans.ts",
         "!apps/server/src/db/tasks.ts",
         "!apps/server/src/db/team-deletion.ts",
         "!apps/server/src/db/views.ts",

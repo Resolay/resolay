@@ -50,17 +50,22 @@ export function registerInitiativeTools(
   read(
     "list_initiatives",
     {
-      description: `List the initiatives of a home project, newest first. Pass \`withdrawn: true\` for the withdrawn ones, which are left out otherwise. Pass the \`etag\` of the answer to save_initiative.`,
+      description: `List the initiatives of a home project, newest first. Pass \`withdrawn: true\` for the withdrawn ones, which are left out otherwise, and \`linked: true\` for those that start in another project and link this one; \`homeOutcomeId\` names where each starts. Only initiatives whose home project you can open are listed. Pass the \`etag\` of the answer to save_initiative to create one in this project; it does not cover the linked ones.`,
       inputSchema: z.strictObject({
         outcomeId,
         ...listInitiativesRoute.request.query.shape,
         withdrawn: z.boolean().default(false),
+        linked: z.boolean().default(false),
       }),
     },
-    ({ outcomeId: id, withdrawn, ...page }, signal) =>
+    ({ outcomeId: id, withdrawn, linked, ...page }, signal) =>
       client.request(listInitiativesRoute, {
         params: { id },
-        query: { ...page, withdrawn: withdrawn ? "true" : "false" },
+        query: {
+          ...page,
+          withdrawn: withdrawn ? "true" : "false",
+          linked: linked ? "true" : "false",
+        },
         signal,
       }),
   );

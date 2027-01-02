@@ -1,9 +1,8 @@
-import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { TaskDetail } from "@resolay/schema";
-import { expect, onTestFinished, test, vi } from "vitest";
+import { expect, inject, onTestFinished, test, vi } from "vitest";
 import { listen, send } from "./client.ts";
 import {
   adminId,
@@ -217,9 +216,7 @@ test("hand-off lines follow private team access on REST and MCP", {
   ).toEqual([]);
 
   const url = await listen(workspace.app);
-  const cli = fileURLToPath(
-    new URL("../../../packages/cli/src/main.ts", import.meta.url),
-  );
+  const cli = inject("resolayCli");
   for (const credentials of [admin, member.credentials]) {
     const { secret } = await personalToken(workspace, credentials, ["read"]);
     const transports = [
@@ -228,7 +225,7 @@ test("hand-off lines follow private team access on REST and MCP", {
       }),
       new StdioClientTransport({
         command: process.execPath,
-        args: ["--conditions=@resolay/source", cli, "mcp"],
+        args: [cli, "mcp"],
         env: { RESOLAY_URL: url, RESOLAY_TOKEN: secret },
         stderr: "pipe",
       }),

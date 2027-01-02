@@ -4,7 +4,7 @@ Projects bring work from several teams together. Each Project has a lead team, a
 
 ## Find a Project
 
-Choose **Projects** in the sidebar to see Projects available to you. Search by name, filter by team or state, order by target date or name, or choose **Show archived** to see archived Projects. A team page also links to its Projects. Search, filters, and order are part of the page address, so you can share that view with another person. Each row also shows how many open tasks are overdue or blocked when either count is above zero.
+Choose **Projects** in the sidebar to see Projects available to you. Search by name, filter by team or state, order by target date or name, or choose **Show archived** to see archived Projects instead. Until you choose another **State**, the list leaves out completed and canceled Projects, also among archived ones. Choose **All states** to see every Project. A team page also links to its Projects. Search, filters, and order are part of the page address, so you can share that view with another person. Each row also shows how many open tasks are overdue or blocked when either count is above zero.
 
 Press **Ctrl+K** or **⌘K** and type a Project name to open it directly. Project results appear alongside matching tasks.
 
@@ -27,6 +27,8 @@ Choose **New task** in **Tasks**, or press **C** with single-key shortcuts on, t
 An initiative is a goal with an owner, a target date and the tasks it requires. Use one to agree on a result that needs several tasks, and to see how much of it is left.
 
 On the Project page, under **Initiatives**, choose **Create initiative**, fill in the form and pick at least one unarchived task of the Project or of a Project that you link there. Everyone who can open the Project, now or later, sees the name, goal, owner and target date.
+
+The list shows the initiatives that start in the Project first, then those of other Projects that link it, each with the name of the Project where it starts. You see one of another Project only if you can open that Project. Withdrawn ones are listed only on the Project where they start.
 
 If the form says that it is unclear whether the initiative was saved, save again without changing it. It is not created twice. If you change it first, look for your earlier save in the list before you save again. The list leaves out an initiative that was withdrawn since, so look under **Withdrawn initiatives** too. If someone else added an initiative in the meantime, the form shows the current ones and keeps your draft. The draft stays in this browser tab until you save it, discard it or sign out.
 

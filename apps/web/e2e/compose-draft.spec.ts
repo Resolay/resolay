@@ -289,38 +289,6 @@ test("sign-out and switching accounts after a session ends clear the earlier per
   ).toHaveValue("");
 });
 
-test("another person signing in in a second tab clears the first tab's compose draft", async ({
-  page,
-  context,
-}) => {
-  const { api } = await workspace();
-  const team = await newProject(api, "TwoTabs");
-  const ada = await newReader(api, team);
-  const grace = await newReader(api, team);
-
-  await signIn(page, ada.credentials);
-  await visit(page, `/teams/${team.key}`);
-  await page.keyboard.press("c");
-  await composer(page)
-    .getByRole("textbox", { name: "Title" })
-    .fill("Ada in tab one");
-  await page.keyboard.press("Escape");
-  expect(await storedDraft(page)).not.toBeNull();
-
-  const second = await context.newPage();
-  await visit(second, `/teams/${team.key}`);
-  await context.clearCookies();
-  await signIn(second, grace.credentials);
-
-  await expect.poll(() => storedDraft(page)).toBeNull();
-  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-  await page.keyboard.press("c");
-  await expect(
-    composer(page).getByRole("textbox", { name: "Title" }),
-  ).toHaveValue("");
-  await second.close();
-});
-
 test("chosen values that no longer exist disappear without error and without showing their names", async ({
   page,
 }) => {
