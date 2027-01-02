@@ -10,6 +10,7 @@ import {
   updateStatusRoute,
 } from "@resolay/schema";
 import { eq } from "drizzle-orm";
+import type { Context } from "hono";
 import { isUniqueViolation, one, type Transaction } from "../../db/client.ts";
 import { holdManagedTeam } from "../../db/held-teams.ts";
 import { holdCallerRole, lockTaskGraph } from "../../db/locks.ts";
@@ -29,6 +30,7 @@ import {
   newEvent,
   previousValues,
   transactWithEvents,
+  type WriteWithEvents,
 } from "../../events/log.ts";
 import type { AppDependencies } from "../app.ts";
 import {
@@ -137,6 +139,25 @@ export function registerStatusRoutes(
   app: OpenAPIHono<AppEnv>,
   { db }: AppDependencies,
 ): void {
+  async function write<Code extends 200 | 201>(
+    c: Context<AppEnv>,
+    code: Code,
+    work: (
+      tx: Transaction,
+    ) => Promise<WriteWithEvents<ProjectRefusal | Status>>,
+  ) {
+    try {
+      const { result } = await transactWithEvents(db, work);
+      if ("problem" in result) return problem(c, result.problem);
+      return c.json(result, code);
+    } catch (error) {
+      if (isUniqueViolation(error, uniqueConstraint.statusName)) {
+        return problem(c, "name-taken");
+      }
+      throw error;
+    }
+  }
+
   registerTeamRoute(
     app,
     [listStatusesRoute, listTeamStatusesRoute],
@@ -165,45 +186,30 @@ export function registerStatusRoutes(
       const { actor } = auth.caller;
       const { key } = c.req.valid("param");
       const { position, ...fields } = c.req.valid("json");
-      try {
-        const { result } = await transactWithEvents<ProjectRefusal | Status>(
-          db,
-          async (tx) => {
-            await holdCallerRole(tx, auth.caller);
-            const lookup = await holdManagedTeam(
-              tx,
-              auth.caller,
-              projectKeyIs(key),
-              "no key update",
-            );
-            if ("problem" in lookup) return { result: lookup, events: [] };
-            const projectId = lookup.found.row.id;
-            const others = await statusesOf(tx, projectId);
-            const placed = placeAmong(others, position ?? others.length);
-            const shifted = await moveOthers(tx, actor, placed.positions);
-            const created = one(
-              await tx
-                .insert(status)
-                .values({ ...fields, projectId, position: placed.at })
-                .returning(),
-            );
-            return {
-              result: toStatus(created),
-              events: [
-                statusEvent("status.created", actor, created),
-                ...shifted,
-              ],
-            };
-          },
+      return write(c, 201, async (tx) => {
+        await holdCallerRole(tx, auth.caller);
+        const lookup = await holdManagedTeam(
+          tx,
+          auth.caller,
+          projectKeyIs(key),
+          "no key update",
         );
-        if ("problem" in result) return problem(c, result.problem);
-        return c.json(result, 201);
-      } catch (error) {
-        if (isUniqueViolation(error, uniqueConstraint.statusName)) {
-          return problem(c, "name-taken");
-        }
-        throw error;
-      }
+        if ("problem" in lookup) return { result: lookup, events: [] };
+        const projectId = lookup.found.row.id;
+        const others = await statusesOf(tx, projectId);
+        const placed = placeAmong(others, position ?? others.length);
+        const shifted = await moveOthers(tx, actor, placed.positions);
+        const created = one(
+          await tx
+            .insert(status)
+            .values({ ...fields, projectId, position: placed.at })
+            .returning(),
+        );
+        return {
+          result: toStatus(created),
+          events: [statusEvent("status.created", actor, created), ...shifted],
+        };
+      });
     },
   );
 
@@ -213,38 +219,26 @@ export function registerStatusRoutes(
     const { actor } = auth.caller;
     const { id } = c.req.valid("param");
     const { position, ...fields } = c.req.valid("json");
-    try {
-      const { result } = await transactWithEvents<ProjectRefusal | Status>(
-        db,
-        async (tx) => {
-          await holdCallerRole(tx, auth.caller);
-          const found = await lockedStatuses(tx, auth.caller, id);
-          if ("problem" in found) return { result: found, events: [] };
-          const { target, all } = found;
-          const others = all.filter((row) => row.id !== id);
-          const placed = placeAmong(others, position ?? all.indexOf(target));
-          const shifted = await moveOthers(tx, actor, placed.positions);
-          const updated = one(
-            await tx
-              .update(status)
-              .set({ ...fields, position: placed.at })
-              .where(eq(status.id, id))
-              .returning(),
-          );
-          return {
-            result: toStatus(updated),
-            events: [...statusUpdated(actor, target, updated), ...shifted],
-          };
-        },
+    return write(c, 200, async (tx) => {
+      await holdCallerRole(tx, auth.caller);
+      const found = await lockedStatuses(tx, auth.caller, id);
+      if ("problem" in found) return { result: found, events: [] };
+      const { target, all } = found;
+      const others = all.filter((row) => row.id !== id);
+      const placed = placeAmong(others, position ?? all.indexOf(target));
+      const shifted = await moveOthers(tx, actor, placed.positions);
+      const updated = one(
+        await tx
+          .update(status)
+          .set({ ...fields, position: placed.at })
+          .where(eq(status.id, id))
+          .returning(),
       );
-      if ("problem" in result) return problem(c, result.problem);
-      return c.json(result, 200);
-    } catch (error) {
-      if (isUniqueViolation(error, uniqueConstraint.statusName)) {
-        return problem(c, "name-taken");
-      }
-      throw error;
-    }
+      return {
+        result: toStatus(updated),
+        events: [...statusUpdated(actor, target, updated), ...shifted],
+      };
+    });
   });
 
   app.openapi(deleteStatusRoute, async (c) => {
