@@ -1358,7 +1358,7 @@ export function useOpenedNotification(
   const { opened, __TSR_key: entry } = useLocation().state;
   const { id, tab = "priority", showSnoozed } = opened ?? {};
   const { data = [] } = useQuery({ ...inboxQuery, enabled: !!opened });
-  const item = data.find(({ task }) => task.id === taskId);
+  const item = id ? data.find(({ task }) => task.id === taskId) : undefined;
   const visible = data.filter(
     (each) =>
       (each.inboxTab ?? tab) === tab &&
@@ -1394,11 +1394,15 @@ export function useOpenedNotification(
     return go(neighbors[1], focusStayed);
   });
   const held = useRef(false);
+  const wasSaving = useRef(false);
   useEffect(() => {
-    if (item || inbox.pending || !(snoozing || held.current)) return;
+    const lost = snoozing || held.current || wasSaving.current;
+    wasSaving.current = inbox.pending;
+    if (item || inbox.pending || !lost) return;
     held.current = false;
     setSnoozing(false);
     from.current = null;
+    if (document.activeElement !== document.body) return;
     const { scrollX, scrollY } = window;
     focusPageHeading();
     window.scrollTo(scrollX, scrollY);
