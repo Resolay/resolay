@@ -26,6 +26,7 @@ import {
   type Workspace,
 } from "./fixtures.ts";
 
+vi.unmock("@node-rs/argon2");
 vi.mock("../src/auth/secrets.ts", async (importOriginal) => {
   const secrets =
     await importOriginal<typeof import("../src/auth/secrets.ts")>();
