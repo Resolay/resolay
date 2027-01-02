@@ -204,7 +204,6 @@ require_newest_release_to_work_on_the_updated_database() {
   if ! {
     UPGRADE_IMAGE=$image "${compose[@]}" up --detach --no-build --pull never --wait --wait-timeout 120 \
       && require_server_version "$newest_release" \
-      && { { "${compose[@]}" exec -T resolay test -e dist/rehearsal/smoke.js && echo "Use the smoke program of $image."; } || { echo "$image has no smoke program. Use a copy from $UPGRADE_IMAGE_UNDER_TEST." && docker run --rm --entrypoint cat "$UPGRADE_IMAGE_UNDER_TEST" dist/rehearsal/smoke.js | "${compose[@]}" exec -T --user root resolay sh -c 'mkdir dist/rehearsal && cat > dist/rehearsal/smoke.js'; }; } \
       && smoke "$image" carried \
       && smoke "$image" write
   }; then
