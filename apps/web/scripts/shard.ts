@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import type { Reporter, TestCase, TestResult } from "@playwright/test/reporter";
 import { balanceShards } from "../../../scripts/balance-shards.ts";
@@ -20,23 +21,33 @@ const secondsPerCase = new Map([
   ["workspace-views.spec.ts", 12.6],
 ]);
 
+const listOption = "--test-list=";
+const list = process.argv
+  .find((argument) => argument.startsWith(listOption))
+  ?.slice(listOption.length);
+
+export function caseLine(test: Pick<TestCase, "titlePath">) {
+  const [, project, ...path] = test.titlePath();
+  return [`[${project}]`, ...path].join(" › ");
+}
+
 export default class Shard implements Reporter {
   private selected: TestCase[] = [];
-  private skipped: string[] = [];
-  listed = process.argv.some((argument) => argument.startsWith("--test-list="));
+  private problems: string[] = [];
+  listed = list ? readFileSync(list, "utf8").trim().split("\n") : [];
 
   onTestEnd(
-    { title }: Pick<TestCase, "title">,
+    test: Pick<TestCase, "titlePath">,
     { status }: Pick<TestResult, "status">,
   ) {
-    if (this.listed && status === "skipped") this.skipped.push(title);
+    const line = caseLine(test);
+    if (status === "skipped" && this.listed.includes(line))
+      this.problems.push(`A listed browser test was skipped: ${line}`);
   }
 
   async onEnd() {
-    if (this.skipped.length) {
-      console.error(
-        `Listed browser tests were skipped: ${this.skipped.join("; ")}`,
-      );
+    if (this.problems.length) {
+      console.error(this.problems.join("\n"));
       return { status: "failed" as const };
     }
     if (
@@ -50,6 +61,10 @@ export default class Shard implements Reporter {
   }
 
   async preprocess({ config: { shard }, suite, testRun }: Plan) {
+    const specs = new Set(suite.allTests().map((t) => t.titlePath()[2]));
+    for (const line of this.listed)
+      if (!line.includes(" › ") && !specs.has(line))
+        this.problems.push(`No browser test was found in ${line}`);
     const { E2E_DELAY_LINES, E2E_DELAY_SEED } = process.env;
     if (E2E_DELAY_LINES && E2E_DELAY_SEED) {
       const ranges: [string, number, number][] = JSON.parse(E2E_DELAY_LINES);

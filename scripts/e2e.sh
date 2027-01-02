@@ -14,6 +14,29 @@ if [[ ${E2E_DELAY_CHANGED:-} == true ]]; then
   [[ -n $E2E_DELAY_LINES ]] || echo "No browser test lines were added or changed."
 fi
 
+if [[ ${E2E_ADD_CHANGED:-} == true ]]; then
+  changed=$(git -c core.quotePath=true diff --name-only --diff-filter=d HEAD^1 HEAD -- apps/web/e2e apps/web/playwright.config.ts)
+  added=() shared=() elsewhere=()
+  while IFS= read -r file; do
+    case "$file" in
+      '' | apps/web/e2e/pull-request.txt) ;;
+      apps/web/e2e/captures.spec.ts | apps/web/e2e/authentik-checklist.spec.ts) elsewhere+=("$file") ;;
+      *.spec.ts | *.spec.ts\")
+        if ! [[ $file =~ ^apps/web/e2e/[A-Za-z0-9._/-]+$ ]]; then
+          echo "::error title=Browser test file name::Use only letters, digits, dots, dashes, underscores and slashes: $file"
+          exit 1
+        fi
+        added+=("${file#apps/web/e2e/}") ;;
+      *) shared+=("$file") ;;
+    esac
+  done <<< "$changed"
+  E2E_ADDED_SPECS=$(IFS=$'\n'; echo "${added[*]}")
+  export E2E_ADDED_SPECS
+  [ ${#added[@]} -eq 0 ] || echo "::notice title=Changed browser test files::Every case of these ${#added[@]} files also runs: ${added[*]}"
+  [ ${#elsewhere[@]} -eq 0 ] || echo "::warning title=Browser test files not run here::Run these on their own: ${elsewhere[*]}"
+  [ ${#shared[@]} -eq 0 ] || echo "::warning title=Shared browser test files changed::Only the listed cases and the changed test files run here. To run every case, use gh workflow run full.yml --ref <branch>. Changed: ${shared[*]}"
+fi
+
 run=$(date +%Y%m%d-%H%M%S)-$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')
 image=resolay-e2e:$run
 container=resolay-e2e-$run
@@ -121,7 +144,7 @@ trap finish EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
-trap 'exit 124' USR1
+trap 'echo "::error title=Browser tests timed out::The build and the tests did not finish within ${E2E_TIMEOUT:-30m}." >&2; exit 124' USR1
 (
   trap 'kill "$!" 2>/dev/null; wait; exit' TERM
   sleep "${E2E_TIMEOUT:-30m}" &
@@ -169,6 +192,6 @@ else
 fi
 launch network create --internal "$network" >/dev/null
 launch run --name "$container" --label "resolay.e2e.run=$run" --network "$network" --init --shm-size 1g \
-  --cpus "$cpus" --memory "${E2E_MEMORY:-4g}" --env CI --env RESOLAY_RUN_PLACES=0 --env E2E_SHARDS --env E2E_PART --env E2E_DELAY_SEED --env E2E_DELAY_LINES \
+  --cpus "$cpus" --memory "${E2E_MEMORY:-4g}" --env CI --env RESOLAY_RUN_PLACES=0 --env E2E_SHARDS --env E2E_PART --env E2E_ADDED_SPECS --env E2E_DELAY_SEED --env E2E_DELAY_LINES \
   --env "E2E_COMMIT=$(git rev-parse HEAD 2>/dev/null || echo unknown)" --env "E2E_REPORTS=${E2E_REPORT_DIR:+1}" \
   "${runtime[@]}" "$image" /home/pwuser/resolay/docker/e2e.sh "$@"

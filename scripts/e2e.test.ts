@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -13,7 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { expect, onTestFinished, test } from "vitest";
@@ -259,6 +260,117 @@ test("a run outside CI starts through clean-run, which may let it finish", () =>
   );
 });
 
+function selection(changes: Record<string, string | null>, merge = false) {
+  const dir = fixture();
+  const write = (path: string, text: string) => {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), text);
+  };
+  const git = (...args: string[]) => {
+    const { status, stderr } = spawnSync(
+      "git",
+      ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args],
+      {
+        cwd: dir,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GIT_CONFIG_GLOBAL: "/dev/null",
+          GIT_CONFIG_SYSTEM: "/dev/null",
+        },
+      },
+    );
+    expect(status, stderr).toBe(0);
+  };
+  copyFileSync(join(root, "scripts/e2e.sh"), join(dir, "scripts/e2e.sh"));
+  write("apps/web/e2e/kept.spec.ts", "");
+  write("apps/web/e2e/gone.spec.ts", "");
+  git("init", "-q", "-b", "main");
+  git("add", ".");
+  git("commit", "-qm", "base");
+  git("switch", "-qc", "change");
+  for (const [path, text] of Object.entries(changes))
+    if (text === null) rmSync(join(dir, path));
+    else write(path, text);
+  git("add", ".");
+  git("commit", "-qm", "change");
+  if (merge) {
+    git("switch", "-q", "main");
+    write("apps/web/e2e/base-only.spec.ts", "");
+    git("add", ".");
+    git("commit", "-qm", "newer base");
+    git("merge", "-q", "--no-ff", "-m", "merge", "change");
+  }
+  write(
+    "bin/docker",
+    '#!/usr/bin/env bash\nprintf %s "$E2E_ADDED_SPECS" > added\nexit 1\n',
+  );
+  chmodSync(join(dir, "bin/docker"), 0o755);
+  const result = spawnSync("bash", ["scripts/e2e.sh"], {
+    cwd: dir,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      PATH: `${join(dir, "bin")}:${process.env.PATH}`,
+      CI: "true",
+      E2E_ADD_CHANGED: "true",
+    },
+  });
+  const added = join(dir, "added");
+  return {
+    output: result.stdout,
+    added: existsSync(added) ? readFileSync(added, "utf8") : undefined,
+  };
+}
+
+test.each([
+  ["a merge queue commit", false],
+  ["the merge commit of a pull request", true],
+])("%s adds the spec files that it changes and no others", (_, merge) => {
+  const { added, output } = selection(
+    {
+      "apps/web/e2e/kept.spec.ts": "changed",
+      "apps/web/e2e/gone.spec.ts": null,
+      "apps/web/e2e/deep/new_1.spec.ts": "new",
+      "apps/web/e2e/pull-request.txt": "listed",
+      "apps/web/src/app.ts": "product",
+    },
+    merge,
+  );
+  expect(added).toBe("deep/new_1.spec.ts\nkept.spec.ts");
+  expect(output).toMatch(
+    /^::notice .*these 2 files also runs: deep\/new_1\.spec\.ts kept\.spec\.ts$/m,
+  );
+  expect(output).not.toContain("::warning");
+});
+
+test("files that add no cases are named in a warning", () => {
+  const { added, output } = selection({
+    "apps/web/e2e/people.ts": "shared",
+    "apps/web/playwright.config.ts": "shared",
+    "apps/web/e2e/captures.spec.ts": "elsewhere",
+  });
+  expect(added).toBe("");
+  expect(output).not.toContain("::notice");
+  expect(output).toMatch(
+    /^::warning .*full\.yml.* apps\/web\/e2e\/people\.ts apps\/web\/playwright\.config\.ts$/m,
+  );
+  expect(output).toMatch(
+    /^::warning .*on their own: apps\/web\/e2e\/captures\.spec\.ts$/m,
+  );
+});
+
+test.each(["two words", "caf\u00e9", "a › b", "line\nbreak", "$(id)"])(
+  "a changed spec file named %j stops the run",
+  (name) => {
+    const { added, output } = selection({
+      [`apps/web/e2e/${name}.spec.ts`]: "",
+    });
+    expect(added).toBeUndefined();
+    expect(output).toContain("::error title=Browser test file name::");
+  },
+);
+
 const nothingLeft = { left: [], files: [], parent: false };
 
 test("a run uses a private network, the available CPUs and its own container ID", async () => {
@@ -382,6 +494,7 @@ test.for(["build", "run"])(
     });
     expect(result.calls).toContain(`${phase} --`);
     expect(result).toMatchObject({ exitCode: 124, ...nothingLeft });
+    expect(result.errors).toContain("did not finish within 2s");
   },
 );
 
@@ -449,8 +562,11 @@ test.each<[string, Docker]>([
   expect((await runWith({ ...scannedFailure, ...change })).output).toBe("");
 });
 
-function shards(count: string, scan = 0, part = "1/1") {
+function shards(count: string, scan = 0, part = "1/1", added = "") {
   const dir = fixture();
+  const list = join(dir, "e2e/pull-request.txt");
+  mkdirSync(join(dir, "e2e"));
+  writeFileSync(list, "listed\n");
   mkdirSync(join(dir, "kept"));
   const script = readFileSync(join(root, "docker/e2e.sh"), "utf8").replace(
     "/home/pwuser/results",
@@ -481,6 +597,7 @@ exit 9
       CI: "true",
       E2E_SHARDS: count,
       E2E_PART: part,
+      E2E_ADDED_SPECS: added,
     },
     encoding: "utf8",
   });
@@ -488,6 +605,7 @@ exit 9
   return {
     ...result,
     calls: existsSync(calls) ? readFileSync(calls, "utf8") : "",
+    list: readFileSync(list, "utf8"),
     files: readdirSync(join(dir, "kept"), {
       recursive: true,
       encoding: "utf8",
@@ -505,6 +623,12 @@ test.for(["", "0", "-1", "01", "1x", "100"])(
     });
   },
 );
+
+test("changed spec files join the list before the shards start", () => {
+  const { list } = shards("1", 0, "1/1", "a.spec.ts\nb/c.spec.ts");
+  expect(list).toBe("listed\na.spec.ts\nb/c.spec.ts\n");
+  expect(shards("1").list).toBe("listed\n");
+});
 
 test("a part runs only its own shards of all the parts", () => {
   const { calls } = shards("2", 0, "2/4");

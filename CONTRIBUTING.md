@@ -102,7 +102,7 @@ To work on the web app with hot reload, start the server on port 3000 with `RESO
 [`.github/workflows/full.yml`](.github/workflows/full.yml) runs every check of a pull request and these:
 
 - The Vitest tests with the tag `full`, as in `test("name", { tags: ["full"] }, …)`. Add the tag `migrations` to also run a Vitest test on pull requests that change a migration.
-- Every browser test in Chromium. A pull request runs only those that [`pull-request.txt`](apps/web/e2e/pull-request.txt) names, so put a test there only if its failure must stop a merge, and take out one that matters less.
+- Every browser test in Chromium. A pull request runs those that [`pull-request.txt`](apps/web/e2e/pull-request.txt) names and every case of the spec files that it changes. A change of many files can take longer than five minutes. The job warns when a shared file changes, which adds no cases. Put a test in the list only if its failure must stop a merge, and take out one that matters less.
 - The Inbox, push, offline, card drag and wide box tests in Firefox and WebKit.
 - The [acceptance tests](#web-acceptance-screens) of widths, accessibility and keyboard use.
 - The browser tests that changed since the previous release, with delayed API responses.
