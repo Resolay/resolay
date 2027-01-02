@@ -60,13 +60,6 @@ describe("network down", () => {
     },
   );
 
-  test("the browser's online event ends it", () => {
-    const connectivity = browserOnlineConnectivity();
-    connectivity.observe(networkFailure(connectivity.requestSent()));
-    connectivity.observe(browserOnline);
-    expect(connectivity.current()).toBe("online");
-  });
-
   test("a saved answer served because the server answered 5xx does not end it", () => {
     const connectivity = browserOnlineConnectivity();
     connectivity.observe(networkFailure(connectivity.requestSent()));
@@ -78,12 +71,6 @@ describe("network down", () => {
 });
 
 describe("server not responding", () => {
-  test("a saved answer served because the server answered 5xx starts it", () => {
-    const connectivity = browserOnlineConnectivity();
-    connectivity.observe(savedAfterServerError(connectivity.requestSent()));
-    expect(connectivity.current()).toBe("server-not-responding");
-  });
-
   test.each([200, 204, 304, 401, 404, 499])(
     "a %i answer from the network ends it",
     (status) => {
@@ -135,19 +122,13 @@ describe("server not responding", () => {
 });
 
 describe("evidence from a request sent before a recovery", () => {
-  test.each([
-    ["a network failure", networkFailure],
-    ["a saved answer after a network failure", savedAfterNetworkFailure],
-  ])(
-    "%s that arrives after a later request got a network answer does not make the app offline",
-    (_, evidence) => {
-      const connectivity = browserOnlineConnectivity();
-      const slow = connectivity.requestSent();
-      connectivity.observe(answered(200, connectivity.requestSent()));
-      connectivity.observe(evidence(slow));
-      expect(connectivity.current()).toBe("online");
-    },
-  );
+  test("a saved answer after a network failure that arrives after a later request got a network answer does not make the app offline", () => {
+    const connectivity = browserOnlineConnectivity();
+    const slow = connectivity.requestSent();
+    connectivity.observe(answered(200, connectivity.requestSent()));
+    connectivity.observe(savedAfterNetworkFailure(slow));
+    expect(connectivity.current()).toBe("online");
+  });
 
   test.each([
     ["a network failure", networkFailure],

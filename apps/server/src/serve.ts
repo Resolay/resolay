@@ -1,4 +1,5 @@
 import { Server } from "node:http";
+import type { Socket } from "node:net";
 import { serve as serveHttp } from "@hono/node-server";
 import pg from "pg";
 import { prepareSetup } from "./auth/setup.ts";
@@ -104,8 +105,14 @@ export async function serve(config: Config): Promise<void> {
           }).fetch,
           port: config.port,
         });
+  const awaitingFirstRequest = new Set<Socket>();
   if (server instanceof Server) {
-    server.prependListener("request", (_request, response) => {
+    server.on("connection", (socket) => {
+      awaitingFirstRequest.add(socket);
+      socket.once("close", () => awaitingFirstRequest.delete(socket));
+    });
+    server.prependListener("request", (request, response) => {
+      awaitingFirstRequest.delete(request.socket);
       if (!server.listening) response.setHeader("connection", "close");
     });
   }
@@ -116,6 +123,11 @@ export async function serve(config: Config): Promise<void> {
 
   const shutDown = async () => {
     stopPruningIdleBuckets();
+    if (server instanceof Server) {
+      setTimeout(() => {
+        for (const socket of awaitingFirstRequest) socket.destroy();
+      }, server.keepAliveTimeout).unref();
+    }
     await new Promise((resolve) =>
       server ? server.close(resolve) : resolve(null),
     );
