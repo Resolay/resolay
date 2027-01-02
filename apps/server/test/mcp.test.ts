@@ -1183,7 +1183,10 @@ describe("the MCP server", () => {
       name: "Team",
       filter,
     });
-    const wide = await save("save_workspace_view", { name: "All", filter });
+    const display = { taskGrouping: "project" };
+    const workspaceView = { name: "All", filter, display };
+    const wide = await save("save_workspace_view", workspaceView);
+    expect(wide).toMatchObject(workspaceView);
     const change = { version: 1, filter: [is("priority", "2")] };
     expect((await save("save_view", { id: own.id, ...change })).filter).toEqual(
       change.filter,

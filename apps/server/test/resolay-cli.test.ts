@@ -1220,7 +1220,10 @@ describe.each([
     });
     expect(await stored(writer.as, made.id)).toEqual(next);
     const both = {
-      display: { ...next.display, taskGrouping: "priority" },
+      display: {
+        ...next.display,
+        taskGrouping: inTeam ? "priority" : "project",
+      },
       personalDisplay: { layout: inTeam ? "board" : "list" },
     };
     expectRefusal(await save.update(writer.env, made.id, 2, both), "forbidden");
