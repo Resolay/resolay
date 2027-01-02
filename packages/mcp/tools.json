@@ -3405,6 +3405,7 @@
                   "priority",
                   "assignee",
                   "holder",
+                  "project",
                   "none"
                 ]
               },
@@ -3510,6 +3511,7 @@
                   "priority",
                   "assignee",
                   "holder",
+                  "project",
                   "none"
                 ]
               },

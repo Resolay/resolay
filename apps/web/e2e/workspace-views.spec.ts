@@ -2024,7 +2024,7 @@ test.describe("while a workspace filter is saving", () => {
       await expect(page).toHaveURL(`${at.view}?layout=list&group=team`);
       await expect(group.filter({ has: at.link })).toBeVisible();
       await expect(page.getByRole("region", { name: "Board" })).toHaveCount(0);
-      await expect(at.save).toHaveCount(0);
+      await expect(at.save).toBeVisible();
     }
   });
 

@@ -361,7 +361,15 @@ const workspaceDisplay = z
     ...display,
     layout: options.layout.unwrap().default("board"),
     taskGrouping: z
-      .enum(["statusType", "team", "priority", "assignee", "holder", "none"])
+      .enum([
+        "statusType",
+        "team",
+        "priority",
+        "assignee",
+        "holder",
+        "project",
+        "none",
+      ])
       .default("statusType"),
     showCompletedTasks: z.enum(["all", "none"]).default("all"),
   })

@@ -1,7 +1,9 @@
 import {
+  createOutcomeRoute,
   createProjectRoute,
   createTaskRoute,
   createWorkspaceViewRoute,
+  getTaskRoute,
   getWorkspaceViewRoute,
   listStatusesRoute,
   updateTaskRoute,
@@ -225,4 +227,116 @@ test("51 tied tasks page without gaps in both directions", async ({ page }) => {
   await button(page, "Display options").click();
   await page.getByRole("menuitem", { name: /priority first/ }).click();
   expect(await everyPage()).not.toBe(first);
+});
+
+const headings = (page: Page) =>
+  page.getByRole("main").getByRole("heading", { level: 2 });
+const grouping = (page: Page, name: string) =>
+  page
+    .getByRole("group", { name: "Group by" })
+    .getByRole("link", { name, exact: true });
+
+test("a view groups by assignee, priority and Project in List and Board", async ({
+  page,
+}) => {
+  const titles = ["Mine old", "Theirs", "Loose", "Mine new"];
+  const { api, team, reader, tasks, view } = await seed(titles, []);
+  const other = await newReader(api, team, `Aaron ${team.key}`);
+  const outcome = async (name: string) => {
+    const body = { name, leadTeamId: team.id, teamIds: [team.id] };
+    return (await api.request(createOutcomeRoute, { body })).id;
+  };
+  const zulu = await outcome("Zulu");
+  const aardvark = await outcome("Aardvark");
+  const mine = { assigneeId: reader.user.id, priority: 1, outcomeId: zulu };
+  const theirs = { assigneeId: other.user.id, priority: 3 };
+  const moved = { ...theirs, outcomeId: aardvark };
+  const changes = [mine, moved, { priority: 0 }, mine];
+  for (const [at, body] of changes.entries()) {
+    const params = { ref: `${tasks[at]?.identifier}` };
+    await api.request(updateTaskRoute, { params, body });
+  }
+  const { id } = await view({ viewOrdering: "dateCreated" });
+  await openSignedIn(page, reader.api, `/views/${id}`);
+  const inOrder = ["Mine new", "Mine old", "Theirs", "Loose"];
+  for (const [name, groups, shown] of [
+    ["Assignee", [reader.user.displayName, "Aaron", "Unassigned"], inOrder],
+    ["Priority", ["Urgent", "Medium", "No priority"], inOrder],
+    [
+      "Project",
+      ["Aardvark", "Zulu", "No project"],
+      ["Theirs", "Mine new", "Mine old", "Loose"],
+    ],
+  ] as const) {
+    await grouping(page, name).click();
+    for (const layout of ["List", "Board"]) {
+      await page.getByRole("link", { name: layout, exact: true }).click();
+      await expect(headings(page)).toHaveText(
+        groups.map((group) => new RegExp(`^${group}`)),
+      );
+      await shows(page, ...shown);
+    }
+  }
+  const card = page.getByRole("main").locator("[data-row]", {
+    hasText: "Loose",
+  });
+  const column = (name: string) =>
+    page.getByRole("region", { name: new RegExp(`^${name}`) });
+  await card.dragTo(column("Zulu"));
+  await expect(column("No project")).toContainText("Loose");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  for (const [name, target] of [
+    ["Priority", "Urgent"],
+    ["Assignee", "Aaron"],
+  ] as const) {
+    await grouping(page, name).click();
+    await card.dragTo(column(target));
+    await expect(column(target)).toContainText("Loose");
+  }
+  const params = { ref: `${tasks[2]?.identifier}` };
+  await expect
+    .poll(() => api.request(getTaskRoute, { params, query: {} }))
+    .toMatchObject({ priority: 1, assigneeId: other.user.id, outcomeId: null });
+});
+
+test("a grouping adds a second page to its groups and is saved", async ({
+  page,
+  browser,
+}) => {
+  const titles = Array.from({ length: 51 }, (_, at) => `Page ${at}`);
+  const { reader, view } = await seed(titles, []);
+  const grouped = { layout: "list", taskGrouping: "team" };
+  const { id } = await view(grouped);
+  const stored = () =>
+    reader.api.request(getWorkspaceViewRoute, { params: { id } });
+  await openSignedIn(page, reader.api, `/views/${id}`);
+  await grouping(page, "Priority").click();
+  await page.reload();
+  await expect(headings(page)).toHaveText([/High.*Loaded 50$/]);
+  await expect(button(page, "Save for me")).toBeVisible();
+  await button(page, "Load more").click();
+  await expect(headings(page)).toHaveText([/^High\s*51$/]);
+  await button(page, "Save").click();
+  await expect(button(page, "Save")).toHaveCount(0);
+  await page.reload();
+  await expect(headings(page)).toHaveText([/High/]);
+  expect(await stored()).toMatchObject({
+    display: { taskGrouping: "priority" },
+    personalDisplay: {},
+  });
+
+  await grouping(page, "Project").click();
+  await page.goBack();
+  await expect(headings(page)).toHaveText([/^High/]);
+  await grouping(page, "Project").click();
+  await button(page, "Save for me").click();
+  await expect(button(page, "Save for me")).toHaveCount(0);
+  const elsewhere = await browser.newPage();
+  await openSignedIn(elsewhere, reader.api, `/views/${id}`);
+  await expect(headings(elsewhere)).toHaveText([/^No project/]);
+  await elsewhere.close();
+  expect(await stored()).toMatchObject({
+    display: { taskGrouping: "priority" },
+    personalDisplay: { taskGrouping: "project" },
+  });
 });

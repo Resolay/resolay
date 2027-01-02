@@ -1670,7 +1670,11 @@ export function TaskBoard({
                     e.preventDefault();
                     setDrag(null);
                     if (typeof drop === "string") {
-                      if (workspace && drop === "refused")
+                      if (
+                        workspace &&
+                        drop === "refused" &&
+                        group.heading?.kind !== "outcome"
+                      )
                         reportRefusal(
                           group.heading?.kind === "statusType"
                             ? "This team has no status of that type."

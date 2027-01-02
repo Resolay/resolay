@@ -47,6 +47,7 @@ import {
   type MyTasksView,
 } from "./my-tasks.ts";
 import { outcomeSearch, projectTaskSearch } from "./outcome-search.ts";
+import { workspaceGroupingOf } from "./saved-view.ts";
 import { ActivityScreen } from "./screens/activity.tsx";
 import { AgentWorkScreen } from "./screens/agent-work.tsx";
 import { EmailUnsubscribeScreen } from "./screens/email-unsubscribe.tsx";
@@ -359,9 +360,9 @@ const workspaceViewsRoute = createRoute({
     ...(search.layout === "list" || search.layout === "board"
       ? { layout: search.layout }
       : {}),
-    ...(search.group === "team" || search.group === "statusType"
-      ? { group: search.group }
-      : {}),
+    ...(workspaceGroupingOf(search.group) && {
+      group: workspaceGroupingOf(search.group),
+    }),
     ...(search.filter !== undefined && { filter: search.filter }),
     ...(search.draft !== undefined && { draft: search.draft }),
     ...(search.order !== undefined && { order: search.order }),

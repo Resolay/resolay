@@ -126,6 +126,7 @@ export type GroupHeading =
       assignable: boolean;
     }
   | { kind: "agent"; label: string; link: React.ReactNode }
+  | { kind: "outcome"; label: string }
   | { kind: "text"; label: string; oldest?: string | null | undefined };
 
 export type CardDrop = UpdateTask | "same" | "refused";
@@ -135,7 +136,8 @@ export function cardDropWrite(
   h: GroupHeading | null,
   first = false,
 ): CardDrop {
-  if (!h || h.kind === "text" || h.kind === "holder") return "refused";
+  if (!h || h.kind === "text" || h.kind === "holder" || h.kind === "outcome")
+    return "refused";
   if (h.kind === "agent") return "refused";
   if (h.kind === "priority")
     return h.priority === task.priority ? "same" : { priority: h.priority };
@@ -212,10 +214,11 @@ export function taskRows(
 }
 
 type AssigneeContext = {
-  me: ActorId;
+  me: ActorId | undefined;
   actors: readonly ActorSummary[];
   members?: readonly ProjectMember[];
   visibility?: TeamVisibility;
+  serverDecides?: boolean;
 };
 
 export type GroupContext = {
@@ -347,7 +350,7 @@ export function waitingFirst<Row extends GroupedRow>(
 
 function groupByActor<Row extends GroupedRow>(
   rows: readonly Row[],
-  { me, actors, members = [], visibility }: AssigneeContext,
+  { me, actors, members = [], visibility, serverDecides }: AssigneeContext,
   kind: "assignee" | "holder",
 ): TaskGroup<Row>[] {
   const byId = new Map(actors.map((actor) => [actor.id, actor]));
@@ -382,9 +385,24 @@ function groupByActor<Row extends GroupedRow>(
       label: actorId ? name(actorId) : "Unassigned",
       handle: actorId ? handle(actorId) : undefined,
       startable: !actorId || starts(actorId),
-      assignable: !actorId || active.has(actorId) || visits(actorId),
+      assignable:
+        !actorId || serverDecides || active.has(actorId) || visits(actorId),
     },
     rows: rows.filter((row) => row.task[field] === actorId),
+  }));
+}
+
+export function groupByProject<Row extends GroupedRow>(
+  rows: readonly Row[],
+  names: ReadonlyMap<string, string>,
+): TaskGroup<Row>[] {
+  const name = (id: string) => names.get(id) ?? "Project";
+  const ids = [...new Set(rows.flatMap(({ task }) => task.outcomeId ?? []))];
+  ids.sort((a, b) => name(a).localeCompare(name(b)) || compare(a, b));
+  return [...ids, null].map((id) => ({
+    key: id ?? "none",
+    heading: { kind: "outcome", label: id ? name(id) : "No project" },
+    rows: rows.filter((row) => row.task.outcomeId === id),
   }));
 }
 

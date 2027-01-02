@@ -205,6 +205,17 @@ export const workspaceOrderOf = ({
   ...display
 }: DisplayOrder) => workspaceOrder.parse({ ...display, orderReversed });
 
+export const workspaceGroupings = [
+  ["statusType", "Status type"],
+  ["team", "Team"],
+  ["assignee", "Assignee"],
+  ["priority", "Priority"],
+  ["project", "Project"],
+] as const;
+export type WorkspaceGrouping = (typeof workspaceGroupings)[number][0];
+export const workspaceGroupingOf = (value: unknown) =>
+  workspaceGroupings.find(([grouping]) => grouping === value)?.[0];
+
 export const patchWorkspaceFilter = (
   base: WorkspaceViewFilter,
   next: WorkspaceViewFilter,

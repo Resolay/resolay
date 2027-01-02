@@ -19175,6 +19175,7 @@
                   "priority",
                   "assignee",
                   "holder",
+                  "project",
                   "none"
                 ]
               },
@@ -19255,6 +19256,7 @@
                   "priority",
                   "assignee",
                   "holder",
+                  "project",
                   "none"
                 ]
               },
@@ -19394,6 +19396,7 @@
                   "priority",
                   "assignee",
                   "holder",
+                  "project",
                   "none"
                 ],
                 "default": "statusType"
@@ -19527,6 +19530,7 @@
                   "priority",
                   "assignee",
                   "holder",
+                  "project",
                   "none"
                 ],
                 "default": "statusType"
@@ -19636,6 +19640,7 @@
                   "priority",
                   "assignee",
                   "holder",
+                  "project",
                   "none"
                 ]
               },
