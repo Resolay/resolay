@@ -54,9 +54,11 @@ import { favoritesQuery, useFavoriteChange } from "../favorites.ts";
 import { problemMessage } from "../problem-message.ts";
 import {
   applyWorkspacePatch,
+  groupingChoice,
   patchWorkspaceFilter,
   readWorkspaceDraft,
   readWorkspaceOrder,
+  savedGroupingOf,
   type WorkspaceDraft,
   type WorkspaceGrouping,
   workspaceFieldEditable,
@@ -64,7 +66,6 @@ import {
   workspaceFilterControls,
   workspaceFilterFromAddress,
   workspaceFilterOf,
-  workspaceGroupingOf,
   workspaceGroupings,
   workspaceOrderOf,
 } from "../saved-view.ts";
@@ -170,11 +171,6 @@ const shownFields = ({
   fieldTimeInStatus,
 });
 
-const savedGroupingOf = (view: WorkspaceView | undefined) =>
-  workspaceGroupingOf(
-    view?.personalDisplay?.taskGrouping ?? view?.display.taskGrouping,
-  ) ?? "statusType";
-
 type WorkspaceLocation = { search: WorkspaceSearch; id: string | undefined };
 export function WorkspaceViews({ search, id }: WorkspaceLocation) {
   const online = useSyncExternalStore(
@@ -215,7 +211,8 @@ function WorkspaceHeader({
   const known = !id || !!view;
   const savedLayout =
     known && (view?.display.layout === "list" ? "list" : "board");
-  const savedGroup = known && savedGroupingOf(view);
+  const savedGroup =
+    known && savedGroupingOf({ ...view?.display, ...view?.personalDisplay });
   return (
     <ListHeader
       title={view?.name ?? (id ? "Workspace view" : "All teams")}
@@ -488,9 +485,11 @@ function WorkspaceFilters({
   );
   const layout =
     search.layout ?? (view?.display.layout === "list" ? "list" : "board");
-  const savedGroup = savedGroupingOf(view);
-  const sharedGroup =
-    workspaceGroupingOf(view?.display.taskGrouping) ?? "statusType";
+  const savedGroup = savedGroupingOf({
+    ...view?.display,
+    ...view?.personalDisplay,
+  });
+  const sharedGroup = savedGroupingOf({ ...view?.display });
   const group = search.group ?? savedGroup;
   const regrouped = group !== savedGroup;
   const timeZone = view?.timeZone ?? browserZone();
@@ -619,7 +618,7 @@ function WorkspaceFilters({
             timeZone,
             display: {
               layout,
-              taskGrouping: group,
+              ...groupingChoice(group),
               ...shownFields(display),
               ...workspaceOrderOf(display),
             },
@@ -655,7 +654,7 @@ function WorkspaceFilters({
     const choice = changed
       ? {
           ...(ordered && workspaceOrderOf(display)),
-          ...(regrouped && { taskGrouping: group }),
+          ...(regrouped && groupingChoice(group)),
         }
       : undefined;
     const sharedAlready =

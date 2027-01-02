@@ -1222,7 +1222,9 @@ describe.each([
     const both = {
       display: {
         ...next.display,
-        taskGrouping: inTeam ? "priority" : "project",
+        ...(inTeam
+          ? { taskGrouping: "priority" }
+          : { taskGrouping: "none", groupByProject: true }),
       },
       personalDisplay: { layout: inTeam ? "board" : "list" },
     };

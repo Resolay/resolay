@@ -255,7 +255,10 @@ async function forReader(db: Queryable, caller: Caller, view: View) {
 type Display = View["display"] & {
   orderManually?: boolean | undefined;
   showTimeline?: boolean | undefined;
+  groupByProject?: boolean | undefined;
 };
+const groupsByProject = (d: Pick<Display, "taskGrouping" | "groupByProject">) =>
+  d.taskGrouping === "none" && !!d.groupByProject;
 const orderOf = (d: Display) =>
   d.orderManually
     ? "manual"
@@ -283,8 +286,15 @@ function choices(
     orderByTimeInStatus,
     orderByRecentlyFinished,
     orderManually,
+    taskGrouping,
+    groupByProject,
     ...fields
-  } = { ...view.display, ...optionalDefaults, ...changes };
+  } = {
+    ...view.display,
+    ...optionalDefaults,
+    groupByProject: undefined,
+    ...changes,
+  };
   const order = {
     viewOrdering,
     orderByTimeInStatus,
@@ -297,6 +307,12 @@ function choices(
     { layout, showTimeline },
     showTimeline === base.showTimeline &&
       (showTimeline || layout === base.layout),
+  );
+  const grouping = { taskGrouping, groupByProject };
+  apply(
+    grouping,
+    taskGrouping === base.taskGrouping &&
+      groupsByProject(grouping) === groupsByProject(base),
   );
   const ordered = Object.keys(order).some(
     (key) => key in changes && key in next,
@@ -481,7 +497,11 @@ export async function updateView(
     const key = ownDisplay(id, userId);
     const [old] = await tx.delete(viewDisplay).where(key).returning();
     const next = { display: patch.display ?? before.display };
-    const preferences = choices(next, personalDisplay, old?.preferences);
+    const own =
+      !row.projectId && personalDisplay?.taskGrouping === "none"
+        ? { groupByProject: false, ...personalDisplay }
+        : personalDisplay;
+    const preferences = choices(next, own, old?.preferences);
     if (Object.keys(preferences).length)
       await tx.insert(viewDisplay).values({ viewId: id, userId, preferences });
   }

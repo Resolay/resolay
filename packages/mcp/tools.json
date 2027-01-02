@@ -3412,7 +3412,6 @@
                   "priority",
                   "assignee",
                   "holder",
-                  "project",
                   "none"
                 ]
               },
@@ -3469,6 +3468,9 @@
               "fieldLastHandoff": {
                 "type": "boolean"
               },
+              "groupByProject": {
+                "type": "boolean"
+              },
               "showCompletedTasks": {
                 "default": "all",
                 "type": "string",
@@ -3518,7 +3520,6 @@
                   "priority",
                   "assignee",
                   "holder",
-                  "project",
                   "none"
                 ]
               },
@@ -3567,6 +3568,9 @@
                 "type": "boolean"
               },
               "fieldSubTasks": {
+                "type": "boolean"
+              },
+              "groupByProject": {
                 "type": "boolean"
               },
               "showCompletedTasks": {

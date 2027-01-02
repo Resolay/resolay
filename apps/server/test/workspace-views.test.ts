@@ -174,16 +174,6 @@ test("workspace access applies to the actor and the authority of this request", 
   }
 }, 30_000);
 
-test("a workspace view keeps the project grouping", async () => {
-  const w = await setUpWorkspace();
-  const owner = asReader(w, w.admin);
-  const display = { taskGrouping: "project" };
-  const made = view(await owner.create({ display, shared: true }), 201);
-  const personalDisplay = { taskGrouping: "team" };
-  const mine = view(await owner.edit(made.id, { personalDisplay }));
-  expect(mine).toMatchObject({ display, personalDisplay });
-});
-
 const order = {
   viewOrdering: "dateCreated",
   orderByTimeInStatus: false,
@@ -241,6 +231,111 @@ test("one save changes a view and the saver's own choices together or not at all
     personalDisplay: {},
     version: 3,
   });
+});
+
+const byProject = { taskGrouping: "none", groupByProject: true };
+const noGrouping = { taskGrouping: "none", groupByProject: false };
+
+test("a grouping by project and every other grouping replace each other as one choice", async () => {
+  const w = await setUpWorkspace();
+  const owner = asReader(w, w.admin);
+  const reader = asReader(w, (await addUser(w, "reader")).credentials);
+  const agent = asReader(w, await agentToken(w, await addAgent(w, "bot")));
+  const made = view(
+    await owner.create({ display: byProject, shared: true }),
+    201,
+  );
+  const { id } = made;
+  const at = `${path}/${id}`;
+  const own = { ...order, fieldPriority: false };
+  const choose = async (personalDisplay: object, version = 1) =>
+    view(await owner.edit(id, { personalDisplay }, version)).personalDisplay;
+
+  expect(made.display).toMatchObject(byProject);
+  expect(await choose(own)).toEqual(own);
+  expect(await choose(byProject)).toEqual(own);
+  const team = { taskGrouping: "team" };
+  expect(await choose(team)).toEqual({ ...own, ...team });
+  expect(await choose({ taskGrouping: "none" })).toEqual({
+    ...own,
+    ...noGrouping,
+  });
+  expect(await choose(byProject)).toEqual(own);
+  expect(view(await owner.edit(id, { display: made.display })).version).toBe(1);
+  await choose(own);
+
+  const save = async (grouping: object, version: number) =>
+    view(
+      await owner.edit(
+        id,
+        {
+          display: {
+            ...made.display,
+            groupByProject: undefined,
+            ...grouping,
+          },
+          personalDisplay: grouping,
+          saveTogether: true,
+        },
+        version,
+      ),
+    );
+  const mine = { ...byProject, orderReversed: true };
+  for (const [version, grouping] of [
+    team,
+    byProject,
+    { taskGrouping: "none" },
+    byProject,
+  ].entries()) {
+    const saved = await save(grouping, version + 1);
+    expect(saved.version).toBe(version + 2);
+    expect(saved.display).toMatchObject(grouping);
+    expect(!!saved.display.groupByProject).toBe(grouping === byProject);
+    expect(saved.personalDisplay).toEqual(own);
+    if (!version)
+      view(await reader.edit(id, { personalDisplay: mine }, version + 2));
+  }
+  expect(view(await reader.get(at)).personalDisplay).toEqual(mine);
+
+  const seen = view(await agent.get(at));
+  expect(seen.display).toMatchObject(byProject);
+  expect(seen).not.toHaveProperty("personalDisplay");
+  for (const body of [{ display: byProject }, { personalDisplay: byProject }])
+    expect((await agent.edit(id, body, 5)).status).toBe(403);
+});
+
+test("two people who save different groupings at once do not mix them", async () => {
+  const w = await setUpWorkspace();
+  const owner = asReader(w, w.admin);
+  const reader = asReader(w, (await addUser(w, "reader")).credentials);
+  const { id, display } = view(await owner.create({ shared: true }), 201);
+  const own = { fieldPriority: false };
+  const team = { taskGrouping: "team" };
+  for (const caller of [owner, reader])
+    view(await caller.edit(id, { personalDisplay: own }));
+  const sent = await Promise.all(
+    (
+      [
+        [owner, byProject],
+        [reader, team],
+      ] as const
+    ).map(([caller, grouping]) =>
+      caller.edit(id, {
+        display: { ...display, ...grouping },
+        personalDisplay: grouping,
+        saveTogether: true,
+      }),
+    ),
+  );
+  expect(sent.map(({ status }) => status).toSorted()).toEqual([200, 412]);
+  const saved = view(await owner.get(`${path}/${id}`));
+  const won = sent[0]?.status === 200 ? byProject : team;
+  expect(saved.version).toBe(2);
+  expect(saved.display).toEqual({ ...display, ...won });
+  for (const caller of [owner, reader])
+    expect(view(await caller.get(`${path}/${id}`)).personalDisplay).toEqual(
+      own,
+    );
 });
 
 test("own choices beside other fields are refused unless the request asks to save them together", async () => {

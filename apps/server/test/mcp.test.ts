@@ -1183,7 +1183,7 @@ describe("the MCP server", () => {
       name: "Team",
       filter,
     });
-    const display = { taskGrouping: "project" };
+    const display = { taskGrouping: "none", groupByProject: true };
     const workspaceView = { name: "All", filter, display };
     const wide = await save("save_workspace_view", workspaceView);
     expect(wide).toMatchObject(workspaceView);

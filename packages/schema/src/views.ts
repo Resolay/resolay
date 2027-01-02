@@ -365,16 +365,12 @@ const workspaceDisplay = z
     ...display,
     layout: options.layout.unwrap().default("board"),
     taskGrouping: z
-      .enum([
-        "statusType",
-        "team",
-        "priority",
-        "assignee",
-        "holder",
-        "project",
-        "none",
-      ])
+      .enum(["statusType", "team", "priority", "assignee", "holder", "none"])
       .default("statusType"),
+    groupByProject: z.boolean().optional().openapi({
+      description:
+        "`true` groups by project when `taskGrouping` is `none`. It has no effect with another `taskGrouping`.",
+    }),
     showCompletedTasks: z.enum(["all", "none"]).default("all"),
   })
   .omit({ orderManually: true, showTimeline: true });
@@ -382,6 +378,7 @@ const personal = personalDisplay
   .omit({ orderManually: true, showTimeline: true })
   .extend({
     taskGrouping: workspaceDisplay.shape.taskGrouping.unwrap().optional(),
+    groupByProject: workspaceDisplay.shape.groupByProject,
     showCompletedTasks: workspaceDisplay.shape.showCompletedTasks
       .unwrap()
       .optional(),

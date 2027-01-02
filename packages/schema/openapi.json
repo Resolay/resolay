@@ -19179,7 +19179,6 @@
                   "priority",
                   "assignee",
                   "holder",
-                  "project",
                   "none"
                 ]
               },
@@ -19232,6 +19231,10 @@
               },
               "fieldSubTasks": {
                 "type": "boolean"
+              },
+              "groupByProject": {
+                "type": "boolean",
+                "description": "`true` groups by project when `taskGrouping` is `none`. It has no effect with another `taskGrouping`."
               },
               "showCompletedTasks": {
                 "type": "string",
@@ -19260,7 +19263,6 @@
                   "priority",
                   "assignee",
                   "holder",
-                  "project",
                   "none"
                 ]
               },
@@ -19313,6 +19315,10 @@
               },
               "fieldSubTasks": {
                 "type": "boolean"
+              },
+              "groupByProject": {
+                "type": "boolean",
+                "description": "`true` groups by project when `taskGrouping` is `none`. It has no effect with another `taskGrouping`."
               },
               "showCompletedTasks": {
                 "type": "string",
@@ -19400,7 +19406,6 @@
                   "priority",
                   "assignee",
                   "holder",
-                  "project",
                   "none"
                 ],
                 "default": "statusType"
@@ -19460,6 +19465,10 @@
               },
               "fieldLastHandoff": {
                 "type": "boolean"
+              },
+              "groupByProject": {
+                "type": "boolean",
+                "description": "`true` groups by project when `taskGrouping` is `none`. It has no effect with another `taskGrouping`."
               },
               "showCompletedTasks": {
                 "type": "string",
@@ -19534,7 +19543,6 @@
                   "priority",
                   "assignee",
                   "holder",
-                  "project",
                   "none"
                 ],
                 "default": "statusType"
@@ -19595,6 +19603,10 @@
               "fieldLastHandoff": {
                 "type": "boolean"
               },
+              "groupByProject": {
+                "type": "boolean",
+                "description": "`true` groups by project when `taskGrouping` is `none`. It has no effect with another `taskGrouping`."
+              },
               "showCompletedTasks": {
                 "type": "string",
                 "enum": [
@@ -19644,7 +19656,6 @@
                   "priority",
                   "assignee",
                   "holder",
-                  "project",
                   "none"
                 ]
               },
@@ -19697,6 +19708,10 @@
               },
               "fieldSubTasks": {
                 "type": "boolean"
+              },
+              "groupByProject": {
+                "type": "boolean",
+                "description": "`true` groups by project when `taskGrouping` is `none`. It has no effect with another `taskGrouping`."
               },
               "showCompletedTasks": {
                 "type": "string",

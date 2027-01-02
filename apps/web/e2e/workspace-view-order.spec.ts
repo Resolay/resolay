@@ -409,6 +409,25 @@ test("a grouping adds a second page to its groups and is saved", async ({
   await elsewhere.close();
   expect(await stored()).toMatchObject({
     display: { taskGrouping: "priority" },
-    personalDisplay: { taskGrouping: "project" },
+    personalDisplay: { taskGrouping: "none", groupByProject: true },
   });
+
+  await grouping(page, "Team").click();
+  await button(page, "Save for me").click();
+  await expect(button(page, "Save for me")).toHaveCount(0);
+  expect((await stored()).personalDisplay).toEqual({ taskGrouping: "team" });
+  for (const [name, saved, heading] of [
+    ["Project", { taskGrouping: "none", groupByProject: true }, /^No project/],
+    ["Assignee", { taskGrouping: "assignee" }, /^Unassigned/],
+  ] as const) {
+    await grouping(page, name).click();
+    await button(page, "Save").click();
+    await expect(button(page, "Save")).toHaveCount(0);
+    await page.reload();
+    await expect(headings(page)).toHaveText([heading]);
+    const { display, personalDisplay } = await stored();
+    expect(display).toMatchObject(saved);
+    expect("groupByProject" in display).toBe(name === "Project");
+    expect(personalDisplay).toEqual({});
+  }
 });

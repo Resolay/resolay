@@ -34,6 +34,8 @@ Stop every 0.9.0 process before 0.10.0 serves requests. On 0.9.0, saved views wi
 
 Stop every server older than 0.30.0 before anyone creates an [initiative](../guide/projects.md#plan-an-initiative) or a [milestone](../guide/projects.md#set-a-milestone). An older server moves tasks without recording where a required task was, so their counts can then be wrong. Once one of them exists, do not put the [image alone](#never-go-back-with-the-image-alone) back to a version older than 0.30.0.
 
+A server of version 0.35.1 or earlier shows a workspace view that is grouped by **Project** under **Status type**. When someone saves an order of a shared view for everyone there, the view loses its Project grouping for everyone who has not saved a grouping of their own. Nothing else changes. To set it again on the newer version, open the view, choose **Project** under **Group by**, then **Save**.
+
 If you restored the database under 0.30.0, keep people and agents out during the next upgrade. Once the newer version runs, run `docker compose exec resolay resolay-server admin mark-restored`, and only then open access.
 
 From 0.8.0, if the server is connected to GitHub, pull requests that change after the upgrade [link themselves to the tasks they name](../integrations/github.md#links-that-pull-requests-add).

@@ -13,17 +13,20 @@ import {
   applyWorkspacePatch,
   displayOf,
   filtersOfView,
+  groupingChoice,
   isChanged,
   isKnownDraft,
   isKnownList,
   isKnownView,
   patchWorkspaceFilter,
   readWorkspaceDraft,
+  savedGroupingOf,
   type ViewDraft,
   viewFilterOf,
   workspaceFilterControls,
   workspaceFilterFromAddress,
   workspaceFilterOf,
+  workspaceGroupings,
 } from "./saved-view.ts";
 import { filtersFromSearch, type TaskFilters } from "./task-filters.ts";
 
@@ -236,6 +239,20 @@ describe("a change of an open view", () => {
       expect(isChanged(chosen, { ...draft, display: other })).toBe(true);
     },
   );
+});
+
+test("a workspace grouping comes back from what is saved, and only a choice of none can mean project", () => {
+  for (const [group] of workspaceGroupings) {
+    const saved = JSON.parse(JSON.stringify(groupingChoice(group)));
+    expect(savedGroupingOf(saved)).toBe(group);
+    expect("groupByProject" in saved).toBe(group === "project");
+  }
+  const groupByProject = true;
+  expect(savedGroupingOf({ taskGrouping: "team", groupByProject })).toBe(
+    "team",
+  );
+  expect(savedGroupingOf({ groupByProject })).toBe("statusType");
+  expect(savedGroupingOf({ taskGrouping: "none" })).toBe("statusType");
 });
 
 test("a workspace link keeps each condition and its operator", () => {
