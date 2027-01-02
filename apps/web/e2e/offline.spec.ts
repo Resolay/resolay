@@ -102,9 +102,11 @@ function nextRead(page: Page, path: string) {
 function answerTo(
   page: Page,
   path: string,
+  person?: string,
 ): Promise<{ status: number; savedAnswer: string | null; body: unknown }> {
+  const headers = person ? { "Resolay-Expected-User": person } : {};
   return page.evaluate(`(async () => {
-    const response = await fetch(${JSON.stringify(path)});
+    const response = await fetch(${JSON.stringify(path)}, { headers: ${JSON.stringify(headers)} });
     return {
       status: response.status,
       savedAnswer: response.headers.get("resolay-saved-answer"),
@@ -161,7 +163,10 @@ async function untilTheWorkerHasSaved(
     .poll(() => unsaved(answersTheTestReliesOn))
     .toEqual(everythingSaved);
   const lastInTheWriteQueue = "/api/v1/projects?limit=1";
-  await page.evaluate(`fetch(${JSON.stringify(lastInTheWriteQueue)})`);
+  await page.evaluate(`(async () => {
+    const { id } = await (await caches.match("/api/v1/me")).json();
+    await fetch(${JSON.stringify(lastInTheWriteQueue)}, { headers: { "Resolay-Expected-User": id } });
+  })()`);
   await expect.poll(() => savedApiAnswers(page)).toContain(lastInTheWriteQueue);
   await expect
     .poll(() => unsaved(answersTheTestReliesOn))
@@ -403,7 +408,9 @@ test("the command menu looks up a task number without saving or using a saved an
   await untilTheWorkerHasSaved(page, saving, ["/api/v1/me"]);
   expect(await savedApiAnswers(page)).not.toContain(path);
 
-  expect(await answerTo(page, path)).toMatchObject({ status: 200 });
+  expect(await answerTo(page, path, reader.user.id)).toMatchObject({
+    status: 200,
+  });
   await untilTheWorkerHasSaved(page, saving, [path]);
   await setWorkerOffline(context, true);
   await search();
@@ -1257,7 +1264,8 @@ test("the worker keeps the 50 most recently opened tasks, so reopening the first
   ];
   await signInWithTheWorker(page, api);
   await page.evaluate(`(async () => {
-    for (const path of ${JSON.stringify(opened)}) await fetch(path);
+    const { id } = await (await fetch("/api/v1/me")).json();
+    for (const path of ${JSON.stringify(opened)}) await fetch(path, { headers: { "Resolay-Expected-User": id } });
   })()`);
 
   const savedTaskPaths = async () =>
@@ -1780,7 +1788,7 @@ test.describe("when the worker's own requests fail", () => {
         (await savedApiAnswersInFull(page)).find(({ key }) => key === mePath),
       )
       .toMatchObject({ body: expect.stringContaining(second.user.id) });
-    expect(await answerTo(page, projectsPath)).toMatchObject({
+    expect(await answerTo(page, projectsPath, second.user.id)).toMatchObject({
       status: 200,
       savedAnswer: null,
     });

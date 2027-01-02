@@ -2,7 +2,7 @@ import { setupRoute } from "@resolay/schema";
 import { admin, setupToken, workspaceName } from "./instance.ts";
 import { fromTheApp } from "./people.ts";
 import { claimPort, type Instance, startInstance } from "./start-instance.ts";
-import { test as base, type Page } from "./test.ts";
+import { test as base, fromItsOwnAddress, type Page } from "./test.ts";
 
 type Fixture = {
   emptyInstance: Instance;
@@ -27,6 +27,7 @@ export const test: ReturnType<typeof base.extend<Fixture>> =
     emptyWorkspace: async ({ browser, emptyInstance }, use) => {
       const url = emptyInstance.listenUrl;
       const page = await browser.newPage({ baseURL: url.origin });
+      await fromItsOwnAddress(page.context());
       await use({ page, url });
       await page.close();
     },
